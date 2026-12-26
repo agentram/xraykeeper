@@ -202,7 +202,7 @@ func (a *App) deployServer(srv model.Server, bootstrap bool) (err error) {
 	}
 	if bootstrap && !srv.Enabled {
 		// `server cleanup` took the server out of use; a new installation takes it back.
-		if _, err := a.takeServerIntoUse(srv); err != nil {
+		if _, _, err := a.takeServerIntoUse(srv); err != nil {
 			fmt.Fprintf(a.output(), "warning: server %s stays disabled: %v\nrun `xraykeeper server enable %s` after you fix it\n", srv.Name, err, srv.Name)
 		}
 	}

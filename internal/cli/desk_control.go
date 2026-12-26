@@ -55,6 +55,9 @@ type controlSnapshot struct {
 	Servers  []model.Server       `json:"servers"`
 	Users    []model.User         `json:"users"`
 	Backends []model.ProxyBackend `json:"backends"`
+	// Groups and WithoutServer are left out while there are no groups.
+	Groups        []model.Group `json:"groups,omitempty"`
+	WithoutServer []model.User  `json:"withoutServer,omitempty"`
 }
 
 func (d *deskControl) Catalog() []operations.Action { return commandCatalog(newRootCmd(&App{})) }
@@ -156,6 +159,12 @@ func (d *deskControl) snapshot(ctx context.Context) (controlSnapshot, string, er
 		}
 		snap.Backends = append(snap.Backends, backends...)
 	}
+	if snap.Groups, err = st.ListGroups(ctx); err != nil {
+		return snap, "", err
+	}
+	if snap.WithoutServer, err = st.ListPeopleWithoutServer(ctx); err != nil {
+		return snap, "", err
+	}
 	raw, err := json.Marshal(snap)
 	if err != nil {
 		return snap, "", err
@@ -177,6 +186,41 @@ func namesServer(action *operations.Action, request operations.Request) string {
 		return request.Arguments[0]
 	}
 	return request.Values["server"]
+}
+
+// prepareGroupChange lets the command itself plan the change, on a workspace that it cannot write.
+func (d *deskControl) prepareGroupChange(ctx context.Context, definition *operations.Action, request operations.Request, snap controlSnapshot, revision string) (operations.Plan, error) {
+	change, err := d.planCommand(ctx, request)
+	if err != nil {
+		return operations.Plan{}, err
+	}
+	targets := []operations.Target{}
+	for _, srv := range change.targets {
+		targets = append(targets, operations.Target{ID: fmt.Sprintf("node-%d", srv.ID), Name: srv.Name})
+	}
+	targets = append(targets, operations.Target{ID: "workspace", Name: "Refresh subscriptions"})
+	raw, err := json.Marshal(snap)
+	if err != nil {
+		return operations.Plan{}, err
+	}
+	return operations.Plan{Action: definition.ID, Title: definition.Title, Mutation: true, Targets: targets, Destructive: len(change.losses) > 0,
+		Request: request, Revision: revision, Snapshot: raw, Access: change.preview()}, nil
+}
+
+// planCommand runs a command only to learn what it would do.
+func (d *deskControl) planCommand(ctx context.Context, request operations.Request) (changePlan, error) {
+	var change changePlan
+	store, err := local.OpenReadOnly(ctx, d.dataDir)
+	if err != nil {
+		return change, workspaceError(err)
+	}
+	defer store.Close()
+	a := &App{internal: true, dryRun: true, ctx: ctx, dataDir: d.dataDir, store: store, writer: io.Discard, planning: &change}
+	cmd, err := prepareInvocation(a, request)
+	if err != nil {
+		return change, err
+	}
+	return change, cmd.RunE(cmd, request.Arguments)
 }
 
 func (d *deskControl) Prepare(ctx context.Context, request operations.Request) (operations.Plan, error) {
@@ -221,6 +265,9 @@ func (d *deskControl) Prepare(ctx context.Context, request operations.Request) (
 	}
 	if err := refuseWaiting(waiting, definition, request); err != nil {
 		return operations.Plan{}, err
+	}
+	if groupMutation(action) {
+		return d.prepareGroupChange(ctx, definition, request, snap, revision)
 	}
 	targets := []operations.Target{}
 	global := userGlobalMutation(action)
@@ -345,16 +392,34 @@ func (d *deskControl) Prepare(ctx context.Context, request operations.Request) (
 		}
 		validationApp := &App{ctx: ctx, store: validationStore}
 		defer validationStore.Close()
-		change := userChange{action: strings.TrimPrefix(action, "user."), username: strings.TrimSpace(request.Values["username"])}
+		change := userChange{action: strings.TrimPrefix(action, "user."), people: onePerson(strings.TrimSpace(request.Values["username"]))}
 		if value := request.Values["date"]; value != "" {
 			if change.expiry, e = model.ParseExpiryDate(value); e != nil {
 				return operations.Plan{}, operations.ErrInvalid
 			}
 		}
-		enabled, e := validationApp.resolveChangeServers(change.username, change.repairs)
+		enabled, e := validationApp.resolveChangeServers(change.names(), change.repairs)
 		if e != nil {
 			return operations.Plan{}, &codedError{code: "IDENTITY_CONFLICT", detail: e}
 		}
+		username := strings.TrimSpace(request.Values["username"])
+		if username == "" {
+			return operations.Plan{}, operations.ErrInvalid
+		}
+		state, e := validationApp.accessState()
+		if e != nil {
+			return operations.Plan{}, operations.ErrUnavailable
+		}
+		if action == "user.add" {
+			groups, e := parseNames(request.Values["group"])
+			if e != nil {
+				return operations.Plan{}, operations.ErrInvalid
+			}
+			if e := state.join(groups, []string{username}); e != nil {
+				return operations.Plan{}, e
+			}
+		}
+		access := state.access()
 		if request.Action == createSubscription {
 			nodes, err := validationStore.SubscriptionNodes(ctx)
 			if err != nil {
@@ -362,7 +427,7 @@ func (d *deskControl) Prepare(ctx context.Context, request operations.Request) (
 			}
 			ready := false
 			for _, node := range nodes {
-				if len(deployableEnabledProfiles(node)) > 0 {
+				if access.Allows(username, node.ID) && len(deployableEnabledProfiles(node)) > 0 {
 					ready = true
 					break
 				}
@@ -371,11 +436,17 @@ func (d *deskControl) Prepare(ctx context.Context, request operations.Request) (
 				return operations.Plan{}, errors.New("SUBSCRIPTION_NO_READY_PROFILES")
 			}
 		}
-		username := strings.TrimSpace(request.Values["username"])
-		if username == "" {
-			return operations.Plan{}, operations.ErrInvalid
-		}
+		noServer := slices.ContainsFunc(snap.WithoutServer, func(u model.User) bool { return u.Username == username })
 		if request.Action != disableSubscription {
+			targets = slices.DeleteFunc(targets, func(target operations.Target) bool {
+				id, _ := strconv.ParseInt(strings.TrimPrefix(target.ID, "node-"), 10, 64)
+				if access.Allows(username, id) {
+					return false
+				}
+				// A removal also goes where the person had access before a change of the groups.
+				waits, e := validationApp.serversWaitingFor(username, []model.Server{{ID: id, Name: target.Name}})
+				return change.action != "rm" || !hasSubscriptionUser(snap.Users, id, username) && e == nil && len(waits) == 0
+			})
 			var on, missing []string
 			for _, target := range targets {
 				if slices.ContainsFunc(snap.Users, func(u model.User) bool {
@@ -390,9 +461,15 @@ func (d *deskControl) Prepare(ctx context.Context, request operations.Request) (
 			if e != nil {
 				return operations.Plan{}, operations.ErrUnavailable
 			}
-			if e := assignmentConflict(change.action, username, on, missing, waiting); e != nil {
+			if e := assignmentConflict(change.action, username, on, missing, waiting, noServer); e != nil {
 				return operations.Plan{}, e
 			}
+			if allow, _ := strconv.ParseBool(request.Values["allow-no-server"]); action == "user.add" && len(targets) == 0 && !allow {
+				return operations.Plan{}, withoutServerError([]string{username})
+			}
+		}
+		if action == "user.quota-reset" && len(targets) == 0 {
+			return operations.Plan{}, withoutServerNow(username)
 		}
 		if action == "user.add" {
 			if e := validationApp.refuseUserLike(username, request.Values["email"]); e != nil {
@@ -442,12 +519,23 @@ func (d *deskControl) Prepare(ctx context.Context, request operations.Request) (
 	if err != nil {
 		return operations.Plan{}, err
 	}
+	var access *operations.AccessPreview
+	if len(snap.Groups) > 0 {
+		st, err := local.OpenReadOnly(ctx, d.dataDir)
+		if err != nil {
+			return operations.Plan{}, operations.ErrUnavailable
+		}
+		defer st.Close()
+		if access, err = (&App{ctx: ctx, store: st}).serverActionAccess(request); err != nil {
+			return operations.Plan{}, err
+		}
+	}
 	destructive := definition.Destructive
 	if request.Action == "server.delivery" {
 		// Only --disable removes the subscription files; enabling delivery keeps them.
 		destructive, _ = strconv.ParseBool(request.Values["disable"])
 	}
-	return operations.Plan{Action: definition.ID, Title: definition.Title, StopOnFailure: stopOnFailure, Mutation: mutation, Targets: targets, Destructive: destructive && mutation, Request: request, Revision: revision, Snapshot: raw}, nil
+	return operations.Plan{Action: definition.ID, Title: definition.Title, StopOnFailure: stopOnFailure, Mutation: mutation, Targets: targets, Destructive: destructive && mutation, Request: request, Revision: revision, Snapshot: raw, Access: access}, nil
 }
 func userGlobalMutation(action string) bool {
 	switch action {
@@ -461,7 +549,7 @@ func userGlobalMutation(action string) bool {
 // changes. A quota reset only acts on the running agents.
 func savedUserChange(action string) bool {
 	action = subscriptionUserAction(action)
-	return userGlobalMutation(action) && action != "user.quota-reset"
+	return groupMutation(action) || userGlobalMutation(action) && action != "user.quota-reset"
 }
 
 func prepareInvocation(a *App, request operations.Request) (*cobra.Command, error) {
@@ -536,7 +624,8 @@ func (d *deskControl) instance(ctx context.Context, target operations.Target, ac
 
 func (d *deskControl) Backup(ctx context.Context, p operations.Plan, target operations.Target) error {
 	d.restoreArchives = nil
-	if target.ID == "workspace" && (p.Action == createSubscription || p.Action == disableSubscription) {
+	if target.ID == "workspace" && (p.Action == createSubscription || p.Action == disableSubscription || accessMutation(p.Action)) {
+		// A saved change of users has its workspace archive already; see BeforeApply.
 		return nil
 	}
 	if !p.Mutation || p.Action == "server.backup" || strings.HasPrefix(p.Action, "subscription.") || strings.HasPrefix(p.Action, "observe.") {
@@ -713,6 +802,10 @@ func (d *deskControl) Apply(ctx context.Context, p operations.Plan, target opera
 		}
 		a.operationTarget = 0
 	}
+	if target.ID == "workspace" && accessMutation(managedAction) && managedAction != createSubscription && managedAction != disableSubscription {
+		// The change is saved, and the servers have it or will get it. Only the subscriptions are left.
+		return operations.Result{Text: a.accessResult(request)}, a.refreshSubscriptions()
+	}
 	if request.Action == "user.reconcile" {
 		request.Values = maps.Clone(request.Values)
 		request.Values["to-server"] = target.Name
@@ -722,7 +815,7 @@ func (d *deskControl) Apply(ctx context.Context, p operations.Plan, target opera
 	if err != nil {
 		return operations.Result{}, err
 	}
-	if recovering && p.Mutation && !userGlobalMutation(request.Action) && managedAction != createSubscription && managedAction != disableSubscription {
+	if recovering && p.Mutation && !accessMutation(request.Action) && managedAction != createSubscription && managedAction != disableSubscription {
 		return operations.Result{}, operations.ErrStale
 	}
 	if recovering && userGlobalMutation(request.Action) {
@@ -800,7 +893,7 @@ func (d *deskControl) Apply(ctx context.Context, p operations.Plan, target opera
 			}
 		}
 	}
-	if userGlobalMutation(request.Action) {
+	if accessMutation(request.Action) {
 		if err := progress.Step(ctx, target.Name, "verify", func() error { return a.verifyUserOperation(p) }); err != nil {
 			return result, err
 		}
@@ -845,6 +938,10 @@ func (a *App) updateSubscriptionsAfter(action string) error {
 	default:
 		return nil
 	}
+	return a.refreshSubscriptions()
+}
+
+func (a *App) refreshSubscriptions() error {
 	_ = progress.Step(a.ctx, "", "subscriptions.refresh", func() error {
 		a.refreshManagedAfterOperation()
 		return nil
@@ -906,7 +1003,8 @@ func (d *deskControl) Lock(ctx context.Context, p operations.Plan, target operat
 // SavedState identifies what a user change wrote to the local state, so a job that continues
 // later can tell its own result from a newer change of the same user.
 func (d *deskControl) SavedState(ctx context.Context, p operations.Plan) (string, error) {
-	if !savedUserChange(p.Action) {
+	// A change of groups is planned again when it goes on; see runGroupChange.
+	if !savedUserChange(p.Action) || groupMutation(p.Action) {
 		return "", nil
 	}
 	current, _, err := d.snapshot(ctx)
@@ -918,6 +1016,14 @@ func (d *deskControl) SavedState(ctx context.Context, p operations.Plan) (string
 		if u.Username == p.Request.Values["username"] {
 			rows = append(rows, fmt.Sprintf("%d/%s/%s/%t/%s/%t/%d", u.ServerID, u.UUID, u.Email, u.Enabled, normalizeTimePtr(u.ExpiryDate), u.QuotaEnabled, limitOf(u)))
 		}
+	}
+	for _, u := range current.WithoutServer {
+		if u.Username == p.Request.Values["username"] {
+			rows = append(rows, fmt.Sprintf("none/%s/%s/%t/%s/%t/%d", u.UUID, u.Email, u.Enabled, normalizeTimePtr(u.ExpiryDate), u.QuotaEnabled, limitOf(u)))
+		}
+	}
+	for _, name := range model.NewAccess(current.Groups, nil).GroupsOf(p.Request.Values["username"]) {
+		rows = append(rows, "group/"+name)
 	}
 	slices.Sort(rows)
 	return util.SHA256Bytes([]byte(strings.Join(rows, "\n"))), nil
@@ -962,6 +1068,18 @@ func (d *deskControl) validateUserRecovery(ctx context.Context, p operations.Pla
 	}
 	left, _ = json.Marshal(before.Backends)
 	right, _ = json.Marshal(current.Backends)
+	if !bytes.Equal(left, right) {
+		return operations.ErrStale
+	}
+	username := p.Request.Values["username"]
+	for _, snap := range []*controlSnapshot{&before, &current} {
+		for i := range snap.Groups {
+			snap.Groups[i].People = dropNames(snap.Groups[i].People, []string{username})
+		}
+		snap.WithoutServer = slices.DeleteFunc(snap.WithoutServer, func(u model.User) bool { return u.Username == username })
+	}
+	left, _ = json.Marshal([]any{before.Groups, before.WithoutServer})
+	right, _ = json.Marshal([]any{current.Groups, current.WithoutServer})
 	if !bytes.Equal(left, right) {
 		return operations.ErrStale
 	}
@@ -1025,6 +1143,10 @@ func (d *deskControl) CanResume(ctx context.Context, p operations.Plan) error {
 		return nil
 	}
 	p.Action = subscriptionUserAction(p.Action)
+	if groupMutation(p.Action) {
+		d.resumedPlan = p.ID
+		return nil
+	}
 	if !userGlobalMutation(p.Action) {
 		return operations.ErrStale
 	}
@@ -1033,7 +1155,7 @@ func (d *deskControl) CanResume(ctx context.Context, p operations.Plan) error {
 }
 
 func remoteMutation(action string) bool {
-	if userGlobalMutation(subscriptionUserAction(action)) {
+	if accessMutation(action) {
 		return true
 	}
 	switch action {

@@ -11,9 +11,9 @@ import (
 	"github.com/spf13/pflag"
 )
 
-var deskAreas = map[string]string{"user": "users", "subscription": "users", "server": "servers", "deploy": "servers", "restart": "servers", "update": "servers", "config": "servers", "stats": "overview", "doctor": "servers", "observe": "activity", "version": "settings"}
+var deskAreas = map[string]string{"user": "users", "group": "users", "subscription": "users", "server": "servers", "deploy": "servers", "restart": "servers", "update": "servers", "config": "servers", "stats": "overview", "doctor": "servers", "observe": "activity", "version": "settings"}
 var deskRead = map[string]bool{
-	"subscription.list": true, "subscription.info": true,
+	"subscription.list": true, "subscription.info": true, "group.list": true, "group.show": true,
 	"server.inspect": true, "server.settings": true, "server.test": true, "server.backup.list": true, "server.list": true, "server.status": true, "server.profile.list": true, "server.backend.list": true, "server.reality.check": true, "server.reality.suggest": true, "server.logs": true, "server.monitor.status": true,
 	"user.list": true, "user.show": true, "user.top": true, "user.link": true, "user.diagnose": true, "user.debug.list": true, "user.debug.show": true, "user.plan": true, "user.probe": true,
 	"stats": true, "stats.user": true, "config.render": true, "config.validate": true, "doctor": true, "update": true, "observe.status": true, "version": true, "subscription.serve": true, "observe.run": true,
@@ -24,6 +24,7 @@ var deskTitles = map[string]string{
 	"user.subscription.issue": "Issue subscription access", "subscription.list": "Subscription status",
 	"subscription.info": "Support contact and announcement", "subscription.set-info": "Change support contact and announcement",
 
+	"group.list": "Groups", "group.show": "Group", "group.create": "Create group", "group.rename": "Rename group", "group.remove": "Remove group", "group.servers": "Change servers of a group", "group.users": "Change people of a group",
 	"user.invite": "Create setup code", "user.add": "Add user", "user.rm": "Delete user", "user.enable": "Enable access", "user.disable": "Disable access", "user.quota-set": "Change traffic limit", "user.quota-reset": "Remove traffic block", "user.expiry-set": "Set access end date", "user.expiry-clear": "Remove access end date",
 	"user.link": "Show connection link", "user.qr": "Save QR image", "user.export": "Export access", "user.reconcile": "Repair user records", "user.plan": "Review access change", "user.show": "User details", "user.list": "Users", "user.top": "Traffic leaders", "user.probe": "Check connection", "user.diagnose": "Explain connection problem",
 	"user.debug.start": "Start detailed recording", "user.debug.stop": "Stop detailed recording", "user.debug.list": "Active recordings", "user.debug.show": "Connection recording",

@@ -483,7 +483,7 @@ func (a *App) newServerSubscriptionCmd() *cobra.Command {
 }
 
 func (a *App) newManagedSubscriptionCmd(create bool) *cobra.Command {
-	var username, origin, format, expiry, uuid string
+	var username, origin, format, expiry, uuid, groups string
 	var share subscriptionShareOptions
 	var quota int64
 	var plain bool
@@ -521,6 +521,7 @@ func (a *App) newManagedSubscriptionCmd(create bool) *cobra.Command {
 		_ = cmd.Flags().MarkHidden("uuid")
 		cmd.Flags().StringVar(&expiry, "expiry", "", "Expiry date YYYY-MM-DD")
 		cmd.Flags().Int64Var(&quota, "quota-bytes", 0, "Rolling 30-day traffic quota per server in bytes")
+		cmd.Flags().StringVar(&groups, "group", "", groupsUsage)
 	}
 	return cmd
 }

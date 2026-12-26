@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"time"
+
+	"xraykeeper/internal/model"
 )
 
 func (s *Store) ListCheckUsernames(ctx context.Context, serverID int64, after string, limit int, now time.Time) ([]string, error) {
@@ -73,4 +75,17 @@ func (s *Store) ListUserInventory(ctx context.Context, after string, limit int, 
 		items = append(items, user)
 	}
 	return items, rows.Err()
+}
+
+// InventoryWithoutServer describes a person whom no server has. A cursor of the list with all people
+// is the username, as for the others.
+func InventoryWithoutServer(u model.User) UserInventory {
+	item := UserInventory{Username: u.Username}
+	if u.ExpiryDate != nil {
+		item.EarliestExpiry = u.ExpiryDate.UTC().Format(time.RFC3339)
+	}
+	if u.QuotaEnabled && u.TrafficLimitByte != nil {
+		item.QuotaMinBytes, item.QuotaMaxBytes = *u.TrafficLimitByte, *u.TrafficLimitByte
+	}
+	return item
 }

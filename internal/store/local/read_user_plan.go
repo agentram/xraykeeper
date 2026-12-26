@@ -24,12 +24,22 @@ func (s *Store) UserPlanSnapshot(ctx context.Context, username string) ([]dto.Us
 	}
 	defer func() { _ = tx.Rollback() }()
 	hash := sha256.New()
+	groups, err := s.groupsIn(ctx, tx)
+	if err != nil {
+		return nil, "", false, "", err
+	}
 	// Hash identity values as well as policy: updated_at has second precision and
 	// cannot detect two changes made during the same second.
-	for _, query := range []string{
+	queries := []string{
 		`SELECT id,name,role,host,domain,enabled,primary_profile,enabled_profiles,xray_version,reality_public_key,reality_short_ids,reality_server_name,reality_target,reality_min_client_version,updated_at FROM servers ORDER BY id`,
 		`SELECT id,server_id,username,uuid,email,enabled,expiry_date,traffic_limit_byte,quota_enabled,quota_blocked,notes,tags_csv,updated_at FROM users ORDER BY id`,
-	} {
+	}
+	if groups {
+		queries = append(queries, `SELECT group_id,server_id FROM access_group_servers ORDER BY 1,2`, `SELECT group_id,username FROM access_group_people ORDER BY 1,2`,
+			`SELECT proxy_server_id,backend_server_id FROM proxy_backends WHERE enabled=1 ORDER BY 1,2`,
+			`SELECT username,uuid,email,enabled,expiry_date,traffic_limit_byte,quota_enabled FROM people_without_server ORDER BY 1`)
+	}
+	for _, query := range queries {
 		if err := hashPlanRows(ctx, tx, query, hash); err != nil {
 			return nil, "", false, "", err
 		}
@@ -79,7 +89,7 @@ func (s *Store) UserPlanSnapshot(ctx context.Context, username string) ([]dto.Us
 	if err != nil {
 		return nil, "", false, "", err
 	}
-	like, err := planUserLike(ctx, tx, username)
+	like, err := planUserLike(ctx, tx, username, groups)
 	if err != nil {
 		return nil, "", false, "", err
 	}
@@ -89,9 +99,12 @@ func (s *Store) UserPlanSnapshot(ctx context.Context, username string) ([]dto.Us
 	return targets, hex.EncodeToString(hash.Sum(nil)), conflict, like, nil
 }
 
-func planUserLike(ctx context.Context, tx *sql.Tx, username string) (string, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT u.username,u.email FROM users u JOIN servers s ON s.id=u.server_id
-		WHERE s.enabled=1 ORDER BY s.name,u.username`)
+func planUserLike(ctx context.Context, tx *sql.Tx, username string, groups bool) (string, error) {
+	query := `SELECT username,email FROM (SELECT u.username,u.email,s.name FROM users u JOIN servers s ON s.id=u.server_id WHERE s.enabled=1`
+	if groups {
+		query += ` UNION ALL SELECT username,email,'' FROM people_without_server`
+	}
+	rows, err := tx.QueryContext(ctx, query+`) ORDER BY name,username`)
 	if err != nil {
 		return "", err
 	}

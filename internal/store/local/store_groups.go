@@ -61,6 +61,12 @@ func (s *Store) GroupsCloseToOlder(ctx context.Context) (bool, error) {
 	return found < groupsSchemaVersion, err
 }
 
+func (s *Store) groupsIn(ctx context.Context, tx *sql.Tx) (bool, error) {
+	var count int
+	err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='people_without_server'`).Scan(&count)
+	return count > 0, err
+}
+
 func (s *Store) hasGroups(ctx context.Context) (bool, error) {
 	return s.tableExists(ctx, "people_without_server")
 }
@@ -109,7 +115,7 @@ func (s *Store) ListGroups(ctx context.Context) ([]model.Group, error) {
 // PoolLinks returns which backends belong to which HA entry.
 func (s *Store) PoolLinks(ctx context.Context) ([]model.PoolLink, error) {
 	var links []model.PoolLink
-	return links, s.eachRow(ctx, `SELECT proxy_server_id, backend_server_id FROM proxy_backends WHERE enabled=1 ORDER BY id`, func(rows *sql.Rows) error {
+	err := s.eachRow(ctx, `SELECT proxy_server_id, backend_server_id FROM proxy_backends WHERE enabled=1 ORDER BY id`, func(rows *sql.Rows) error {
 		var link model.PoolLink
 		if err := rows.Scan(&link.Entry, &link.Backend); err != nil {
 			return err
@@ -117,6 +123,7 @@ func (s *Store) PoolLinks(ctx context.Context) ([]model.PoolLink, error) {
 		links = append(links, link)
 		return nil
 	})
+	return links, err
 }
 
 // Access returns who may use which server.
@@ -140,7 +147,7 @@ func (s *Store) ListPeopleWithoutServer(ctx context.Context) ([]model.User, erro
 		return nil, err
 	}
 	var people []model.User
-	return people, s.eachRow(ctx, `SELECT 0, 0, username, uuid, email, enabled, expiry_date, traffic_limit_byte, quota_enabled, 0, NULL, notes, tags_csv, updated_at, updated_at
+	err := s.eachRow(ctx, `SELECT 0, 0, username, uuid, email, enabled, expiry_date, traffic_limit_byte, quota_enabled, 0, NULL, notes, tags_csv, updated_at, updated_at
 		FROM people_without_server WHERE username NOT IN (SELECT u.username FROM users u JOIN servers s ON s.id=u.server_id WHERE s.enabled=1)
 		ORDER BY username`, func(rows *sql.Rows) error {
 		u, err := scanUserRows(rows)
@@ -149,6 +156,7 @@ func (s *Store) ListPeopleWithoutServer(ctx context.Context) ([]model.User, erro
 		}
 		return err
 	})
+	return people, err
 }
 
 func (s *Store) eachRow(ctx context.Context, query string, scan func(*sql.Rows) error) error {

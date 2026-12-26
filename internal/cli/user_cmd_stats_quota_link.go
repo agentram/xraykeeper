@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -90,6 +91,14 @@ func (a *App) newUserQuotaResetCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			access, err := a.store.Access(a.ctx)
+			if err != nil {
+				return err
+			}
+			targets = slices.DeleteFunc(targets, func(srv model.Server) bool { return !access.Allows(quotaReset.username, srv.ID) })
+			if len(targets) == 0 {
+				return withoutServerNow(quotaReset.username)
+			}
 			for _, srv := range targets {
 				if _, err := a.store.GetUser(a.ctx, srv.ID, quotaReset.username); err != nil {
 					if isNotFoundErr(err) {
@@ -159,7 +168,7 @@ func (a *App) newUserQuotaSetCmd() *cobra.Command {
 			if monthlyByte > 0 {
 				quota = &monthlyByte
 			}
-			return a.runUserChange(userChange{action: "quota-set", username: quotaSet.username, quota: quota, enforce: quotaSet.enabled})
+			return a.runUserChange(userChange{action: "quota-set", people: onePerson(quotaSet.username), quota: quota, enforce: quotaSet.enabled})
 		},
 	}
 	cmd.Flags().StringVar(&quotaSet.username, "username", "", "Username")

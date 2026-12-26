@@ -83,6 +83,7 @@ func attachOperationHandlers(root *cobra.Command, a *App) {
 				if err != nil {
 					return errorDetail(err)
 				}
+				printAccess(a.output(), plan.Access)
 				job, err := service.Start(command.Context(), operations.Start{PlanID: plan.ID, Digest: plan.Digest, Key: operationRequestKey(), Confirmed: true})
 				if err != nil {
 					return err
@@ -123,7 +124,7 @@ func attachOperationHandlers(root *cobra.Command, a *App) {
 						case "queued", "running":
 							continue
 						}
-						if row.State != "succeeded" && userGlobalMutation(subscriptionUserAction(id)) {
+						if row.State != "succeeded" && accessMutation(id) {
 							if err := a.partialUserChange(plan, row, service.TargetFailure); err != nil {
 								if result, e := service.Result(job.ID); e == nil && result.Warnings != "" {
 									fmt.Fprintln(a.output(), result.Warnings)

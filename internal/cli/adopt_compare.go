@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -41,16 +42,23 @@ func (a *App) adoptTarget(srv model.Server, users []model.User, token string, se
 	if err != nil || len(servers) == 0 {
 		return target, err
 	}
-	if target.others, err = a.canonicalUsersFromServers(servers, nil); err != nil {
+	if target.others, err = a.canonicalGlobalUsers(); err != nil {
 		return target, err
 	}
-	// The checks of the store ask for a number, and a new server has none yet.
-	srv.Enabled, srv.ID = false, max(srv.ID, 1)
+	access, err := a.store.Access(a.ctx)
+	if err != nil {
+		return target, err
+	}
+	// The checks of the store ask for a number. A new server has none yet, and no group has it.
+	srv.Enabled = false
+	if srv.ID == 0 {
+		srv.ID = math.MaxInt64
+	}
 	users = slices.Clone(users)
 	for i := range users {
 		users[i].ServerID = srv.ID
 	}
-	wanted, err := mergeCanonicalUsers(srv, users, target.others, true, extraUsersKeep)
+	wanted, err := mergeCanonicalUsers(srv, users, target.others, true, extraUsersKeep, access)
 	target.users = wanted.users
 	return target, err
 }
@@ -148,7 +156,9 @@ func (p *adoptPlan) compareTargetUsers(target adoptTarget) {
 		}
 	}
 	for _, u := range p.users {
-		if !stays[u.Username] && effectiveUserEnabled(*u) {
+		if _, known := target.others[u.Username]; known && !stays[u.Username] && effectiveUserEnabled(*u) {
+			p.differ("user %s: has access here, but no group of this person has the server, and a deploy removes the access", u.Username)
+		} else if !stays[u.Username] && effectiveUserEnabled(*u) {
 			p.differ("user %s: is not in this workspace, and a deploy removes the access", u.Username)
 		}
 	}

@@ -23,6 +23,9 @@ func (a *App) newUserAddCmd() *cobra.Command {
 		quota    int64
 		notes    string
 		tags     string
+		groups   string
+
+		allowNoServer bool
 	}
 	cmd := &cobra.Command{
 		Use:   "add",
@@ -69,10 +72,14 @@ func (a *App) newUserAddCmd() *cobra.Command {
 				TagsCSV:          add.tags,
 			}
 
+			groups, err := parseNames(add.groups)
+			if err != nil {
+				return err
+			}
 			if err := a.refuseUserLike(add.username, email); err != nil {
 				return err
 			}
-			return a.runUserChange(userChange{action: "add", username: add.username, user: template})
+			return a.runUserChange(userChange{action: "add", people: []changedPerson{{add.username, template}}, groups: groups, allowNoServer: add.allowNoServer})
 		},
 	}
 	cmd.Flags().StringVar(&add.username, "username", "", "Username")
@@ -82,6 +89,7 @@ func (a *App) newUserAddCmd() *cobra.Command {
 	cmd.Flags().Int64Var(&add.quota, "quota-bytes", 0, "Rolling 30d traffic quota in bytes (default 300GB when unset)")
 	cmd.Flags().StringVar(&add.notes, "notes", "", "Notes")
 	cmd.Flags().StringVar(&add.tags, "tags", "", "Comma separated tags")
+	groupFlags(cmd, &add.groups, &add.allowNoServer)
 	_ = cmd.MarkFlagRequired("username")
 	return cmd
 }
@@ -109,7 +117,7 @@ func (a *App) newUserExpirySetCmd() *cobra.Command {
 			if expiry == nil {
 				return fmt.Errorf("--date is required")
 			}
-			return a.runUserChange(userChange{action: "expiry-set", username: set.username, expiry: expiry})
+			return a.runUserChange(userChange{action: "expiry-set", people: onePerson(set.username), expiry: expiry})
 		},
 	}
 	cmd.Flags().StringVar(&set.username, "username", "", "Username")
@@ -134,7 +142,7 @@ func (a *App) newUserExpiryClearCmd() *cobra.Command {
 				return err
 			}
 			clear.username = username
-			return a.runUserChange(userChange{action: "expiry-clear", username: clear.username})
+			return a.runUserChange(userChange{action: "expiry-clear", people: onePerson(clear.username)})
 		},
 	}
 	cmd.Flags().StringVar(&clear.username, "username", "", "Username")
@@ -157,7 +165,7 @@ func (a *App) newUserRemoveCmd() *cobra.Command {
 				return err
 			}
 			rm.username = username
-			return a.runUserChange(userChange{action: "rm", username: rm.username})
+			return a.runUserChange(userChange{action: "rm", people: onePerson(rm.username)})
 		},
 	}
 	cmd.Flags().StringVar(&rm.username, "username", "", "Username")
@@ -196,7 +204,7 @@ func (a *App) newUserSetEnabledCmd(enable bool) *cobra.Command {
 				return err
 			}
 			toggle.username = username
-			return a.runUserChange(userChange{action: name, username: toggle.username, skipMissing: a.skipMissingUsers})
+			return a.runUserChange(userChange{action: name, people: onePerson(toggle.username), skipMissing: a.skipMissingUsers})
 		},
 	}
 	cmd.Flags().StringVar(&toggle.username, "username", "", "Username")

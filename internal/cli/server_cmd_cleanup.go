@@ -59,6 +59,15 @@ func (a *App) newServerCleanupCmd() *cobra.Command {
 			fmt.Fprintf(a.output(), "- remove xraykeeper docker volumes: %v\n", cleanup.removeVolumes)
 			fmt.Fprintf(a.output(), "- remove remote backups (%s): %v\n", deploy.RemoteBackupDir, removeBackupsEffective)
 			fmt.Fprintf(a.output(), "- remove local metadata: %v\n", cleanup.removeLocal)
+			change := func(s *accessState) { s.serverOut(srv.ID) }
+			if cleanup.removeLocal {
+				change = func(s *accessState) { s.serverGone(srv.ID) }
+			}
+			plan, err := a.planServerAccess(change)
+			if err != nil {
+				return err
+			}
+			printAccess(a.output(), plan.preview())
 			fmt.Fprintf(a.output(), "- dry-run mode: %v\n", a.dryRun)
 			if err := a.deliveryHostGuard(*srv, "cleanup"); err != nil {
 				return err
@@ -136,6 +145,17 @@ func (a *App) newServerCleanupCmd() *cobra.Command {
 // When removeLocal is true it deletes server record and dependent local rows.
 // Otherwise it keeps metadata but marks server disabled to exclude it from global fan-out operations.
 func (a *App) finalizeCleanupLocalState(srv *model.Server, removeLocal bool) error {
+	change := func(s *accessState) { s.serverOut(srv.ID) }
+	if removeLocal {
+		change = func(s *accessState) { s.serverGone(srv.ID) }
+	}
+	plan, err := a.planServerAccess(change)
+	if err != nil {
+		return err
+	}
+	if err := a.store.SaveUserChanges(a.ctx, plan.changes); err != nil {
+		return err
+	}
 	if removeLocal {
 		return a.store.DeleteServerByName(a.ctx, srv.Name)
 	}

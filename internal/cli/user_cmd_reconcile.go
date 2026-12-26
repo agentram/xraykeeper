@@ -66,6 +66,10 @@ func (a *App) newUserReconcileCmd() *cobra.Command {
 				srcByName[u.Username] = u
 			}
 
+			access, err := a.store.Access(a.ctx)
+			if err != nil {
+				return err
+			}
 			var actions []reconcileAction
 			for _, target := range targets {
 				targetUsers, err := a.store.ListUsers(a.ctx, target.ID)
@@ -78,6 +82,9 @@ func (a *App) newUserReconcileCmd() *cobra.Command {
 				}
 
 				for username, srcUser := range srcByName {
+					if !access.Allows(username, target.ID) {
+						continue // a record there goes below
+					}
 					dstUser, ok := targetByName[username]
 					if !ok {
 						actions = append(actions, reconcileAction{kind: "add", server: target.Name, username: username})
@@ -94,7 +101,7 @@ func (a *App) newUserReconcileCmd() *cobra.Command {
 					})
 				}
 				for username := range targetByName {
-					if _, ok := srcByName[username]; ok {
+					if _, ok := srcByName[username]; access.Allows(username, target.ID) && (ok || !access.Allows(username, source.ID)) {
 						continue
 					}
 					actions = append(actions, reconcileAction{kind: "delete", server: target.Name, username: username})
@@ -145,6 +152,9 @@ func (a *App) newUserReconcileCmd() *cobra.Command {
 				}
 
 				for username, srcUser := range srcByName {
+					if !access.Allows(username, target.ID) {
+						continue // a record there goes below
+					}
 					dstUser, ok := targetByName[username]
 					if !ok {
 						add := srcUser
@@ -177,7 +187,7 @@ func (a *App) newUserReconcileCmd() *cobra.Command {
 					}
 				}
 				for username := range targetByName {
-					if _, ok := srcByName[username]; ok {
+					if _, ok := srcByName[username]; access.Allows(username, target.ID) && (ok || !access.Allows(username, source.ID)) {
 						continue
 					}
 					if err := a.store.DeleteUser(a.ctx, target.ID, username); err != nil {

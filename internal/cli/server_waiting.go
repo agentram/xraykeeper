@@ -78,7 +78,7 @@ func (a *App) leftOut(plan operations.Plan) string {
 	switch {
 	case plan.Action == "update.apply" && all:
 		effect = "it is not updated"
-	case !userGlobalMutation(subscriptionUserAction(plan.Action)):
+	case !accessMutation(plan.Action):
 		return ""
 	}
 	names, err := a.waitingNames()
@@ -126,7 +126,7 @@ func refuseWaiting(waiting map[string]error, action *operations.Action, request 
 		return waiting[firstName(waiting)]
 	case id == "server.add", id == "user.reconcile" && request.Values["to-server"] == "" && all:
 		return waiting[firstName(waiting)]
-	case id == "server.remove", id == "server.backup", id == "stats.sync", strings.HasPrefix(id, "server.set-"), strings.HasPrefix(id, "server.profile."), strings.HasPrefix(id, "observe."),
+	case id == "server.remove", id == "server.backup", id == "stats.sync", strings.HasPrefix(id, "server.set-"), strings.HasPrefix(id, "server.profile."), groupMutation(id), strings.HasPrefix(id, "observe."),
 		strings.HasPrefix(id, "user.") && id != "user.reconcile" && !strings.HasPrefix(id, "user.debug."):
 		return nil
 	}

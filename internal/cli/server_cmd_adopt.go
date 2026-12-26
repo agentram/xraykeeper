@@ -565,7 +565,7 @@ func (d *adoption) takeAdopted(found *deploy.Installation, saved, shown []string
 		return err
 	}
 	d.acceptingServer, d.extraUsers = true, extraUsersKeep
-	if _, err := d.takeServerIntoUse(*srv); err != nil {
+	if _, _, err := d.takeServerIntoUse(*srv); err != nil {
 		return err
 	}
 	d.say("%s is in use. Nothing was changed on it yet.\nNext: `%s deploy %s`", srv.Name, d.programName(), quoted(srv.Name))

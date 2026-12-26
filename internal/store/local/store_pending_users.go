@@ -44,7 +44,7 @@ type UserChanges struct {
 
 // Empty reports whether there is nothing to save.
 func (c UserChanges) Empty() bool {
-	return len(c.Add)+len(c.Update)+len(c.Delete)+len(c.Pending)+len(c.WithoutServer) == 0 && c.EnableServer == 0 && c.DisableServer == 0 && !c.SetGroups
+	return len(c.Add)+len(c.Update)+len(c.Delete)+len(c.Pending)+len(c.WithoutServer)+len(c.Forget) == 0 && c.EnableServer == 0 && c.DisableServer == 0 && !c.SetGroups
 }
 
 // SaveUserChanges writes the wanted state of users and what the servers still have to apply.

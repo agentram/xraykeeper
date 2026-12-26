@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"net/mail"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -57,6 +58,18 @@ func (s ReadService) PlanUser(ctx context.Context, request dto.UserPlanRequest) 
 	if err != nil {
 		return dto.UserPlan{}, &Error{Code: "WORKSPACE_UNAVAILABLE"}
 	}
+	access, err := st.Access(ctx)
+	if err != nil {
+		return dto.UserPlan{}, &Error{Code: "WORKSPACE_UNAVAILABLE"}
+	}
+	without, err := st.ListPeopleWithoutServer(ctx)
+	if err != nil {
+		return dto.UserPlan{}, &Error{Code: "WORKSPACE_UNAVAILABLE"}
+	}
+	targets = slices.DeleteFunc(targets, func(target dto.UserPlanTarget) bool {
+		id, _ := serverID(target.ServerID)
+		return !access.Allows(request.Username, id)
+	})
 	if len(targets) > 100 {
 		return dto.UserPlan{}, &Error{Code: "PLAN_TOO_LARGE"}
 	}
@@ -80,6 +93,12 @@ func (s ReadService) PlanUser(ctx context.Context, request dto.UserPlanRequest) 
 		RequiredSteps: []string{"transport_and_policy_preflight", "stored_plan_and_writer_locks", "verified_backups", "durable_execution_journal", "per_node_reconciliation", "connection_verification", "subscription_publication"}}
 	if len(targets) == 0 {
 		plan.Issues = append(plan.Issues, "NO_ENABLED_SERVERS")
+	}
+	if len(access.GroupsOf(request.Username)) > 0 {
+		plan.Scope = "group_servers"
+	}
+	if request.Action == "create" && slices.ContainsFunc(without, func(u model.User) bool { return u.Username == request.Username }) {
+		plan.Issues = append(plan.Issues, "USER_EXISTS")
 	}
 	if conflict {
 		plan.Issues = append(plan.Issues, "IDENTITY_CONFLICT")

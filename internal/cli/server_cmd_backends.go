@@ -27,6 +27,7 @@ func (a *App) newServerBackendAttachCmd() *cobra.Command {
 		proxy    string
 		backend  string
 		priority int
+		allow    bool
 	}
 	cmd := &cobra.Command{
 		Use:   "attach",
@@ -85,6 +86,19 @@ func (a *App) newServerBackendAttachCmd() *cobra.Command {
 					}
 				}
 			}
+			plan, err := a.planServerAccess(func(s *accessState) { s.attach(model.PoolLink{Entry: proxy.ID, Backend: backend.ID}) })
+			if err != nil {
+				return err
+			}
+			printAccess(a.output(), plan.preview())
+			if len(plan.withoutServer) > 0 && !opts.allow {
+				return withoutServerError(plan.withoutServer)
+			}
+			if a.dryRun {
+				fmt.Fprintf(a.output(), "dry-run: would attach backend %s to %s\n", backend.Name, proxy.Name)
+				a.dryRunSummary()
+				return nil
+			}
 			for _, server := range assigned {
 				if err := a.store.UpdateServer(a.ctx, &server); err != nil {
 					return fmt.Errorf("assign proxy_service_uuid to backend %s: %w", server.Name, err)
@@ -98,12 +112,17 @@ func (a *App) newServerBackendAttachCmd() *cobra.Command {
 			}); err != nil {
 				return err
 			}
+			if err := a.store.SaveUserChanges(a.ctx, plan.changes); err != nil {
+				return err
+			}
 			fmt.Fprintf(a.output(), "backend attached: proxy=%s backend=%s priority=%d\n", proxy.Name, backend.Name, priority)
+			a.printWaiting(plan)
 			return nil
 		},
 	}
 	cmd.Flags().StringVar(&opts.proxy, "proxy", "", "Proxy server name")
 	cmd.Flags().StringVar(&opts.backend, "backend", "", "Backend vpn server name")
+	allowNoServerFlag(cmd, &opts.allow)
 	cmd.Flags().IntVar(&opts.priority, "priority", 100, "Backend priority (lower is preferred in list output)")
 	_ = cmd.MarkFlagRequired("proxy")
 	_ = cmd.MarkFlagRequired("backend")
@@ -114,6 +133,7 @@ func (a *App) newServerBackendDetachCmd() *cobra.Command {
 	var opts struct {
 		proxy   string
 		backend string
+		allow   bool
 	}
 	cmd := &cobra.Command{
 		Use:   "detach",
@@ -127,18 +147,47 @@ func (a *App) newServerBackendDetachCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			plan, err := a.planServerAccess(func(s *accessState) { s.detach(model.PoolLink{Entry: proxy.ID, Backend: backend.ID}) })
+			if err != nil {
+				return err
+			}
+			printAccess(a.output(), plan.preview())
+			if len(plan.withoutServer) > 0 && !opts.allow {
+				return withoutServerError(plan.withoutServer)
+			}
+			if a.dryRun {
+				fmt.Fprintf(a.output(), "dry-run: would detach backend %s from %s\n", backend.Name, proxy.Name)
+				a.dryRunSummary()
+				return nil
+			}
 			if err := a.store.DeleteProxyBackend(a.ctx, proxy.ID, backend.ID); err != nil {
 				return err
 			}
+			if err := a.store.SaveUserChanges(a.ctx, plan.changes); err != nil {
+				return err
+			}
 			fmt.Fprintf(a.output(), "backend detached: proxy=%s backend=%s\nnext: xraykeeper server ha-apply %s\n", proxy.Name, backend.Name, proxy.Name)
+			a.printWaiting(plan)
 			return nil
 		},
 	}
 	cmd.Flags().StringVar(&opts.proxy, "proxy", "", "Proxy server name")
 	cmd.Flags().StringVar(&opts.backend, "backend", "", "Backend vpn server name")
+	allowNoServerFlag(cmd, &opts.allow)
 	_ = cmd.MarkFlagRequired("proxy")
 	_ = cmd.MarkFlagRequired("backend")
 	return cmd
+}
+
+// printWaiting tells which servers have to get a changed list of people.
+func (a *App) printWaiting(plan changePlan) {
+	if len(plan.targets) > 0 {
+		names := make([]string, len(plan.targets))
+		for i, srv := range plan.targets {
+			names[i] = srv.Name
+		}
+		fmt.Fprintf(a.output(), "- the people of these servers changed; %s gives it to them\n", deployCommands(names))
+	}
 }
 
 func (a *App) newServerBackendListCmd() *cobra.Command {

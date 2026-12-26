@@ -24,6 +24,9 @@ type User struct {
 	UnmeteredNodes    int      `json:"unmeteredNodes"`
 	PolicyDiff        bool     `json:"policyDiff"`
 	IdentityConflict  bool     `json:"identityConflict"`
+	// Groups are the groups of the user. WithoutServer tells that no server in use is open to the user.
+	Groups        []string `json:"groups,omitempty"`
+	WithoutServer bool     `json:"withoutServer,omitempty"`
 }
 
 type UserPage struct {

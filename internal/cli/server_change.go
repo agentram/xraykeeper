@@ -37,7 +37,7 @@ const changeTimeout = 25 * time.Second
 // sendsState lists the operations that write the state of this workspace to a server, or compare it
 // with the server. A cleanup is not one: it removes everything, whatever this workspace knows.
 func sendsState(action string) bool {
-	return action == "server.restore" || returnsToBackup(action) || userGlobalMutation(subscriptionUserAction(action))
+	return action == "server.restore" || returnsToBackup(action) || accessMutation(action)
 }
 
 // lastChangeCommand prints the last change of the server, or nothing when it has none.

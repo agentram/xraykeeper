@@ -29,6 +29,8 @@ type Step = api.Step
 type Job = api.Job
 type Result = api.Result
 type Progress = api.Progress
+type AccessPreview = api.AccessPreview
+type AccessChange = api.AccessChange
 
 // maxProgress bounds the step events kept on one job, and progressJobs the jobs that
 // carry them in a list, so the list stays far below the machine message limit.

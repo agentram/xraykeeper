@@ -81,7 +81,7 @@ func renderBackupTable(archives []backup.Archive) string {
 
 // backupReason names the change that an operation makes a backup for.
 func backupReason(action string) backup.Reason {
-	if userGlobalMutation(subscriptionUserAction(action)) || action == "user.reconcile" {
+	if accessMutation(action) || action == "user.reconcile" {
 		return backup.ReasonUser
 	}
 	switch action {

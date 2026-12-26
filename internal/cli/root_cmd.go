@@ -93,7 +93,9 @@ type App struct {
 	// steer the step of the coordinator that saves a user change for all its servers.
 	changeTargets    []int64
 	savingUserChange bool
-	resumingChange   bool
+	// planning receives what a change of people or groups would do, which is then not saved.
+	planning       *changePlan
+	resumingChange bool
 	// changedSincePlan is set when a resumed change finds a workspace that is not the one of its
 	// plan: either the change is saved already, or somebody changed something else later.
 	changedSincePlan bool
@@ -213,6 +215,7 @@ func newRootCmd(app *App) *cobra.Command {
 	cmd.AddCommand(app.serverCmd())
 	cmd.AddCommand(app.doctorCmd())
 	cmd.AddCommand(app.userCmd())
+	cmd.AddCommand(app.newGroupCmd())
 	cmd.AddCommand(app.subscriptionCmd())
 	cmd.AddCommand(app.statsCmd())
 	cmd.AddCommand(app.configCmd())

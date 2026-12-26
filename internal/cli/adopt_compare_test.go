@@ -494,7 +494,7 @@ func TestAnUnlimitedUserStaysUnlimitedOnAnotherServer(t *testing.T) {
 	if err := st.AddServer(t.Context(), &other); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := (&App{ctx: t.Context(), dataDir: f.old, store: st}).takeServerIntoUse(other); err != nil {
+	if _, _, err := (&App{ctx: t.Context(), dataDir: f.old, store: st}).takeServerIntoUse(other); err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range adoptUsers() {
