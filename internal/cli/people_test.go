@@ -133,6 +133,10 @@ func TestSeveralUsersAreOneChangeOfEachServer(t *testing.T) {
 	wantText(t, out, "lose access:\n  main: carl, dora, erik, fred", "4 users removed")
 	each("remove", func(server, name string) bool { f.onServer(server, name, false); return true })
 	f.onServer("main", "alice", true)
+	// Without groups the workspace stays open for earlier releases.
+	if tables, number := tablesOf(t, f.dir); number > 3 || slices.Contains(tables, "access_groups") || slices.Contains(tables, "people_without_server") {
+		t.Fatalf("schema %d with the tables %v", number, tables)
+	}
 }
 
 func TestSeveralUsersOfAGroup(t *testing.T) {
