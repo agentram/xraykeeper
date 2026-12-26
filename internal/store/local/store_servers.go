@@ -270,6 +270,15 @@ func (s *Store) DeleteServerByName(ctx context.Context, name string) error {
 			return err
 		}
 	}
+	var groups int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='access_group_servers'`).Scan(&groups); err != nil {
+		return err
+	}
+	if groups > 0 {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM access_group_servers WHERE server_id=?`, serverID); err != nil {
+			return err
+		}
+	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM workspace_meta WHERE key IN (?, ?)`, adoptKey(serverID), placeholderKey(serverID)); err != nil {
 		return err
 	}

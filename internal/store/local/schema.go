@@ -32,8 +32,12 @@ const (
 	profilesSchemaVersion = 3
 	profilesSchemaRelease = model.NewProfilesRelease
 
+	// An older release gives everybody access to every server. The first group gives this number.
+	groupsSchemaVersion = 4
+	groupsSchemaRelease = model.GroupsRelease
+
 	// schemaSupported is the highest number that this program can use.
-	schemaSupported = profilesSchemaVersion
+	schemaSupported = groupsSchemaVersion
 )
 
 // CodeWorkspaceNewer is the stable code of NewerWorkspaceError for XrayKeeper Desk.
