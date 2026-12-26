@@ -31,6 +31,9 @@ const (
 	// delivered as 0640 root:XrayRuntimeGID: readable by the xray container but not by other
 	// local users on a shared host.
 	XrayRuntimeGID = 65532
+	// APIAddress is the address of Xray in the network that it shares only with the agent. The compose
+	// files have it too.
+	APIAddress = "192.0.2.2"
 )
 
 var (

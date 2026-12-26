@@ -311,7 +311,7 @@ func RenderBundle(in Input) (*Bundle, error) {
 		LimitFallbackDownload:   in.RealityLimitFallbackDownload,
 		ShortIDs:                util.ParseCSV(in.Server.RealityShortIDs),
 		EnabledProfiles:         in.Server.NormalizedEnabledProfiles(),
-		APIListen:               "0.0.0.0",
+		APIListen:               APIAddress,
 		APIPort:                 10085,
 		LogLevel:                in.XrayLogLevel,
 		AccessLogPath:           AccessLogPath(in.ConnectionDiagnostics, in.XrayAccessLogPath),

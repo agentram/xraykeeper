@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"xraykeeper/internal/deploy"
 	"xraykeeper/internal/model"
 	"xraykeeper/internal/util"
 	"xraykeeper/internal/xraycfg"
@@ -48,7 +49,7 @@ func (a *App) buildXraySpec(srv model.Server, users []model.User) (xraycfg.Spec,
 		LimitFallbackDownload:   fallbackDownload,
 		ShortIDs:                util.ParseCSV(srv.RealityShortIDs),
 		EnabledProfiles:         srv.NormalizedEnabledProfiles(),
-		APIListen:               "0.0.0.0",
+		APIListen:               deploy.APIAddress,
 		APIPort:                 10085,
 		LogLevel:                a.xrayLogLevel(),
 		AccessLogPath:           settings.accessLogPath(),

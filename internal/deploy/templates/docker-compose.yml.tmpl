@@ -10,8 +10,6 @@ services:
     ports:
       - "443:443/tcp"
       # XRAYKEEPER_XRAY_PROFILE_PORTS
-    expose:
-      - "10085"
     volumes:
       - ./xray/config.json:/etc/xray/config.json:ro
       - ./logs:/var/log/xraykeeper
@@ -23,7 +21,9 @@ services:
         max-size: "10m"
         max-file: "5"
     networks:
-      - xraykeeper-net
+      xraykeeper-net:
+      xraykeeper-api:
+        ipv4_address: 192.0.2.2
 
   # XRAYKEEPER_CAMOUFLAGE_WEB_SERVICE
 
@@ -31,7 +31,7 @@ services:
     image: ${XRAYKEEPER_AGENT_IMAGE}
     container_name: xraykeeper-agent
     restart: unless-stopped
-    command: ["/usr/local/bin/xraykeeper-agent", "--listen", ":9090", "--xray-api", "xray:10085", "--db-path", "/var/lib/xraykeeper-agent", "--poll-interval", "30s", "--log-level", "${XRAYKEEPER_AGENT_LOG_LEVEL:-info}", "--cert-file", "${XRAYKEEPER_AGENT_CERT_FILE:-}", "--connection-diagnostics", "${XRAYKEEPER_CONNECTION_DIAGNOSTICS:-basic}", "--xray-access-log", "${XRAYKEEPER_XRAY_ACCESS_LOG:-/var/log/xraykeeper/xray-access.log}", "--access-log-max-bytes", "${XRAYKEEPER_XRAY_ACCESS_LOG_MAX_BYTES:-31457280}"]
+    command: ["/usr/local/bin/xraykeeper-agent", "--listen", ":9090", "--xray-api", "192.0.2.2:10085", "--db-path", "/var/lib/xraykeeper-agent", "--poll-interval", "30s", "--log-level", "${XRAYKEEPER_AGENT_LOG_LEVEL:-info}", "--cert-file", "${XRAYKEEPER_AGENT_CERT_FILE:-}", "--connection-diagnostics", "${XRAYKEEPER_CONNECTION_DIAGNOSTICS:-basic}", "--xray-access-log", "${XRAYKEEPER_XRAY_ACCESS_LOG:-/var/log/xraykeeper/xray-access.log}", "--access-log-max-bytes", "${XRAYKEEPER_XRAY_ACCESS_LOG_MAX_BYTES:-31457280}"]
     environment:
       - XRAYKEEPER_USER_ONLINE_STATS=true
       - XRAYKEEPER_AGENT_TOKEN=${XRAYKEEPER_AGENT_TOKEN:-}
@@ -51,6 +51,7 @@ services:
         max-file: "5"
     networks:
       - xraykeeper-net
+      - xraykeeper-api
 
 volumes:
   xraykeeper-agent-data:
@@ -58,3 +59,10 @@ volumes:
 networks:
   xraykeeper-net:
     driver: bridge
+  # Only the agent reaches the management interface of Xray. The addresses are from a range for
+  # documentation, so they meet no real network and take nothing from the address pools of Docker.
+  xraykeeper-api:
+    internal: true
+    ipam:
+      config:
+        - subnet: 192.0.2.0/29
