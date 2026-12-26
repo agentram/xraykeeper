@@ -378,15 +378,17 @@ func addDeltaTx(ctx context.Context, tx execer, email string, upDelta, downDelta
 	return err
 }
 
-// SetMeta stores a collector metadata key/value pair.
-func (s *Store) SetMeta(ctx context.Context, key, value string) error {
-	now := util.NowUTC().Format(time.RFC3339)
-	_, err := s.db.ExecContext(ctx, `
+const setMetaSQL = `
 		INSERT INTO collector_meta (k, v, updated_at)
 		VALUES (?, ?, ?)
 		ON CONFLICT(k)
 		DO UPDATE SET v=excluded.v, updated_at=excluded.updated_at
-	`, key, value, now)
+	`
+
+// SetMeta stores a collector metadata key/value pair.
+func (s *Store) SetMeta(ctx context.Context, key, value string) error {
+	now := util.NowUTC().Format(time.RFC3339)
+	_, err := s.db.ExecContext(ctx, setMetaSQL, key, value, now)
 	return err
 }
 

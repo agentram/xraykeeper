@@ -114,7 +114,7 @@ func TestFirstDeployAfterAnUpgradeKeepsTheSettingsOfTheServer(t *testing.T) {
 			}
 			// What a user change writes.
 			spec, err := a.buildXraySpec(srv, nil)
-			if err != nil || spec.SecurityProfile != "off" || spec.AccessLogPath != "" || spec.LimitFallbackUpload == nil {
+			if err != nil || spec.SecurityProfile != "off" || spec.AccessLogPath != "none" || spec.LimitFallbackUpload == nil {
 				t.Fatalf("a user change drops settings: %+v, %v", spec, err)
 			}
 		})

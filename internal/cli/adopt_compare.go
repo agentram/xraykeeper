@@ -276,6 +276,9 @@ func diffSettings(path string, before, after any, out map[string]bool) {
 	if strings.HasSuffix(path, ".settings.clients") || path == "log.loglevel" || reflect.DeepEqual(before, after) {
 		return
 	}
+	if path == "log.access" && before == nil && after == "none" {
+		return // versions before 2.4.0 left it out when connection diagnostics were off
+	}
 	one, two := settingsByName(before), settingsByName(after)
 	if one == nil || two == nil {
 		out[cmp.Or(path, "configuration")] = true

@@ -339,7 +339,6 @@ func RenderBundle(in Input) (*Bundle, error) {
 	for _, sub := range []string{
 		"xray",
 		"agent",
-		"logs",
 		"web",
 		"haproxy",
 		"geodata",
@@ -515,10 +514,11 @@ func RenderBundle(in Input) (*Bundle, error) {
 	return &Bundle{Dir: tmpDir, ConfigRaw: configRaw}, nil
 }
 
-// AccessLogPath is where Xray writes its access log, or empty when connection diagnostics are off.
+// AccessLogPath is where Xray writes its access log. Without a path Xray would write it to the log of
+// its container, so "none" turns it off.
 func AccessLogPath(mode string, path string) string {
 	if strings.EqualFold(strings.TrimSpace(mode), "off") {
-		return ""
+		return "none"
 	}
 	return strings.TrimSpace(path)
 }

@@ -25,7 +25,7 @@ Global flags:
 ```
 
 Use `--dry-run` for previews: it changes neither servers nor local state. User changes, `deploy`, `server cleanup`, `server set-host` and `server remove` print what they would do; a command with no preview stops with an error. A dry run writes nothing under the data directory: it reads a snapshot of the workspace, upgraded in a temporary copy when the schema is older, and stops if there is no workspace yet.
-Use `--debug` only for operator-side CLI troubleshooting; targeted per-user debug is a different feature and does not enable global debug logging.
+Use `--debug` only for operator-side CLI troubleshooting; targeted per-user debug is a different feature and does not enable global debug logging. A `deploy` with `--debug` also makes Xray write details, with addresses of people and sites, to the log of its container; deploy again without it when you are done.
 `--verbose` and `--debug` also print one `progress:` line per step to stderr, with its duration and retries.
 
 The SSH calls of one command share one connection per server through OpenSSH connection multiplexing; the private control socket is removed when the command ends. Set `XRAYKEEPER_SSH_MULTIPLEX=off` to open a connection per call.
@@ -468,7 +468,7 @@ Connection diagnostics answer support questions without enabling global debug lo
 
 Diagnostics are enabled by default with the [setting](upgrades.md#settings-of-a-server) `CONNECTION_DIAGNOSTICS=basic`.
 That is an intentional support tradeoff: the operator gets per-user connection metadata for troubleshooting, but no payloads, URLs, full source IPs, real UUIDs, or raw lines are stored in SQLite.
-Disable before deploy if needed:
+The counts are kept for 7 days. With `off`, Xray writes no access log at all. Disable before deploy if needed:
 
 ```bash
 ./xraykeeper server set-settings <server> CONNECTION_DIAGNOSTICS=off
@@ -477,9 +477,10 @@ Disable before deploy if needed:
 
 Default storage model:
 
-- raw Xray access log is scratch data under `/opt/xraykeeper/logs`
-- raw access log is capped at `30 MiB`
-- raw access log is not backed up
+- the raw access log of Xray has full addresses of people and sites; it stays in the memory of the server, not in a file on its disk
+- `xraykeeper-agent` counts new lines every 30 seconds and erases them at once
+- when the agent does not run, the log stops growing at 16 MiB; the agent counts it and erases it when it starts
+- the raw access log is not in backups, and a restart of the server clears it
 - SQLite stores aggregates by default
 - targeted debug stores only events for active debug sessions
 

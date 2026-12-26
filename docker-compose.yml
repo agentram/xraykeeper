@@ -14,7 +14,7 @@ services:
       - "10085"
     volumes:
       - ./xray/config.json:/etc/xray/config.json:ro
-      - ./logs:/var/log/xraykeeper
+      - xraykeeper-logs:/var/log/xraykeeper
       # XRAYKEEPER_XRAY_TLS_SELFSNI_VOLUMES
     # XRAYKEEPER_XRAY_TLS_SELFSNI_DEPENDS_ON
     logging:
@@ -41,7 +41,7 @@ services:
       - ./agent/xraykeeper-agent:/usr/local/bin/xraykeeper-agent:ro
       - xraykeeper-agent-data:/var/lib/xraykeeper-agent
       - ${XRAYKEEPER_CERT_FULLCHAIN_PATH:-/dev/null}:${XRAYKEEPER_AGENT_CERT_FILE:-/tmp/xraykeeper-agent-cert.pem}:ro
-      - ./logs:/var/log/xraykeeper
+      - xraykeeper-logs:/var/log/xraykeeper
     depends_on:
       - xray
     logging:
@@ -54,6 +54,13 @@ services:
 
 volumes:
   xraykeeper-agent-data:
+  # The raw connection log stays in memory. When nobody reads it, it stops growing at this size.
+  xraykeeper-logs:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "size=16m,mode=0770,uid=65532,gid=65532,nosuid,nodev,noexec"
 
 networks:
   xraykeeper-net:

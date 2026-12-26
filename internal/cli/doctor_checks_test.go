@@ -179,10 +179,7 @@ func TestDoctorXrayConfigMountsAccessLogDir(t *testing.T) {
 	}
 	for _, want := range []string{
 		"XRAY_IMAGE=$(sudo -n sed -n 's/^XRAY_IMAGE=//p' ./.env",
-		"sudo mkdir -p /opt/xraykeeper/logs",
-		"sudo chown 65532:65532 /opt/xraykeeper/logs",
-		"sudo chmod 770 /opt/xraykeeper/logs",
-		"-v /opt/xraykeeper/logs:/var/log/xraykeeper",
+		"--tmpfs /var/log/xraykeeper:size=1m,uid=65532,gid=65532",
 		"tls_selfsni_cert_dir=${XRAYKEEPER_TLS_SELFSNI_CERT_DIR:-/opt/xraykeeper/certs}",
 		":/etc/xray/certs:ro",
 	} {

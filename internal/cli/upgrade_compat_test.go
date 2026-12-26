@@ -366,10 +366,12 @@ func cutLines(t *testing.T, text, from, to string) string {
 
 // renderFixtureCompose returns docker-compose.yml without the intended changes since 1.11.2: the
 // public port no longer listens with MPTCP (1.22.0), and the agent of a server with the TLS profile
-// reads its certificate for the alerts (2.2.0).
+// reads its certificate for the alerts (2.2.0). The raw connection log moved into memory (2.4.0).
 func renderFixtureCompose(t *testing.T, app *App, srv model.Server) string {
 	t.Helper()
 	compose := cutLines(t, renderFixtureFile(t, app, srv, "docker-compose.yml"), "    environment:", "    ports:")
+	compose = cutLines(t, compose, "  # The raw connection log stays in memory. When nobody reads it, it stops growing at this size.", "")
+	compose = strings.ReplaceAll(compose, "- xraykeeper-logs:/var/log/xraykeeper\n", "- ./logs:/var/log/xraykeeper\n")
 	for now, before := range map[string]string{
 		`"--cert-file", "/etc/xraykeeper-certs/fullchain.pem"`:                                 `"--cert-file", "${XRAYKEEPER_AGENT_CERT_FILE:-}"`,
 		"${XRAYKEEPER_TLS_SELFSNI_CERT_DIR:-/opt/xraykeeper/certs}:/etc/xraykeeper-certs:ro\n": "${XRAYKEEPER_CERT_FULLCHAIN_PATH:-/dev/null}:${XRAYKEEPER_AGENT_CERT_FILE:-/tmp/xraykeeper-agent-cert.pem}:ro\n",

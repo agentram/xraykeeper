@@ -79,13 +79,16 @@ Expiry semantics:
 The default mode is `basic`; disable it with `xraykeeper server set-settings <server> CONNECTION_DIAGNOSTICS=off` and a deploy.
 This default collects per-user connection metadata for support, so operators who do not want that posture should set it to `off` explicitly.
 
-The raw access log is a bounded scratch file in the runtime log directory:
+The raw access log has full addresses of people and sites, so it lives only for a short time:
 
-- max size: `30 MiB` by default (setting `XRAY_ACCESS_LOG_MAX_BYTES`)
-- no backup/export
-- periodically truncated by `xraykeeper-agent`
+- it stays in the memory of the server, not in a file on its disk or in a backup; only a server with swap can move a part of its memory to the disk
+- the agent reads it every 30 seconds and erases the lines that it counted
+- when the agent does not run, the log stops growing at 16 MiB; the agent counts it and erases it when it starts
+- a deploy removes the file of versions before 2.4.0, also from the snapshots of earlier deploys
 
-The agent stores only aggregates by default: last seen, accepted/rejected counts, destination family counts, top destination ports, and hashed source-network buckets (`IPv4 /24`, `IPv6 /56`).
+With `off`, Xray writes no access log at all.
+
+The agent stores only aggregates by default, for 7 days: last seen, accepted/rejected counts, destination family counts, top destination ports, and hashed source-network buckets (`IPv4 /24`, `IPv6 /56`).
 It does not store payloads, URLs, full source IPs, real UUIDs, or raw access-log lines in SQLite.
 Source-network counts are troubleshooting hints, not exact device counts, especially when one user profile is shared across several people or devices.
 

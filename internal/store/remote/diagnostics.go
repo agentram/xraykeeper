@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -26,6 +27,19 @@ func (s *Store) RecordConnectionEvents(ctx context.Context, events []model.Conne
 	if len(events) == 0 {
 		return nil
 	}
+	return s.recordConnections(ctx, events, "", sourceBucketCap, debugEventCap, now)
+}
+
+// ConnectionLogOffsetKey keeps how much of the raw connection log is recorded.
+const ConnectionLogOffsetKey = "connection_access_log_offset"
+
+// RecordConnectionLog records the events of a part of the raw log together with the place where the part
+// ends, so a stop in between neither loses nor repeats them.
+func (s *Store) RecordConnectionLog(ctx context.Context, events []model.ConnectionEvent, end int64, sourceBucketCap int, debugEventCap int, now time.Time) error {
+	return s.recordConnections(ctx, events, strconv.FormatInt(end, 10), sourceBucketCap, debugEventCap, now)
+}
+
+func (s *Store) recordConnections(ctx context.Context, events []model.ConnectionEvent, offset string, sourceBucketCap int, debugEventCap int, now time.Time) error {
 	if sourceBucketCap <= 0 {
 		sourceBucketCap = DefaultSourceBucketCap
 	}
@@ -49,6 +63,11 @@ func (s *Store) RecordConnectionEvents(ctx context.Context, events []model.Conne
 	defer func() { _ = tx.Rollback() }()
 
 	nowText := util.NowUTC().Format(time.RFC3339)
+	if offset != "" {
+		if _, err := tx.ExecContext(ctx, setMetaSQL, ConnectionLogOffsetKey, offset, nowText); err != nil {
+			return err
+		}
+	}
 	if err := recordProfileConnectionsTx(ctx, tx, events, now, nowText); err != nil {
 		return err
 	}

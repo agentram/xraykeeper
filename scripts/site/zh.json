@@ -400,7 +400,7 @@
   "Questions": "常见问题",
   "No. XrayKeeper runs Xray with the VLESS protocol. OpenVPN clients and <1>.ovpn</1> files do not work with it.": "不是。XrayKeeper 运行的是采用 VLESS 协议的 Xray。OpenVPN 客户端和 <1>.ovpn</1> 文件都不适用。",
   "What does the server record about users?": "服务器会记录用户的哪些信息？",
-  "Traffic totals, who is connected, and connection counts that help with support. Statistics do not store page addresses or content, and the counts can be switched off. The <1>monitoring guide</1> lists what is kept.": "流量总量、谁在线，以及用于排查问题的连接计数。统计中不保存网页地址或内容，计数也可以关闭。<1>监控指南</1>列出了保存的内容。",
+  "Traffic totals, who is connected, and connection counts that help with support. To count them, the server keeps the addresses of people and sites in memory, usually for less than a minute, and then erases them. You can switch the counts off. The <1>monitoring guide</1> lists what is kept.": "流量总量、谁在线，以及用于排查问题的连接计数。为了计数，服务器会把用户和网站的地址留在内存中，通常不到一分钟，然后清除。计数可以关闭。<1>监控指南</1>列出了保存的内容。",
   "What is blocked by default?": "默认屏蔽什么？",
   "BitTorrent, public trackers, and connections to bare IPv6 addresses. The <1>security model</1> explains why and how to change it.": "BitTorrent、公共 tracker，以及直接连接 IPv6 地址。<1>安全模型</1>说明了原因和修改方法。",
   "Does it contact any service of the project?": "它会连接本项目的任何服务吗？",

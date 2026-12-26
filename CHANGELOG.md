@@ -27,6 +27,13 @@ Several users at once:
 - `user add --links <folder>` and `user links` write the links, and with `--qr` the QR codes, into a private
   folder (#161).
 
+Privacy:
+
+- Full addresses of people and sites no longer stay on the disk of a server. The raw connection log is in memory,
+  the agent erases each line within a minute after it counted it, and the log stops at 16 MiB when the agent does
+  not run. The next deploy removes the old file, also from the snapshots of earlier deploys (#193).
+- With `CONNECTION_DIAGNOSTICS=off` Xray wrote the same lines to the log of its container. Now it writes none (#193).
+
 Fixed:
 
 - `server backend attach` and `detach` ignored `--dry-run` and changed the workspace.
