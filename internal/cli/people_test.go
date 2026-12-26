@@ -344,3 +344,16 @@ func TestLinksOfSeveralUsersGoIntoAPrivateFolder(t *testing.T) {
 		t.Fatal("the ID of a single user is lost")
 	}
 }
+
+func TestAMessageAboutManyUsersIsShort(t *testing.T) {
+	var change userChange
+	for _, name := range strings.Split("a b c d e f g h i j k l", " ") {
+		change.people = append(change.people, onePerson(name)...)
+	}
+	if got := changedNames(change); got != "users=12 (a,b,c,d,e,f,g,h,i,j and 2 more)" {
+		t.Fatal(got)
+	}
+	if got := changedNames(userChange{people: onePerson("alice")}); got != "username=alice" {
+		t.Fatal(got)
+	}
+}

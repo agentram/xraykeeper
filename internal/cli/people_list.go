@@ -301,7 +301,7 @@ func (a *App) severalPeople(command *cobra.Command, args []string) (*cobra.Comma
 	if add && !links && flags.Changed("qr") {
 		return nil, errors.New("--qr needs --links with a folder")
 	}
-	if file == "" && group == "" && len(names) <= 1 && !(links && len(names) == 1) {
+	if file == "" && group == "" && len(names) <= 1 && (!links || len(names) == 0) {
 		if len(args) == 1 {
 			return nil, flags.Set("username", args[0])
 		}
