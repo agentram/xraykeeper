@@ -50,7 +50,12 @@ type Collector struct {
 	Expiry          *ExpiryEnforcer
 
 	mu sync.Mutex
+	// hourlyCleaned is the hour in which no old hourly rows were left.
+	hourlyCleaned time.Time
 }
+
+// hourlyCleanupBudget is the time that one collection spends on old rows.
+const hourlyCleanupBudget = 200 * time.Millisecond
 
 // Run collects stats on a ticker until ctx is canceled, performing one collection immediately on start.
 func (c *Collector) Run(ctx context.Context) error {
@@ -146,6 +151,15 @@ func (c *Collector) CollectOnce(ctx context.Context) error {
 	}
 	if err := c.Store.CleanupProfileConnections(ctx, now, 0); err != nil {
 		c.logger().Warn("old per-profile connection data not removed", "error", err)
+	}
+	if hour := now.Truncate(time.Hour); !hour.Equal(c.hourlyCleaned) {
+		done, err := c.Store.CleanupHourlyTraffic(ctx, now, hourlyCleanupBudget)
+		if err != nil {
+			c.logger().Warn("old hourly traffic not removed", "error", err)
+		}
+		if done {
+			c.hourlyCleaned = hour
+		}
 	}
 	if err := c.Store.SetMeta(ctx, "last_collect_at", now.Format(time.RFC3339)); err != nil {
 		if c.Observer != nil {

@@ -430,6 +430,38 @@ func (s *Store) UserTrafficBetween(ctx context.Context, email string, since time
 	return out, err
 }
 
+// HourlyTrafficRetention is a week, like the retention of connections. The longest window that reads
+// hourly rows is 24 hours; quotas and statistics use the daily and the total rows.
+const HourlyTrafficRetention = 7 * 24 * time.Hour
+
+// hourlyCleanupBatch is what one statement removes. The agent has one connection to its database, and
+// between two batches others get it. Smaller batches remove fewer rows in the same time, because each
+// one writes most of the index again.
+const hourlyCleanupBatch = 5000
+
+// CleanupHourlyTraffic removes old hourly rows for about the given time, and reports whether none are
+// left. An agent that ran for years has millions of them. Old rows come first in the table, so a batch
+// finds them without an index, which would take long to build.
+func (s *Store) CleanupHourlyTraffic(ctx context.Context, now time.Time, budget time.Duration) (bool, error) {
+	cutoff := now.UTC().Add(-HourlyTrafficRetention).Format(time.RFC3339)
+	for start := time.Now(); ; {
+		res, err := s.db.ExecContext(ctx, `
+			DELETE FROM user_traffic_hourly WHERE rowid IN (
+				SELECT rowid FROM user_traffic_hourly NOT INDEXED WHERE window_start < ? LIMIT ?
+			)
+		`, cutoff, hourlyCleanupBatch)
+		if err != nil {
+			return false, err
+		}
+		if n, err := res.RowsAffected(); err != nil || n < hourlyCleanupBatch {
+			return err == nil, err
+		}
+		if time.Since(start) >= budget {
+			return false, nil
+		}
+	}
+}
+
 // StartDebugSession enables short-lived event capture for one user.
 func (s *Store) StartDebugSession(ctx context.Context, email string, duration time.Duration, now time.Time) (model.ConnectionDebugSession, error) {
 	email = strings.TrimSpace(email)
