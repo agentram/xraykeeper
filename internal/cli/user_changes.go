@@ -629,8 +629,8 @@ func (a *App) applyPendingUsers(srv model.Server) error {
 		}
 		covered = withProfiles(srv, allProfiles())
 	}
-	redeploy := func(u model.User, cause error) error {
-		a.log().Warn("runtime user change failed, running deploy fallback", "server", srv.Name, "username", u.Username, "error", cause)
+	redeploy := func(failed []model.User, cause error) error {
+		a.log().Warn("runtime user change failed, running deploy fallback", "server", srv.Name, "username", userNames(failed), "error", cause)
 		a.deployForUser = true
 		defer func() { a.deployForUser = false }()
 		if err := a.initOrDeployServer(srv, false); err != nil {
@@ -642,10 +642,8 @@ func (a *App) applyPendingUsers(srv model.Server) error {
 		return err
 	}
 	// Removals go first: a new identity can reuse the email of a removed one.
-	for _, u := range remove {
-		if err := a.applyRuntimeUser(live, u, false, runtimeInboundTagsForServer(covered)...); err != nil {
-			return redeploy(u, err)
-		}
+	if failed, err := a.applyRuntimeUsers(live, remove, false, runtimeInboundTagsForServer(covered)...); err != nil {
+		return redeploy(failed, err)
 	}
 	if unknown != nil {
 		// Nobody waits for a deploy to lose access. The configuration still has these people, so the
@@ -672,21 +670,14 @@ func (a *App) applyPendingUsers(srv model.Server) error {
 	}
 	// The agent refuses to add a user whom its policy still calls disabled, so additions
 	// follow the policies.
-	for _, u := range add {
-		err := a.applyRuntimeUser(live, u, true)
-		if err != nil && !errors.Is(err, errRuntimeQuotaBlocked) {
-			// Xray refuses an email it already has. Replace that user before the last resort,
-			// which restarts Xray for everybody.
-			if err = a.applyRuntimeUser(live, u, false); err == nil {
-				err = a.applyRuntimeUser(live, u, true)
-			}
-		}
-		if errors.Is(err, errRuntimeQuotaBlocked) {
-			a.log().Info("runtime add skipped because user is blocked by quota", "server", srv.Name, "username", u.Username)
-			continue
+	if failed, err := a.applyRuntimeUsers(live, add, true); err != nil {
+		// Xray refuses an email it already has. Replace these users before the last resort, which
+		// restarts Xray for everybody.
+		if _, err = a.applyRuntimeUsers(live, failed, false); err == nil {
+			failed, err = a.applyRuntimeUsers(live, failed, true)
 		}
 		if err != nil {
-			return redeploy(u, err)
+			return redeploy(failed, err)
 		}
 	}
 	a.appliedUsers = pending
@@ -695,6 +686,24 @@ func (a *App) applyPendingUsers(srv model.Server) error {
 
 // releaseChangedQuotas lifts the traffic block of users whose limit changed.
 func (a *App) releaseChangedQuotas(srv model.Server, users []model.User) error {
+	if len(users) > fewUsers {
+		blocked, err := a.blockedByQuota(srv)
+		if err != nil {
+			return err
+		}
+		var calls []agentPost
+		for _, u := range users {
+			if !u.QuotaEnabled || blocked[u.Email] {
+				calls = append(calls, agentPost{"/quota/reset", map[string]string{"email": u.Email}})
+			}
+		}
+		for _, err := range a.postAgentCalls(srv, calls) {
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 	for _, u := range users {
 		blocked, err := a.isUserBlockedByQuota(srv, u.Email)
 		if err != nil {
@@ -717,6 +726,15 @@ func (a *App) clearAppliedUsers() error {
 	return a.store.ClearPendingUserChanges(a.ctx, applied)
 }
 
+// changedNames keeps a message about many people short.
+func changedNames(change userChange) string {
+	names := change.names()
+	if len(names) <= 10 {
+		return "username=" + strings.Join(names, ",")
+	}
+	return fmt.Sprintf("users=%d (%s and %d more)", len(names), strings.Join(names[:10], ","), len(names)-10)
+}
+
 // notifyUserChange reports an added or removed user to Telegram.
 func (a *App) notifyUserChange(srv model.Server, change userChange, err error) {
 	event := map[string]string{"add": "user_add", "rm": "user_remove"}[change.action]
@@ -727,7 +745,7 @@ func (a *App) notifyUserChange(srv model.Server, change userChange, err error) {
 	if errtext.Code(err) == "SERVER_IN_USE" {
 		return // the bot there belongs to another workspace
 	}
-	note := telegrambot.NotifyEvent{Event: event, Status: "success", Severity: "info", Source: "xraykeeper-cli", Message: fmt.Sprintf("server=%s username=%s", srv.Name, strings.Join(change.names(), ","))}
+	note := telegrambot.NotifyEvent{Event: event, Status: "success", Severity: "info", Source: "xraykeeper-cli", Message: "server=" + srv.Name + " " + changedNames(change)}
 	if err != nil {
 		note.Status, note.Severity, note.Message = "failure", "error", err.Error()
 	}
