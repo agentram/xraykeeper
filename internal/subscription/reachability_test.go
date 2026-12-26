@@ -4,75 +4,110 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestDeliveryVerificationRequiresTrustedTLSAndTheExactPublishedSnapshot(t *testing.T) {
 	body := "published-snapshot"
-	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/health" {
-			_, _ = w.Write([]byte("ok\n"))
-			return
-		}
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(body))
 	}))
 	defer server.Close()
 	if e := VerifyDelivery(context.Background(), server.URL, server.URL+"/profile", []byte(body)); e == nil {
 		t.Fatal("untrusted delivery certificate was accepted")
 	}
-	if e := verifyDelivery(context.Background(), server.URL, server.URL+"/profile", server.Client(), []byte(body)); e != nil {
+	if e := verifyDelivery(context.Background(), server.URL+"/profile", server.Client(), []byte(body)); e != nil {
 		t.Fatal(e)
 	}
-	if e := verifyDelivery(context.Background(), server.URL, server.URL+"/profile", server.Client(), []byte("other-snapshot")); e == nil {
+	if e := verifyDelivery(context.Background(), server.URL+"/profile", server.Client(), []byte("other-snapshot")); e == nil {
 		t.Fatal("unrelated delivery workspace accepted")
 	}
-	if e := verifyDelivery(context.Background(), server.URL, server.URL+"/profile", server.Client(), []byte("short"), []byte(body)); e != nil {
+	if e := verifyDelivery(context.Background(), server.URL+"/profile", server.Client(), []byte("short"), []byte(body)); e != nil {
 		t.Fatal("the full list of an older delivery service was refused", e)
 	}
 	body = ""
-	if e := verifyDelivery(context.Background(), server.URL, server.URL+"/profile", server.Client(), []byte("snapshot")); e == nil {
+	if e := verifyDelivery(context.Background(), server.URL+"/profile", server.Client(), []byte("snapshot")); e == nil {
 		t.Fatal("empty subscription accepted")
 	}
 }
 
-func TestActivationPreflightRequiresMountedPostRoute(t *testing.T) {
-	for _, fixture := range []struct {
-		name      string
-		invites   bool
-		blockPOST bool
+func TestVerifyRouteNeedsAnAddressThatDoesNotKnowAWrongLink(t *testing.T) {
+	_, _, handler := openFixture(t)
+	for _, tc := range []struct {
+		name  string
+		serve http.Handler
+		works bool
 	}{
-		{name: "health without invitations"},
-		{name: "proxy blocks POST", invites: true, blockPOST: true},
-		{name: "activation enabled", invites: true},
+		{"delivery", handler, true},
+		{"a site that answers every page", http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}), false},
+		{"delivery is down", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadGateway) }), false},
 	} {
-		t.Run(fixture.name, func(t *testing.T) {
-			_, _, handler := openFixture(t)
-			if fixture.invites {
-				var err error
-				handler.invites, err = OpenInvites(t.TempDir())
-				if err != nil {
-					t.Fatal(err)
-				}
-			}
-			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if fixture.blockPOST && r.Method == http.MethodPost {
-					w.WriteHeader(http.StatusNotFound)
-					return
-				}
-				handler.ServeHTTP(w, r)
-			}))
-			defer server.Close()
-			client := server.Client()
-			if err := verifyDelivery(t.Context(), server.URL, server.URL+"/health", client, []byte("ok")); err != nil {
-				t.Fatal("health route failed", err)
-			}
-			if err := verifyRoute(t.Context(), client, http.MethodGet, server.URL+"/sub/probe/invalid", deliveryHeader, nil); err != nil {
-				t.Fatal("subscription route was unavailable", err)
-			}
-			err := verifyActivation(t.Context(), server.URL, client)
-			if (err == nil) != (fixture.invites && !fixture.blockPOST) {
-				t.Fatalf("activation preflight = %v", err)
-			}
-		})
+		server := httptest.NewTLSServer(tc.serve)
+		if err := verifyRoute(t.Context(), server.URL, server.Client()); (err == nil) != tc.works {
+			t.Errorf("%s: %v", tc.name, err)
+		}
+		if err := VerifyRoute(t.Context(), server.URL); err == nil {
+			t.Errorf("%s: an untrusted certificate is accepted", tc.name)
+		}
+		server.Close()
+	}
+}
+
+func TestVerifyInviteLeavesTheCodeUnused(t *testing.T) {
+	_, store, handler := openFixture(t)
+	var err error
+	if handler.invites, err = OpenInvites(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	id, _, err := store.Publish("", "alice", "", []Entry{{Link: fixtureLink}}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundle, err := store.Read(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	withoutPOST, older := false, false
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case withoutPOST:
+			w.WriteHeader(http.StatusNotFound)
+		case older:
+			w.Header().Set("OVPN-Activation-Version", "1")
+			w.WriteHeader(http.StatusNotFound)
+		default:
+			handler.ServeHTTP(w, r)
+		}
+	}))
+	defer server.Close()
+	code, err := handler.invites.Issue(bundle, server.URL, time.Now(), time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func() error { return verifyInvite(t.Context(), code, server.Client()) }
+	if err := check(); err != nil {
+		t.Fatal(err)
+	}
+	withoutPOST = true
+	if check() == nil {
+		t.Fatal("a code is given out for a service that does not take it")
+	}
+	withoutPOST, older = false, true
+	if err := check(); err != nil {
+		t.Fatalf("a service before 2.4.0 is refused: %v", err)
+	}
+	older = false
+	_, secret, _ := strings.Cut(code, "#")
+	if got := postActivation(handler, secret, newToken()); got != http.StatusNoContent {
+		t.Fatalf("the check used the code: %d", got)
+	}
+	if err := handler.invites.Withdraw(code); err != nil || check() == nil {
+		t.Fatalf("a withdrawn code works: %v", err)
+	}
+	handler.now = func() time.Time { return time.Now().Add(2 * time.Hour) }
+	if code, err = handler.invites.Issue(bundle, server.URL, time.Now(), time.Hour); err != nil || check() == nil {
+		t.Fatalf("an expired code passes the check: %v", err)
 	}
 }

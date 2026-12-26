@@ -6,10 +6,11 @@ The format is based on Keep a Changelog and this repository uses plain semantic 
 
 ## 2.4.0
 
-Nothing changes in a workspace without groups: files, links and subscriptions stay the same.
+Links and subscriptions in use stay the same.
 
 Groups:
 
+- Without groups everybody uses every server, as before.
 - `group` decides which servers a person can use. People in groups use the servers of their groups; everybody else
   uses every server, as before. `user add --group` puts a new user into groups at once (#160).
 - A person who loses a server is removed there, also when the server was down at that moment. A deploy, a restore,
@@ -30,9 +31,14 @@ Several users at once:
 Privacy:
 
 - Full addresses of people and sites no longer stay on the disk of a server. The raw connection log is in memory,
-  the agent erases each line within a minute after it counted it, and the log stops at 16 MiB when the agent does
-  not run. The next deploy removes the old file, also from the snapshots of earlier deploys (#193).
+  the agent counts and erases each line within a minute, and the log stops at 16 MiB when the agent does not run.
+  The next deploy removes the old file, also from the snapshots of earlier deploys (#193).
 - With `CONNECTION_DIAGNOSTICS=off` Xray wrote the same lines to the log of its container. Now it writes none (#193).
+- A server that delivers subscriptions no longer shows that it does. A request without a valid link or code gets the
+  answer of any unknown page, for every address and method, and `/health` answers only inside the server. Unknown
+  pages of such a server now answer `404`, and your own `404.html` is used if there is one (#194).
+- After the deploy, earlier versions of the command line and of XrayKeeper Desk refuse to create links and codes for
+  this server (`DELIVERY_UNAVAILABLE`). Update them first. Apps and links in use are not affected (#194).
 
 Fixed:
 

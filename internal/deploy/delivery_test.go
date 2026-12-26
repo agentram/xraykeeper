@@ -52,16 +52,16 @@ func TestRenderBundleSubscriptionDelivery(t *testing.T) {
 			t.Fatalf("compose misses %q:\n%s", want, compose)
 		}
 	}
-	for _, path := range []string{"= /health", "^~ /sub/", "= /activate", "^~ /device/"} {
-		if !strings.Contains(nginx, "location "+path+" {\n    proxy_pass http://127.0.0.1:8088;") {
-			t.Fatalf("nginx does not forward %s:\n%s", path, nginx)
+	if !strings.Contains(nginx, "    try_files $uri $uri/ @delivery;\n") || strings.Contains(nginx, "/index.html") {
+		t.Fatalf("an unknown page is not answered by the delivery service:\n%s", nginx)
+	}
+	for _, name := range []string{"/sub/", "/activate", "/device/", "/health"} {
+		if strings.Contains(nginx, name) {
+			t.Fatalf("%s is treated apart from an unknown page:\n%s", name, nginx)
 		}
 	}
 	if !strings.Contains(compose, "    environment:\n      XRAYKEEPER_DELIVERY_PUBLIC_URL: \"https://vpn-a.example.net\"\n    read_only: true\n") {
 		t.Fatalf("the subscription page does not learn its public address:\n%s", compose)
-	}
-	if strings.Index(nginx, "/activate") > strings.Index(nginx, "location / {") {
-		t.Fatal("delivery routes must come before the site fallback")
 	}
 	for _, sub := range []string{"bundles", "invites"} {
 		info, err := os.Stat(filepath.Join(dir, "delivery", sub))
@@ -85,7 +85,7 @@ func TestRenderBundleDeliveryOrigin(t *testing.T) {
 
 func TestRenderBundleWithoutSubscriptionDelivery(t *testing.T) {
 	compose, nginx, dir := renderDeliveryBundle(t, model.TransportProfileTLSSelfSNIWeb, false)
-	if strings.Contains(compose, "xraykeeper-delivery") || strings.Contains(nginx, "/activate") {
+	if strings.Contains(compose, "xraykeeper-delivery") || strings.Contains(nginx, "delivery") {
 		t.Fatal("delivery rendered without being enabled")
 	}
 	if _, err := os.Stat(filepath.Join(dir, "delivery")); !os.IsNotExist(err) {

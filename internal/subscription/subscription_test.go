@@ -145,9 +145,6 @@ func TestDeliveryRejectsTraversalSymlinksAndUntrustedRecords(t *testing.T) {
 	if w := request(handler, http.MethodHead, path); w.Code != http.StatusOK || w.Body.Len() != 0 {
 		t.Fatal("HEAD returned a body or rejected the token")
 	}
-	if w := request(handler, http.MethodGet, "/health"); w.Code != 200 || w.Body.String() != "ok\n" {
-		t.Fatal("invalid health response")
-	}
 	file := filepath.Join(dir, id+".json")
 	for _, contents := range []string{"{bad-json", strings.Repeat("x", maxBundleBytes+1)} {
 		if err := os.WriteFile(file, []byte(contents), 0o600); err != nil {

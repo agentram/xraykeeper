@@ -14,30 +14,37 @@ import (
 	"xraykeeper/internal/ssh"
 )
 
-// fakeDeliveryCurl answers the probe like the web origin would in the given mode.
-const fakeDeliveryCurl = `#!/bin/sh
-for last; do :; done
-case "$FAKE_DELIVERY:$last" in
-healthy:*/health) printf 'ok\n\n200' ;;
-healthy:*/sub/*) printf 'HTTP/2 404\r\novpn-delivery-version: 1\r\ncache-control: no-store, private\r\n\r\nPROBE_CODE=404' ;;
-stale:*/health) printf '<html>\r\n<head><title>502 Bad Gateway</title></head>\r\n</html>\n502' ;;
-stale:*/sub/*) printf 'HTTP/2 502\r\nserver: nginx\r\n\r\nPROBE_CODE=502' ;;
-nodelivery:*/health) printf '<html>404</html>\n404' ;;
-nodelivery:*/sub/*) printf 'HTTP/2 404\r\nserver: nginx\r\n\r\nPROBE_CODE=404' ;;
-down:*) echo 'curl: (7) Failed to connect' >&2; printf '\n000'; exit 7 ;;
+// fakeDeliveryCurl answers the probe like the web origin would in the given mode, and fakeDeliverySudo
+// like the delivery service that the web container reaches.
+const (
+	fakeDeliveryCurl = `#!/bin/sh
+case "$FAKE_DELIVERY" in
+healthy) printf 404 ;;
+stale) printf 502 ;;
+unrouted) printf 200 ;;
+down) echo 'curl: (7) Failed to connect' >&2; printf 000; exit 7 ;;
 esac
 `
+	fakeDeliverySudo = `#!/bin/sh
+case "$FAKE_DELIVERY:$*" in
+healthy:*"exec xraykeeper-web"*127.0.0.1:8088/health*|unrouted:*"exec xraykeeper-web"*|down:*"exec xraykeeper-web"*) echo ok ;;
+*) echo 'connection refused' >&2; exit 1 ;;
+esac
+`
+)
 
 // deliveryProbeShell runs delivery probe commands in a local shell with a fake curl, so the
 // test covers the shell parsing of the real command. Other doctor commands get healthy answers.
 func deliveryProbeShell(t *testing.T, mode string, probes *int) func(ssh.Config, time.Duration, string) (ssh.Result, error) {
 	t.Helper()
 	bin := t.TempDir()
-	if err := os.WriteFile(filepath.Join(bin, "curl"), []byte(fakeDeliveryCurl), 0o755); err != nil {
-		t.Fatal(err)
+	for name, script := range map[string]string{"curl": fakeDeliveryCurl, "sudo": fakeDeliverySudo} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
 	return func(cfg ssh.Config, timeout time.Duration, cmd string) (ssh.Result, error) {
-		if !strings.Contains(cmd, "DELIVERY_HEALTH_CODE") {
+		if !strings.Contains(cmd, "DELIVERY_HEALTH=") {
 			return successfulDoctorExecHook(cfg, timeout, cmd)
 		}
 		*probes++
@@ -93,7 +100,7 @@ func TestDoctorDeliveryEnabledHealthy(t *testing.T) {
 	if !ok || check.Status != doctor.StatusPass || probes != 1 {
 		t.Fatalf("delivery check = %+v (found %v, probes %d), want one passing probe", check, ok, probes)
 	}
-	if got := strings.Join(check.Details, ","); got != "health=200,unknown_subscription=404,delivery_header=1" {
+	if got := strings.Join(check.Details, ","); got != "healthy=true,unknown_subscription=404" {
 		t.Fatalf("details = %q", got)
 	}
 	if report.OverallStatus != doctor.StatusPass {
@@ -106,8 +113,8 @@ func TestDoctorDeliveryEnabledBroken(t *testing.T) {
 		mode    string
 		message string
 	}{
-		{"stale", "delivery health route does not"},
-		{"nodelivery", "delivery health route does not"},
+		{"stale", "the delivery service does not"},
+		{"unrouted", "are not served by it"},
 		{"down", "does not answer over HTTPS"},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
@@ -150,20 +157,12 @@ func TestDoctorDeliveryDisabledSkipsProbe(t *testing.T) {
 	}
 }
 
-func TestDoctorDeliveryRouteWithoutDeliveryHeader(t *testing.T) {
+func TestDoctorDeliveryThatCannotBeChecked(t *testing.T) {
 	app := newDoctorDeliveryApp(t, true)
 	srv, err := app.store.GetServerByName(app.ctx, "main")
 	if err != nil {
 		t.Fatal(err)
 	}
-	app.remoteExecHook = func(ssh.Config, time.Duration, string) (ssh.Result, error) {
-		return ssh.Result{Stdout: "DELIVERY_HEALTH_CODE=200\nDELIVERY_HEALTH_BODY=ok\nDELIVERY_SUB_CODE=404\nDELIVERY_SUB_HEADER=0\n"}, nil
-	}
-	check := app.checkSubscriptionDelivery(&ssh.Runner{DryRun: true}, sshFromServer(*srv), *srv)
-	if check.Status != doctor.StatusFail || !strings.Contains(check.Message, "not served by delivery") {
-		t.Fatalf("check = %+v, want FAIL for a 404 that delivery did not send", check)
-	}
-
 	app.remoteExecHook = func(ssh.Config, time.Duration, string) (ssh.Result, error) {
 		return ssh.Result{}, errors.New("ssh timeout")
 	}
@@ -195,7 +194,7 @@ func TestBuildDeliveryProbeCommandQuotesDomain(t *testing.T) {
 	cmd := buildDeliveryProbeCommand("vpn.example.com")
 	for _, want := range []string{
 		"--resolve 'vpn.example.com:443:127.0.0.1'",
-		"'https://vpn.example.com/health'",
+		"http://127.0.0.1:8088/health",
 		"'https://vpn.example.com" + deliveryProbePath + "'",
 	} {
 		if !strings.Contains(cmd, want) {

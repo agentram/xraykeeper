@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/signal"
@@ -104,13 +105,18 @@ func (a *App) subscriptionInviteCmd() *cobra.Command {
 			}
 			defer invites.Close()
 			if checkService {
-				if err := subscription.VerifyActivation(cmd.Context(), origin); err != nil {
+				if err := subscription.VerifyRoute(cmd.Context(), origin); err != nil {
 					return err
 				}
 			}
 			code, err := invites.Issue(bundle, origin, time.Now(), ttl)
 			if err != nil {
 				return err
+			}
+			if checkService {
+				if err := subscription.VerifyInvite(cmd.Context(), code); err != nil {
+					return errors.Join(err, invites.Withdraw(code))
+				}
 			}
 			a.sharedContent = code
 			if out != "" {

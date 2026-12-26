@@ -406,7 +406,9 @@ func TestUpgradeWithDeliveryAddsOnlyDelivery(t *testing.T) {
 		t.Error("enabling delivery changed docker-compose.yml outside the delivery service")
 	}
 	nginx := renderFixtureFile(t, app, srv, "web/nginx.conf")
-	if got := cutLines(t, nginx, "  location = /health {", "  location / {"); got != readFixture(t, "nginx.conf") {
+	before, _, _ := strings.Cut(nginx, "  location / {")
+	fixture, _, _ := strings.Cut(readFixture(t, "nginx.conf"), "  location / {")
+	if before != fixture || !strings.HasSuffix(nginx, "    error_log /dev/null emerg;\n  }\n}\n") {
 		t.Error("enabling delivery changed nginx.conf outside the delivery routes")
 	}
 	got := renderFixtureConfig(t, app, srv)

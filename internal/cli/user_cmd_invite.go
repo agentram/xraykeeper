@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"time"
@@ -24,7 +25,7 @@ func (a *App) newUserInviteCmd() *cobra.Command {
 		if inviteDir == "" {
 			inviteDir = filepath.Join(a.dataDir, "delivery", "invites")
 		}
-		if err := subscription.VerifyActivation(cmd.Context(), origin); err != nil {
+		if err := subscription.VerifyRoute(cmd.Context(), origin); err != nil {
 			return err
 		}
 		entries, err := a.subscriptionEntries(selection)
@@ -69,6 +70,9 @@ func (a *App) newUserInviteCmd() *cobra.Command {
 		code, err := invites.Issue(bundle, origin, time.Now(), 30*time.Minute)
 		if err != nil {
 			return err
+		}
+		if err := subscription.VerifyInvite(cmd.Context(), code); err != nil {
+			return errors.Join(err, invites.Withdraw(code))
 		}
 		keep = true
 		a.sharedContent = code

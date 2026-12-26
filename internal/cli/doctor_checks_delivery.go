@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"xraykeeper/internal/deploy"
 	"xraykeeper/internal/doctor"
 	"xraykeeper/internal/model"
 	"xraykeeper/internal/ssh"
@@ -15,26 +16,22 @@ const deliveryCheckName = "Subscription delivery"
 // deliveryProbePath is a subscription path that never matches a published bundle.
 const deliveryProbePath = "/sub/probe/invalid"
 
-// buildDeliveryProbeCommand requests the delivery routes over HTTPS on the node itself. The
-// request resolves the server domain to loopback, so it passes through Xray, the web origin and
-// the delivery service with the real certificate, independent of the operator's network.
+// buildDeliveryProbeCommand asks the delivery service itself, from the network of the web container,
+// and then for an unknown link over HTTPS on the server. That request resolves the domain to loopback,
+// so it passes through Xray, the web server and the delivery service with the real certificate,
+// independent of the operator's network. From outside the service never says that it is there.
 func buildDeliveryProbeCommand(domain string) string {
-	origin := "https://" + domain
-	curl := "curl -sS --max-time 8 --resolve " + shellQuote(domain+":443:127.0.0.1")
+	health := "http://" + deploy.DeliveryListen + "/health"
 	return strings.Join([]string{
 		"set -u",
-		fmt.Sprintf("h=$(%s -w '\\n%%{http_code}' %s 2>/dev/null)", curl, shellQuote(origin+"/health")),
-		`echo "DELIVERY_HEALTH_CODE=$(printf '%s\n' "$h" | tail -n1)"`,
-		`echo "DELIVERY_HEALTH_BODY=$(printf '%s\n' "$h" | head -n1)"`,
-		fmt.Sprintf("s=$(%s -o /dev/null -D - -w 'PROBE_CODE=%%{http_code}' %s 2>/dev/null)", curl, shellQuote(origin+deliveryProbePath)),
-		`echo "DELIVERY_SUB_CODE=$(printf '%s\n' "$s" | sed -n 's/^PROBE_CODE=//p')"`,
-		`if printf '%s\n' "$s" | grep -qi '^ovpn-delivery-version: *1'; then echo DELIVERY_SUB_HEADER=1; else echo DELIVERY_SUB_HEADER=0; fi`,
+		fmt.Sprintf(`echo "DELIVERY_HEALTH=$(sudo -n docker exec xraykeeper-web sh -c %s 2>/dev/null | head -n1)"`, shellQuote("wget -q -T 5 -O - "+health+" || curl -fsS -m 5 "+health)),
+		fmt.Sprintf(`echo "DELIVERY_SUB_CODE=$(curl -sS --max-time 8 --resolve %s -o /dev/null -w '%%{http_code}' %s 2>/dev/null)"`, shellQuote(domain+":443:127.0.0.1"), shellQuote("https://"+domain+deliveryProbePath)),
 	}, "; ")
 }
 
 // checkSubscriptionDelivery verifies that node-hosted subscription delivery answers through the
-// web origin: the health route returns "ok" and an unknown subscription path returns the
-// delivery service's own 404.
+// web origin: the service is healthy, and an unknown subscription path has a 404. Without the
+// delivery routes the site answers it with its first page.
 func (a *App) checkSubscriptionDelivery(runner *ssh.Runner, cfg ssh.Config, srv model.Server) doctor.Check {
 	check := doctor.Check{
 		Name:    deliveryCheckName,
@@ -57,27 +54,20 @@ func (a *App) checkSubscriptionDelivery(runner *ssh.Runner, cfg ssh.Config, srv 
 		return check
 	}
 	kv := doctor.ParseKV(res.Stdout)
-	healthCode := kvOr(kv, "DELIVERY_HEALTH_CODE", "000")
+	healthy := strings.TrimSpace(kv["DELIVERY_HEALTH"]) == "ok"
 	subCode := kvOr(kv, "DELIVERY_SUB_CODE", "000")
-	header := kvOr(kv, "DELIVERY_SUB_HEADER", "0")
-	check.Details = []string{
-		"health=" + healthCode,
-		"unknown_subscription=" + subCode,
-		"delivery_header=" + header,
-	}
-	healthOK := healthCode == "200" && strings.TrimSpace(kv["DELIVERY_HEALTH_BODY"]) == "ok"
-	routeOK := subCode == "404" && header == "1"
-	if healthOK && routeOK {
+	check.Details = []string{fmt.Sprintf("healthy=%t", healthy), "unknown_subscription=" + subCode}
+	if healthy && subCode == "404" {
 		return check
 	}
 	check.Status = doctor.StatusFail
 	switch {
-	case healthCode == "000":
+	case subCode == "000":
 		check.Message = "the web origin does not answer over HTTPS"
-	case !healthOK:
-		check.Message = "the web origin answers, but the delivery health route does not"
+	case !healthy:
+		check.Message = "the web origin answers, but the delivery service does not"
 	default:
-		check.Message = "the delivery health route answers, but subscription paths are not served by delivery"
+		check.Message = "the delivery service runs, but subscription paths are not served by it"
 	}
 	check.Hint = fmt.Sprintf("Run `xraykeeper deploy %s` to recreate the web and delivery containers (a restarted web container can leave delivery detached), then rerun `xraykeeper doctor %s`.", srv.Name, srv.Name)
 	return check

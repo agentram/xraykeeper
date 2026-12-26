@@ -622,14 +622,10 @@ func (a *App) verifyManagedDelivery(ctx context.Context, origin, format string) 
 	if a.deliveryCheckHook != nil {
 		return a.deliveryCheckHook(origin, "")
 	}
-	switch format {
-	case "", "code":
-		return subscription.VerifyActivation(ctx, origin)
-	case "link":
-		return subscription.VerifySubscriptionRoute(ctx, origin)
-	default:
+	if format != "" && format != "code" && format != "link" {
 		return errors.New("DELIVERY_UNAVAILABLE")
 	}
+	return subscription.VerifyRoute(ctx, origin)
 }
 
 // publishedSubscription saves the wanted settings and reads back what the link delivers.
@@ -759,14 +755,19 @@ func (a *App) issueManagedSubscription(username, uuid, origin, format string, cr
 			return err
 		}
 		defer invites.Close()
-		a.sharedContent, err = invites.Issue(published, origin, time.Now(), 30*time.Minute)
+		code, err := invites.Issue(published, origin, time.Now(), 30*time.Minute)
 		if err != nil {
 			return err
 		}
 		if err := a.pushSubscriptionDelivery(); err != nil {
-			a.sharedContent = ""
 			return err
 		}
+		if a.deliveryCheckHook == nil {
+			if err := subscription.VerifyInvite(a.ctx, code); err != nil {
+				return errors.Join(err, invites.Withdraw(code))
+			}
+		}
+		a.sharedContent = code
 	}
 	a.sharedData, _ = json.Marshal(map[string]string{"subscriptionId": id})
 	fmt.Fprintf(a.output(), "subscription id: %s\nprofiles: %d\n", id, len(entries))

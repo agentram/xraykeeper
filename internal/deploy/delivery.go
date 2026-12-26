@@ -50,32 +50,35 @@ func injectSubscriptionDelivery(compose []byte, origin string) []byte {
 	return []byte(strings.Replace(string(compose), marker, service+marker, 1))
 }
 
-// deliveryLocations forward only the delivery routes. Access logging stays off and upstream errors
-// are not logged: subscription URLs and activation bodies are credentials.
-const deliveryLocations = `
-  location = /health {
-    proxy_pass http://` + DeliveryListen + `;
+// deliveryLocations replace the way to unknown pages. Everything that is not a file of the site goes to
+// the delivery service, so an address without a valid link has the answer of any unknown page, and the
+// apps still learn from the 404 that a subscription is gone. X-Forwarded-For tells the service that
+// the request came from outside.
+// Nothing is logged: subscription URLs and activation bodies are credentials.
+const deliveryLocations = `  location / {
+    try_files $uri $uri/ @delivery;
     error_log /dev/null emerg;
   }
-  location ^~ /sub/ {
-    proxy_pass http://` + DeliveryListen + `;
+
+  location = /404.html {
     error_log /dev/null emerg;
   }
-  location = /activate {
+
+  location @delivery {
     proxy_pass http://` + DeliveryListen + `;
-    error_log /dev/null emerg;
-  }
-  location ^~ /device/ {
-    proxy_pass http://` + DeliveryListen + `;
+    proxy_set_header X-Forwarded-For unknown;
+    proxy_intercept_errors on;
+    error_page 404 /404.html;
+    error_page 400 431 =404 /404.html;
     error_log /dev/null emerg;
   }
 `
 
+const siteLocation = `  location / {
+    try_files $uri $uri/ /index.html;
+  }
+`
+
 func withDeliveryLocations(nginx []byte) []byte {
-	text := string(nginx)
-	i := strings.Index(text, "  location / {")
-	if i < 0 {
-		return nginx
-	}
-	return []byte(text[:i] + strings.TrimPrefix(deliveryLocations, "\n") + "\n" + text[i:])
+	return []byte(strings.Replace(string(nginx), siteLocation, deliveryLocations, 1))
 }
