@@ -4,6 +4,34 @@ All notable changes to this project will be documented in this file.
 
 The format is based on Keep a Changelog and this repository uses plain semantic versions without a `v` prefix.
 
+## 2.4.0
+
+Nothing changes in a workspace without groups: files, links and subscriptions stay the same.
+
+Groups:
+
+- `group` decides which servers a person can use. People in groups use the servers of their groups; everybody else
+  uses every server, as before. `user add --group` puts a new user into groups at once (#160).
+- A person who loses a server is removed there, also when the server was down at that moment. A deploy, a restore,
+  `user reconcile` or `server enable` does not give the access back (#160).
+- Every command shows who gets and who loses which server before a change, and refuses to leave a person without
+  any server unless you add `--allow-no-server` (#160).
+- From the first group on, the workspace opens only in 2.4.0 or later. The command says so before it saves the
+  group. Update the command line and XrayKeeper Desk on every computer first.
+
+Several users at once:
+
+- `user add`, `rm`, `enable`, `disable`, `expiry-set`, `expiry-clear` and `quota-set` take several names, a CSV file
+  or the standard input, and all but `add` take the people of a group. The list is checked as a whole before the
+  first change, and each server gets it as one change (#161).
+- `user add --links <folder>` and `user links` write the links, and with `--qr` the QR codes, into a private
+  folder (#161).
+
+Fixed:
+
+- `server backend attach` and `detach` ignored `--dry-run` and changed the workspace.
+- A server with about 150 users or more could refuse the user list, because it did not fit into one SSH command.
+
 ## 2.3.0
 
 Nothing changes for a server until you turn a new profile on. Links, keys and settings stay. Update the

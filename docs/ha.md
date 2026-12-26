@@ -246,6 +246,8 @@ The HA design does not require Docker Hub specifically; it only requires that th
 ./xraykeeper doctor <proxy>
 ```
 
+   All servers of the pool have the same people. If the workspace has [groups](cli.md#groups), `attach` and `detach` can give or take access, and they show it first; `--dry-run` only shows it.
+
 9. Pilot proxy links with a small user set.
 
 10. Migrate existing users in batches only after the proxy path is stable.

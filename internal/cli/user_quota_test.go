@@ -125,7 +125,7 @@ func TestUserCommandsRejectUnexpectedArgs(t *testing.T) {
 			cmd := (&App{}).userCmd()
 			cmd.SetArgs(args)
 			err := cmd.Execute()
-			if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("unknown command %q", "extra")) && !strings.Contains(err.Error(), "accepts 0 arg(s)") {
+			if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("unknown command %q", "extra")) && !strings.Contains(err.Error(), "accepts 0 arg(s)") && !strings.Contains(err.Error(), `unexpected argument "extra"`) {
 				t.Fatalf("expected unexpected arg error for %v, got %v", args, err)
 			}
 		})

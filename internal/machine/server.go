@@ -114,6 +114,7 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer, backend Backend) er
 			var safe *app.Error
 			if errors.As(err, &safe) {
 				response.Error = wireError(safe.Code)
+				response.Error.Details = safe.Details
 			} else {
 				response.Error = wireError("INTERNAL_ERROR")
 			}

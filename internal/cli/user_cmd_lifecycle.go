@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strconv"
@@ -103,7 +104,7 @@ func (a *App) newUserAddCmd(many bool) *cobra.Command {
 func (a *App) addPeople(list string, common map[string]string, allowNoServer bool) error {
 	rows, err := parsePeople(list)
 	if err != nil {
-		return groupError("PEOPLE_INVALID", "%w", err)
+		return unreadableList(err)
 	}
 	if a.dryRun && a.planning == nil {
 		// Only the operation gives the IDs, so a preview uses its own.
@@ -115,7 +116,7 @@ func (a *App) addPeople(list string, common map[string]string, allowNoServer boo
 	}
 	people, found := newPeople(rows, common)
 	if len(rows) == 0 {
-		return groupError("PEOPLE_INVALID", "the list has no people")
+		return unreadableList(errors.New("the list has no people"))
 	}
 	if a.operationTarget == 0 {
 		if err := a.refusePeopleLike(people, found); err != nil {

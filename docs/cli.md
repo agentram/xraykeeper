@@ -54,6 +54,8 @@ The SSH calls of one command share one connection per server through OpenSSH con
 | Include recent logs in doctor | `./xraykeeper doctor <server> --include-logs --tail 100` |
 | Compose status | `./xraykeeper server status <server>` |
 | Service logs | `./xraykeeper server logs <server> --service xray --tail 200` |
+| Choose which servers people can use | `./xraykeeper group create <group> --servers <server> --users <user>` ([guide](#groups)) |
+| Add or change several users at once | `./xraykeeper user add --file people.csv --links <folder>` ([guide](#several-users-at-once)) |
 | Restart runtime | `./xraykeeper restart <server>` |
 | Show the settings of a server: Telegram bot, security profile, diagnostics, images | `./xraykeeper server settings <server>` |
 | Save such a setting for the next deploys | `./xraykeeper server set-settings <server> <NAME>=<value>` |
@@ -331,6 +333,43 @@ Top traffic consumers:
 When you add a new enabled VPN server, users are materialized from canonical local state during deploy.
 You should not need a separate sync command for normal multi-server operation.
 
+### Several users at once
+
+`user add`, `rm`, `enable`, `disable`, `expiry-set`, `expiry-clear` and `quota-set` take several names, a CSV file or the standard input (`--file -`). All but `add` also take the people of groups with `--group`.
+
+```bash
+./xraykeeper user add anna boris clara --expiry 2030-12-31 --links ~/new-links --qr
+./xraykeeper user add --file people.csv --dry-run
+./xraykeeper user expiry-set --group family --date 2031-12-31
+./xraykeeper user quota-set anna boris --monthly-gb 100
+./xraykeeper user links --group family --out ~/new-links
+```
+
+A file has one name in a line, or a first line that names its columns. The columns are `username`, `email`, `uuid`, `expiry`, `quota-bytes`, `group`, `notes` and `tags`. An empty cell takes the value of the flag; commands other than `add` read only the names.
+
+```csv
+username,expiry,group
+anna,2030-12-31,family
+boris,,"family,work"
+```
+
+- The whole list is checked first. If anything is wrong, you see every problem with its line, and nothing changes.
+- The list is one change of each server. A server that does not answer catches up as after a change of [one user](#when-a-server-does-not-answer).
+- `--links` writes a text file for each user with the links of the servers that the user can use, and `--qr` adds a PNG for each link. Only you can read the folder. Its files give access: send each to its owner and delete them.
+
+The time does not grow with the list, but for the work of Xray itself. Measured with two fake servers that answer at once, 50 ms for each SSH session and 150 ms for each new connection ([method](testing.md#long-lists-of-users)):
+
+| Change | 1 user | 200 users | 1,000 users |
+| --- | --- | --- | --- |
+| `user add` | 4.8 s | 4.6 s | 4.4 s |
+| `user quota-set` | | 5.1 s | 4.2 s |
+| `user expiry-set` | | 3.7 s | 3.6 s |
+| `user disable` | | 4.5 s | 5.2 s |
+| `user enable` | | 4.5 s | 5.8 s |
+| `user rm` | | 3.7 s | 4.6 s |
+
+One by one, 200 new users would take about 16 minutes. Each change needs 20 to 26 SSH sessions for both servers together, whatever the length of the list.
+
 ### When a server does not answer
 
 A user change is saved for all servers first and then applied to each of them. If a server cannot be reached, the command ends with an error that names the servers that still wait. Finish the change when the server is back, in any of these ways:
@@ -342,6 +381,30 @@ A user change is saved for all servers first and then applied to each of them. I
 Until then that server serves its old users. Other users can be changed meanwhile, and a deploy never brings back a removed or disabled user. `./xraykeeper doctor <server>` warns while changes wait.
 
 If the server is gone for good, use `server disable` or `server remove`.
+
+## Groups
+
+Without groups, every user can use every server in use. A group limits that: it has servers and people, and its people can use only its servers.
+
+```bash
+./xraykeeper group create family --servers home,spare --users anna,boris --dry-run
+./xraykeeper group create family --servers home,spare --users anna,boris
+./xraykeeper group list
+./xraykeeper group show family --json
+./xraykeeper group servers family --add third --remove spare
+./xraykeeper group users family --add clara --remove boris
+./xraykeeper group rename family relatives
+./xraykeeper group remove relatives
+./xraykeeper user add --username dan --group family
+```
+
+- A person in several groups can use the servers of all of them. A person in no group can use every server, so taking somebody out of the last group gives every server.
+- The ID, the end date, the limit and the subscription of a person stay the same. The subscription lists only the servers that the person can use.
+- Each command shows who gets and who loses which server before it changes anything. `--dry-run` only shows it.
+- A lost server removes the person: nobody can go on with an old link. If the server is down, it catches up as after a change of [one user](#when-a-server-does-not-answer). A deploy, `user reconcile`, a restore or `server enable` does not bring the person back.
+- A command refuses to leave a person without any server. `--allow-no-server` permits it; the person is kept and gets access again with the next server. `server remove` and `server cleanup` do not ask, because you confirm them already.
+- All servers of an [HA proxy](ha.md) have the same people. Name the entry in a group; its backends follow.
+- **No way back for the workspace.** From the first group on, it opens only in XrayKeeper 2.4.0 or later, also after you remove the last group. Update the command line and XrayKeeper Desk on every computer first. A workspace without groups does not change.
 
 ## Transport Profiles
 

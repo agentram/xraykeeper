@@ -143,22 +143,35 @@ func (p *problems) add(row personRow, err error) {
 }
 
 func (p *problems) err() error {
-	switch len(p.list) {
-	case 0:
+	if len(p.list) == 0 {
 		return nil
-	case 1:
-		return groupError(p.code, "%s", p.list[0].text)
 	}
 	slices.SortStableFunc(p.list, func(a, b problem) int { return cmp.Compare(a.line, b.line) })
-	var text strings.Builder
+	var lines []string
 	for i, problem := range p.list {
 		if i == maxProblems {
-			fmt.Fprintf(&text, "\n  and %d more", len(p.list)-i)
+			lines = append(lines, fmt.Sprintf("and %d more", len(p.list)-i))
 			break
 		}
-		text.WriteString("\n  " + problem.text)
+		lines = append(lines, problem.text)
 	}
-	return groupError(p.code, "the list has %d problems, and nothing was changed:%s", len(p.list), text.String())
+	text := lines[0]
+	if len(p.list) > 1 {
+		text = fmt.Sprintf("the list has %d problems, and nothing was changed:\n  %s", len(p.list), strings.Join(lines, "\n  "))
+	}
+	return &listError{detailedError{code: p.code, detail: errors.New(text)}, lines}
+}
+
+// listError keeps the problems of a list apart, for Desk.
+type listError struct {
+	detailedError
+	problems []string
+}
+
+func (e *listError) Problems() []string { return e.problems }
+
+func unreadableList(err error) error {
+	return &listError{detailedError{code: "PEOPLE_INVALID", detail: err}, []string{err.Error()}}
 }
 
 // peopleFlags are the people that a user command changes: one username, or a list in the operations for
@@ -231,11 +244,11 @@ func (p *peopleFlags) people(a *App) ([]changedPerson, error) {
 	}
 	rows, err := parsePeople(p.list)
 	if err != nil {
-		return nil, groupError("PEOPLE_INVALID", "%w", err)
+		return nil, unreadableList(err)
 	}
 	groups, err := parseNames(p.group)
 	if err != nil {
-		return nil, groupError("PEOPLE_INVALID", "%w", err)
+		return nil, unreadableList(err)
 	}
 	if len(groups) > 0 {
 		state, err := a.accessState()
@@ -259,7 +272,7 @@ func (p *peopleFlags) people(a *App) ([]changedPerson, error) {
 		}
 	}
 	if len(people) == 0 {
-		return nil, groupError("PEOPLE_INVALID", "the list has no people")
+		return nil, unreadableList(errors.New("the list has no people"))
 	}
 	return people, nil
 }
@@ -473,7 +486,7 @@ func (d *deskControl) fixPeople(a *App, request *operations.Request) error {
 	if request.Action == "user.many.add" {
 		rows, err := parsePeople(request.Values["people"])
 		if err != nil {
-			return groupError("PEOPLE_INVALID", "%w", err)
+			return unreadableList(err)
 		}
 		for _, row := range rows {
 			if row.values["uuid"] == "" {

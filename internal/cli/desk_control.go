@@ -760,7 +760,7 @@ func nodeStepRequest(request operations.Request) operations.Request {
 	command, remaining, err := newRootCmd(&App{}).Find(strings.Split(request.Action, "."))
 	if err == nil && len(remaining) == 0 {
 		for name, value := range request.Values {
-			if name != "help" && command.Flags().Lookup(name) != nil {
+			if flag := command.Flags().Lookup(name); name != "help" && flag != nil && flag.Annotations[terminalFlag] == nil {
 				values[name] = value
 			}
 		}

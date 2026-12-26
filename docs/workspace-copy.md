@@ -106,6 +106,7 @@ The command needs an SSH key that the server accepts, and does not install one. 
 - changes that you saved on the old computer and that never reached the server;
 - subscription links and setup codes. The server has only their checksums, so issue them again;
 - notes and tags of users;
+- [groups](cli.md#groups). If people could use only some of the servers, make the groups again before you accept a server with `--accept`, or everybody gets access to it;
 - limits of disabled and expired users. They get the default limit if you give them access again;
 - the place of the server in subscriptions: after the adoption a subscription does not list it. Run `xraykeeper server subscription <server>`, then `xraykeeper deploy <server>`;
 - labels of subscription profiles, the country of the server if you chose it, and `XRAYKEEPER_*` variables of the old computer that are not settings of a server;

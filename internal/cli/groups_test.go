@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -554,4 +555,25 @@ func TestAdoptedServerFollowsTheGroups(t *testing.T) {
 	if err != nil || !slices.ContainsFunc(pending, func(p local.PendingUserChange) bool { return p.Username == "active" }) {
 		t.Fatalf("the removal does not wait for the server: %+v, %v", pending, err)
 	}
+}
+
+func TestACopyOfTheWorkspaceKeepsTheGroups(t *testing.T) {
+	cheapCopies(t)
+	f := newFleet(t)
+	f.mustRun("group", "create", "g", "--servers", "main", "--users", "alice")
+	f.mustRun("group", "create", "none")
+	f.mustRun("user", "add", "--username", "carl", "--group", "none", "--allow-no-server")
+	drive, password := t.TempDir(), passwordFile(t, copyPassword)
+	f.mustRun("workspace", "export", drive, "--password-file", password)
+	before := f.mustRun("group", "show", "g", "--json") + f.mustRun("group", "list", "--json")
+
+	f.dir = filepath.Join(t.TempDir(), "workspace")
+	f.mustRun("workspace", "import", copiesIn(t, drive)[0], "--password-file", password)
+	if after := f.mustRun("group", "show", "g", "--json") + f.mustRun("group", "list", "--json"); after != before {
+		t.Fatalf("the groups changed on the way:\n%s\n%s", before, after)
+	}
+	f.deploy("second")
+	f.onServer("second", "alice", false)
+	f.mustRun("group", "servers", "none", "--add", "second")
+	f.onServer("second", "carl", true)
 }

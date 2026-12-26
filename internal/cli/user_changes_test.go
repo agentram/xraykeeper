@@ -39,6 +39,7 @@ type fleet struct {
 	// keepsLimits makes the agents answer with an old traffic limit.
 	keepsLimits bool
 	onChange    func()
+	direct      bool   // the agents are behind the fake ssh; see overSSH
 	input       string // the standard input of the next command
 }
 
@@ -100,7 +101,11 @@ exec "` + real + `/ssh" "$@"
 }
 
 func (f *fleet) app(st *local.Store) *App {
-	return &App{ctx: context.Background(), dataDir: f.dir, store: st, writer: io.Discard, remoteHTTPHook: f.agent, sleepHook: func(time.Duration) {}}
+	app := &App{ctx: context.Background(), dataDir: f.dir, store: st, writer: io.Discard, remoteHTTPHook: f.agent, sleepHook: func(time.Duration) {}}
+	if f.direct {
+		app.remoteHTTPHook = nil
+	}
+	return app
 }
 
 func (f *fleet) open() *local.Store {

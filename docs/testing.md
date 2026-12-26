@@ -41,6 +41,14 @@ make test-race
 
 The race target disables `checkptr` only for the pinned Xray VLESS package, whose Vision implementation inspects TLS connections through reflect-based pointer access. Race instrumentation remains enabled, including the native client traffic tests. Built-in probes reject XHTTP; its pinned client implementation has an upstream race in the stream reader. XHTTP client configurations can still be exported for a separate checker process.
 
+### Long lists of users
+
+```bash
+XRAYKEEPER_MEASURE_PEOPLE=200,1000 go test ./internal/cli -run TestALongList -v
+```
+
+The test changes that many users on two fake servers. The commands go through a fake `ssh` with a delay, the shell and `curl` to an agent in the same process that keeps the users in memory. So the numbers show the cost of XrayKeeper and of the connections, and not the time that the agent and Xray of a real server need. Without the variable the test checks that 400 users need as many SSH sessions as 10, and at most one more on each server.
+
 ## CI expectations
 
 - Before merge, `ci.yml` runs build, vet, unit tests with coverage, lint, config checks,

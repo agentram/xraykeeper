@@ -4,6 +4,8 @@ A subscription groups a user's active server profiles behind one URL. Publish a 
 
 ## Managed subscriptions
 
+A subscription lists only the servers that the person can use. After a change of the [groups](cli.md#groups) the same link has the new list.
+
 In Desk, open **Users** and select **Create and share** to create a VPN user and issue either a one-time setup code or a personal HTTPS link. The user scans it or enters it in XrayKeeper Tunnel. The same link works in clients that accept a Base64 list of links, and [opens a page](#page-for-people) in a browser. Subscriptions use the existing per-server traffic quotas.
 
 1. Choose where subscriptions are served. On a server with the [TLS profile](transports.md#tls-profile) and a domain, run `xraykeeper server delivery <server> --enable` and deploy it: the server then answers `/sub/`, `/activate` and `/device/` on its own HTTPS origin. Otherwise run the delivery service with access to the workspace's `delivery/bundles` and `delivery/invites` directories behind HTTPS.

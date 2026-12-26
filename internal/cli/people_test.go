@@ -251,6 +251,11 @@ func TestSeveralUsersInDeskAndTheResume(t *testing.T) {
 			t.Errorf("%s %v: got %v, want %s", tc.action, tc.values, err, tc.code)
 		}
 	}
+	_, err = d.Prepare(ctx, operations.Request{Action: "user.many.add", Values: map[string]string{"people": "username,expiry\nerik,soon\nalice,\n"}})
+	var listed interface{ Problems() []string }
+	if !errors.As(err, &listed) || len(listed.Problems()) != 2 || !strings.HasPrefix(listed.Problems()[0], "line 2: user erik") {
+		t.Fatalf("Desk does not get the problems of the list: %v", err)
+	}
 	// What only the terminal resolves is not for Desk.
 	if _, err := d.Prepare(ctx, operations.Request{Action: "user.disable", Values: map[string]string{"group": "g"}}); !errors.Is(err, operations.ErrInvalid) {
 		t.Fatalf("got %v", err)
