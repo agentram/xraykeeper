@@ -893,7 +893,7 @@ func (d *deskControl) Apply(ctx context.Context, p operations.Plan, target opera
 			}
 		}
 	}
-	if accessMutation(request.Action) {
+	if target.ID != "workspace" && accessMutation(request.Action) {
 		if err := progress.Step(ctx, target.Name, "verify", func() error { return a.verifyUserOperation(p) }); err != nil {
 			return result, err
 		}

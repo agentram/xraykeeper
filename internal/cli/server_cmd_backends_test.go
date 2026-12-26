@@ -12,6 +12,7 @@ func TestServerBackendAttachValidatesExistingPool(t *testing.T) {
 	t.Parallel()
 
 	app := newGlobalUsersTestApp(t)
+	app.dryRun = false
 	proxy := addServerBackendTestServer(t, app, "proxy-ru", model.ServerRoleProxy, "proxy-pub", "")
 	backendA := addServerBackendTestServer(t, app, "backend-a", model.ServerRoleVPN, "vpn-pub", "svc-shared")
 	backendB := addServerBackendTestServer(t, app, "backend-b", model.ServerRoleVPN, "vpn-pub", "svc-other")
@@ -45,6 +46,7 @@ func TestServerBackendAttachAssignsSharedProxyServiceUUID(t *testing.T) {
 	t.Parallel()
 
 	app := newGlobalUsersTestApp(t)
+	app.dryRun = false
 	proxy := addServerBackendTestServer(t, app, "proxy-ru", model.ServerRoleProxy, "proxy-pub", "")
 	backendA := addServerBackendTestServer(t, app, "backend-a", model.ServerRoleVPN, "vpn-pub", "")
 	backendB := addServerBackendTestServer(t, app, "backend-b", model.ServerRoleVPN, "vpn-pub", "")
