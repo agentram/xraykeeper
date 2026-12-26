@@ -39,6 +39,7 @@ type fleet struct {
 	// keepsLimits makes the agents answer with an old traffic limit.
 	keepsLimits bool
 	onChange    func()
+	input       string // the standard input of the next command
 }
 
 const (
@@ -207,9 +208,11 @@ func (f *fleet) run(args ...string) (string, error) {
 		app.writer = nil
 		root := newRootCmd(app)
 		root.SetArgs(append([]string{"--data-dir", f.dir}, args...))
+		root.SetIn(strings.NewReader(f.input))
 		root.SilenceUsage, root.SilenceErrors = true, true
 		return root.Execute()
 	})
+	f.input = ""
 	return stdout, err
 }
 

@@ -42,6 +42,18 @@ func attachOperationHandlers(root *cobra.Command, a *App) {
 		id := actionID(command)
 		if original := command.RunE; original != nil && definitions[id].Mutation {
 			command.RunE = func(command *cobra.Command, args []string) error {
+				if !a.internal {
+					several, err := a.severalPeople(command, args)
+					if err != nil {
+						return err
+					}
+					if several != nil {
+						return a.runSeveral(command, several)
+					}
+					if command.Annotations[severalPeopleKey] != "" {
+						args = nil // a single name is the username now
+					}
+				}
 				if a.internal || a.dryRun {
 					return original(command, args)
 				}

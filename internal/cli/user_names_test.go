@@ -73,7 +73,7 @@ func TestUserAddRefusesNamesAndEmailsThatXrayTreatsAsOne(t *testing.T) {
 				t.Fatal("a refused name reached the server")
 				return nil, nil
 			}
-			cmd := app.newUserAddCmd()
+			cmd := app.newUserAddCmd(false)
 			cmd.SetArgs(tc.args)
 			cmd.SilenceUsage, cmd.SilenceErrors = true, true
 			err := cmd.Execute()
@@ -101,7 +101,7 @@ func TestUserAddLooksForTheNameOnEveryEnabledServer(t *testing.T) {
 	}
 	// A step of an operation sees one server only.
 	app.operationTarget = second.ID
-	cmd := app.newUserAddCmd()
+	cmd := app.newUserAddCmd(false)
 	cmd.SetArgs([]string{"--username", "dan"})
 	cmd.SilenceUsage, cmd.SilenceErrors = true, true
 	err := cmd.Execute()

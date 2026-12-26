@@ -188,9 +188,9 @@ func namesServer(action *operations.Action, request operations.Request) string {
 	return request.Values["server"]
 }
 
-// prepareGroupChange lets the command itself plan the change, on a workspace that it cannot write.
-func (d *deskControl) prepareGroupChange(ctx context.Context, definition *operations.Action, request operations.Request, snap controlSnapshot, revision string) (operations.Plan, error) {
-	change, err := d.planCommand(ctx, request)
+// prepareCommand lets the command itself plan the change, on a workspace that it cannot write.
+func (d *deskControl) prepareCommand(ctx context.Context, definition *operations.Action, request operations.Request, snap controlSnapshot, revision string) (operations.Plan, error) {
+	change, err := d.planCommand(ctx, &request)
 	if err != nil {
 		return operations.Plan{}, err
 	}
@@ -203,12 +203,12 @@ func (d *deskControl) prepareGroupChange(ctx context.Context, definition *operat
 	if err != nil {
 		return operations.Plan{}, err
 	}
-	return operations.Plan{Action: definition.ID, Title: definition.Title, Mutation: true, Targets: targets, Destructive: len(change.losses) > 0,
+	return operations.Plan{Action: definition.ID, Title: definition.Title, Mutation: true, Targets: targets, Destructive: definition.Destructive || len(change.losses) > 0,
 		Request: request, Revision: revision, Snapshot: raw, Access: change.preview()}, nil
 }
 
-// planCommand runs a command only to learn what it would do.
-func (d *deskControl) planCommand(ctx context.Context, request operations.Request) (changePlan, error) {
+// planCommand runs a command only to learn what it would do. It completes the request; see fixPeople.
+func (d *deskControl) planCommand(ctx context.Context, request *operations.Request) (changePlan, error) {
 	var change changePlan
 	store, err := local.OpenReadOnly(ctx, d.dataDir)
 	if err != nil {
@@ -216,7 +216,10 @@ func (d *deskControl) planCommand(ctx context.Context, request operations.Reques
 	}
 	defer store.Close()
 	a := &App{internal: true, dryRun: true, ctx: ctx, dataDir: d.dataDir, store: store, writer: io.Discard, planning: &change}
-	cmd, err := prepareInvocation(a, request)
+	if err := d.fixPeople(a, request); err != nil {
+		return change, err
+	}
+	cmd, err := prepareInvocation(a, *request)
 	if err != nil {
 		return change, err
 	}
@@ -266,8 +269,8 @@ func (d *deskControl) Prepare(ctx context.Context, request operations.Request) (
 	if err := refuseWaiting(waiting, definition, request); err != nil {
 		return operations.Plan{}, err
 	}
-	if groupMutation(action) {
-		return d.prepareGroupChange(ctx, definition, request, snap, revision)
+	if plannedMutation(action) {
+		return d.prepareCommand(ctx, definition, request, snap, revision)
 	}
 	targets := []operations.Target{}
 	global := userGlobalMutation(action)
@@ -549,7 +552,7 @@ func userGlobalMutation(action string) bool {
 // changes. A quota reset only acts on the running agents.
 func savedUserChange(action string) bool {
 	action = subscriptionUserAction(action)
-	return groupMutation(action) || userGlobalMutation(action) && action != "user.quota-reset"
+	return plannedMutation(action) || userGlobalMutation(action) && action != "user.quota-reset"
 }
 
 func prepareInvocation(a *App, request operations.Request) (*cobra.Command, error) {
@@ -561,13 +564,16 @@ func prepareInvocation(a *App, request operations.Request) (*cobra.Command, erro
 	}
 	for name, value := range request.Values {
 		flag := command.Flags().Lookup(name)
-		if flag == nil || name == "help" {
+		if flag == nil || name == "help" || flag.Annotations[terminalFlag] != nil {
 			return nil, operations.ErrInvalid
 		}
 		if err := flag.Value.Set(value); err != nil {
 			return nil, operations.ErrInvalid
 		}
 		flag.Changed = true
+	}
+	if flag := command.Flags().Lookup("username"); flag != nil && flag.Annotations[neededFlag] != nil && !flag.Changed {
+		return nil, operations.ErrInvalid
 	}
 	command.SetContext(a.ctx)
 	command.SetOut(a.output())
@@ -1004,7 +1010,7 @@ func (d *deskControl) Lock(ctx context.Context, p operations.Plan, target operat
 // later can tell its own result from a newer change of the same user.
 func (d *deskControl) SavedState(ctx context.Context, p operations.Plan) (string, error) {
 	// A change of groups is planned again when it goes on; see runGroupChange.
-	if !savedUserChange(p.Action) || groupMutation(p.Action) {
+	if !savedUserChange(p.Action) || plannedMutation(p.Action) {
 		return "", nil
 	}
 	current, _, err := d.snapshot(ctx)
@@ -1143,7 +1149,7 @@ func (d *deskControl) CanResume(ctx context.Context, p operations.Plan) error {
 		return nil
 	}
 	p.Action = subscriptionUserAction(p.Action)
-	if groupMutation(p.Action) {
+	if plannedMutation(p.Action) {
 		d.resumedPlan = p.ID
 		return nil
 	}

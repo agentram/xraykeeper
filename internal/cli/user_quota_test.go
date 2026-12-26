@@ -58,7 +58,7 @@ func TestQuotaBytesFromFlagsRejectsMonthlyGBOverflow(t *testing.T) {
 func TestQuotaSetAllowsTrailingGBUnit(t *testing.T) {
 	t.Parallel()
 
-	cmd := (&App{}).newUserQuotaSetCmd()
+	cmd := (&App{}).newUserQuotaSetCmd(false)
 	if err := cmd.ParseFlags([]string{"--username", "alice", "--monthly-gb", "400"}); err != nil {
 		t.Fatalf("parse flags: %v", err)
 	}
@@ -80,7 +80,7 @@ func TestQuotaSetRejectsUnexpectedTrailingUnit(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			cmd := (&App{}).newUserQuotaSetCmd()
+			cmd := (&App{}).newUserQuotaSetCmd(false)
 			if err := cmd.ParseFlags(tc.args); err != nil {
 				t.Fatalf("parse flags: %v", err)
 			}

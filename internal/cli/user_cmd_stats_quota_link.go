@@ -130,9 +130,9 @@ func (a *App) newUserQuotaResetCmd() *cobra.Command {
 }
 
 // newUserQuotaSetCmd builds the `user quota-set` command that changes a user's rolling quota.
-func (a *App) newUserQuotaSetCmd() *cobra.Command {
+func (a *App) newUserQuotaSetCmd(many bool) *cobra.Command {
+	who := peopleFlags{many: many}
 	var quotaSet struct {
-		username    string
 		monthlyByte int64
 		monthlyGB   int64
 		enabled     bool
@@ -140,21 +140,12 @@ func (a *App) newUserQuotaSetCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "quota-set",
 		Short: "Set per-user rolling 30d quota policy",
-		Args: func(cmd *cobra.Command, args []string) error {
-			if len(args) == 0 {
-				return nil
-			}
-			if len(args) == 1 && strings.EqualFold(args[0], "gb") && cmd.Flags().Changed("monthly-gb") {
-				return nil
-			}
-			return fmt.Errorf("unexpected argument %q; use --monthly-gb 400 or --monthly-bytes <bytes>", args[0])
-		},
+		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			username, err := requiredFlagValue("--username", quotaSet.username)
+			people, err := who.people(a)
 			if err != nil {
 				return err
 			}
-			quotaSet.username = username
 			monthlyByte, err := quotaBytesFromFlags(
 				quotaSet.monthlyByte,
 				quotaSet.monthlyGB,
@@ -168,14 +159,13 @@ func (a *App) newUserQuotaSetCmd() *cobra.Command {
 			if monthlyByte > 0 {
 				quota = &monthlyByte
 			}
-			return a.runUserChange(userChange{action: "quota-set", people: onePerson(quotaSet.username), quota: quota, enforce: quotaSet.enabled})
+			return a.runUserChange(userChange{action: "quota-set", people: people, many: many, quota: quota, enforce: quotaSet.enabled})
 		},
 	}
-	cmd.Flags().StringVar(&quotaSet.username, "username", "", "Username")
+	who.register(cmd)
 	cmd.Flags().Int64Var(&quotaSet.monthlyByte, "monthly-bytes", 0, "Rolling 30d quota in bytes (0 uses default 300GB)")
 	cmd.Flags().Int64Var(&quotaSet.monthlyGB, "monthly-gb", 0, "Rolling 30d quota in GB, using 1024^3 bytes per GB (0 uses default 300GB)")
 	cmd.Flags().BoolVar(&quotaSet.enabled, "enabled", true, "Enable rolling 30d quota enforcement for this user")
-	_ = cmd.MarkFlagRequired("username")
 	return cmd
 }
 

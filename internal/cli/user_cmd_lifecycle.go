@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -14,16 +15,16 @@ import (
 )
 
 // newUserAddCmd builds the `user add` command that provisions a user across enabled servers.
-func (a *App) newUserAddCmd() *cobra.Command {
+func (a *App) newUserAddCmd(many bool) *cobra.Command {
+	who := peopleFlags{many: many}
 	var add struct {
-		username string
-		uuid     string
-		email    string
-		expiry   string
-		quota    int64
-		notes    string
-		tags     string
-		groups   string
+		uuid   string
+		email  string
+		expiry string
+		quota  int64
+		notes  string
+		tags   string
+		groups string
 
 		allowNoServer bool
 	}
@@ -32,11 +33,14 @@ func (a *App) newUserAddCmd() *cobra.Command {
 		Short: "Add user",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			username, err := requiredFlagValue("--username", add.username)
+			if many {
+				common := map[string]string{"expiry": strings.TrimSpace(add.expiry), "quota-bytes": strconv.FormatInt(add.quota, 10), "notes": add.notes, "tags": add.tags, "group": add.groups}
+				return a.addPeople(who.list, common, add.allowNoServer)
+			}
+			username, err := requiredFlagValue("--username", who.username)
 			if err != nil {
 				return err
 			}
-			add.username = username
 			add.uuid = strings.TrimSpace(add.uuid)
 			if add.quota < 0 {
 				return fmt.Errorf("--quota-bytes must be >= 0")
@@ -48,7 +52,7 @@ func (a *App) newUserAddCmd() *cobra.Command {
 			}
 			email := strings.TrimSpace(add.email)
 			if email == "" {
-				email = defaultUserEmail(add.username)
+				email = defaultUserEmail(username)
 			}
 			expiry, err := model.ParseExpiryDate(add.expiry)
 			if err != nil {
@@ -61,7 +65,7 @@ func (a *App) newUserAddCmd() *cobra.Command {
 			}
 
 			template := model.User{
-				Username:         add.username,
+				Username:         username,
 				UUID:             add.uuid,
 				Email:            email,
 				Enabled:          true,
@@ -76,40 +80,64 @@ func (a *App) newUserAddCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := a.refuseUserLike(add.username, email); err != nil {
+			if err := a.refuseUserLike(username, email); err != nil {
 				return err
 			}
-			return a.runUserChange(userChange{action: "add", people: []changedPerson{{add.username, template}}, groups: groups, allowNoServer: add.allowNoServer})
+			return a.runUserChange(userChange{action: "add", people: []changedPerson{{username: username, user: template, groups: groups}}, allowNoServer: add.allowNoServer})
 		},
 	}
-	cmd.Flags().StringVar(&add.username, "username", "", "Username")
-	cmd.Flags().StringVar(&add.uuid, "uuid", "", "UUID (auto if empty)")
-	cmd.Flags().StringVar(&add.email, "email", "", "Email used by Xray stats (shared across servers)")
+	who.register(cmd)
+	if !many {
+		cmd.Flags().StringVar(&add.uuid, "uuid", "", "UUID (auto if empty)")
+		cmd.Flags().StringVar(&add.email, "email", "", "Email used by Xray stats (shared across servers)")
+	}
 	cmd.Flags().StringVar(&add.expiry, "expiry", "", "Expiry date YYYY-MM-DD")
 	cmd.Flags().Int64Var(&add.quota, "quota-bytes", 0, "Rolling 30d traffic quota in bytes (default 300GB when unset)")
 	cmd.Flags().StringVar(&add.notes, "notes", "", "Notes")
 	cmd.Flags().StringVar(&add.tags, "tags", "", "Comma separated tags")
 	groupFlags(cmd, &add.groups, &add.allowNoServer)
-	_ = cmd.MarkFlagRequired("username")
 	return cmd
 }
 
-// newUserExpirySetCmd builds the `user expiry-set` command.
-func (a *App) newUserExpirySetCmd() *cobra.Command {
-	var set struct {
-		username string
-		date     string
+// addPeople is "user add" for a list.
+func (a *App) addPeople(list string, common map[string]string, allowNoServer bool) error {
+	rows, err := parsePeople(list)
+	if err != nil {
+		return groupError("PEOPLE_INVALID", "%w", err)
 	}
+	if a.dryRun && a.planning == nil {
+		// Only the operation gives the IDs, so a preview uses its own.
+		for _, row := range rows {
+			if row.values["uuid"] == "" {
+				row.values["uuid"] = uuid.NewString()
+			}
+		}
+	}
+	people, found := newPeople(rows, common)
+	if len(rows) == 0 {
+		return groupError("PEOPLE_INVALID", "the list has no people")
+	}
+	if a.operationTarget == 0 {
+		if err := a.refusePeopleLike(people, found); err != nil {
+			return err
+		}
+	}
+	return a.runUserChange(userChange{action: "add", people: people, many: true, found: found, allowNoServer: allowNoServer})
+}
+
+// newUserExpirySetCmd builds the `user expiry-set` command.
+func (a *App) newUserExpirySetCmd(many bool) *cobra.Command {
+	who := peopleFlags{many: many}
+	var set struct{ date string }
 	cmd := &cobra.Command{
 		Use:   "expiry-set",
 		Short: "Set user expiration date",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			username, err := requiredFlagValue("--username", set.username)
+			people, err := who.people(a)
 			if err != nil {
 				return err
 			}
-			set.username = username
 			expiry, err := model.ParseExpiryDate(set.date)
 			if err != nil {
 				return err
@@ -117,77 +145,66 @@ func (a *App) newUserExpirySetCmd() *cobra.Command {
 			if expiry == nil {
 				return fmt.Errorf("--date is required")
 			}
-			return a.runUserChange(userChange{action: "expiry-set", people: onePerson(set.username), expiry: expiry})
+			return a.runUserChange(userChange{action: "expiry-set", people: people, many: many, expiry: expiry})
 		},
 	}
-	cmd.Flags().StringVar(&set.username, "username", "", "Username")
+	who.register(cmd)
 	cmd.Flags().StringVar(&set.date, "date", "", "Expiry date YYYY-MM-DD")
-	_ = cmd.MarkFlagRequired("username")
 	_ = cmd.MarkFlagRequired("date")
 	return cmd
 }
 
 // newUserExpiryClearCmd builds the `user expiry-clear` command.
-func (a *App) newUserExpiryClearCmd() *cobra.Command {
-	var clear struct {
-		username string
-	}
+func (a *App) newUserExpiryClearCmd(many bool) *cobra.Command {
+	who := peopleFlags{many: many}
 	cmd := &cobra.Command{
 		Use:   "expiry-clear",
 		Short: "Clear user expiration date",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			username, err := requiredFlagValue("--username", clear.username)
+			people, err := who.people(a)
 			if err != nil {
 				return err
 			}
-			clear.username = username
-			return a.runUserChange(userChange{action: "expiry-clear", people: onePerson(clear.username)})
+			return a.runUserChange(userChange{action: "expiry-clear", people: people, many: many})
 		},
 	}
-	cmd.Flags().StringVar(&clear.username, "username", "", "Username")
-	_ = cmd.MarkFlagRequired("username")
+	who.register(cmd)
 	return cmd
 }
 
 // newUserRemoveCmd builds the `user remove` command.
-func (a *App) newUserRemoveCmd() *cobra.Command {
-	var rm struct {
-		username string
-	}
+func (a *App) newUserRemoveCmd(many bool) *cobra.Command {
+	who := peopleFlags{many: many}
 	cmd := &cobra.Command{
 		Use:   "rm",
 		Short: "Remove user",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			username, err := requiredFlagValue("--username", rm.username)
+			people, err := who.people(a)
 			if err != nil {
 				return err
 			}
-			rm.username = username
-			return a.runUserChange(userChange{action: "rm", people: onePerson(rm.username)})
+			return a.runUserChange(userChange{action: "rm", people: people, many: many})
 		},
 	}
-	cmd.Flags().StringVar(&rm.username, "username", "", "Username")
-	_ = cmd.MarkFlagRequired("username")
+	who.register(cmd)
 	return cmd
 }
 
 // newUserEnableCmd builds the `user enable` command.
 func (a *App) newUserEnableCmd() *cobra.Command {
-	return a.newUserSetEnabledCmd(true)
+	return a.newUserSetEnabledCmd(true, false)
 }
 
 // newUserDisableCmd builds the `user disable` command.
 func (a *App) newUserDisableCmd() *cobra.Command {
-	return a.newUserSetEnabledCmd(false)
+	return a.newUserSetEnabledCmd(false, false)
 }
 
 // newUserSetEnabledCmd opens user set enabled cmd storage and applies required initialization.
-func (a *App) newUserSetEnabledCmd(enable bool) *cobra.Command {
-	var toggle struct {
-		username string
-	}
+func (a *App) newUserSetEnabledCmd(enable, many bool) *cobra.Command {
+	who := peopleFlags{many: many}
 	name := "disable"
 	short := "Disable user"
 	if enable {
@@ -199,16 +216,14 @@ func (a *App) newUserSetEnabledCmd(enable bool) *cobra.Command {
 		Short: short,
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			username, err := requiredFlagValue("--username", toggle.username)
+			people, err := who.people(a)
 			if err != nil {
 				return err
 			}
-			toggle.username = username
-			return a.runUserChange(userChange{action: name, people: onePerson(toggle.username), skipMissing: a.skipMissingUsers})
+			return a.runUserChange(userChange{action: name, people: people, many: many, skipMissing: a.skipMissingUsers})
 		},
 	}
-	cmd.Flags().StringVar(&toggle.username, "username", "", "Username")
-	_ = cmd.MarkFlagRequired("username")
+	who.register(cmd)
 	return cmd
 }
 

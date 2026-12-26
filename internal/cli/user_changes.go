@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -25,13 +26,16 @@ import (
 
 // userChange is one change of people that applies to every server that they may use.
 type userChange struct {
-	action  string // name of the user command
-	people  []changedPerson
+	action string // name of the user command
+	people []changedPerson
+	// many is set for the operations on a list of people. They find every problem before they change
+	// anything, and say less about each person.
+	many bool
+	// found are the problems that the list alone shows.
+	found   *problems
 	expiry  *time.Time
 	quota   *int64
 	enforce bool // of "quota-set"
-	// groups are those that "add" puts the people in.
-	groups []string
 	// allowNoServer lets a new person have no server at all.
 	allowNoServer bool
 	// skipMissing leaves out servers without the user, as disabling a subscription does.
@@ -41,6 +45,8 @@ type userChange struct {
 type changedPerson struct {
 	username string
 	user     model.User // the new user of "add"
+	groups   []string   // that "add" puts the person in
+	row      personRow  // where the person is in a list
 }
 
 // onePerson is the list for a change of a single user.
@@ -132,6 +138,9 @@ func (a *App) runUserChange(change userChange) error {
 }
 
 func (a *App) printUserChange(change userChange, servers int) {
+	if change.many {
+		return // the operation says it once for all servers
+	}
 	where := ""
 	if servers > 1 {
 		where = fmt.Sprintf(" on %d servers", servers)
@@ -196,10 +205,31 @@ func (a *App) planUserChange(change userChange) (changePlan, error) {
 	if err != nil {
 		return plan, err
 	}
-	if change.action == "add" && len(change.groups) > 0 {
-		if err := state.join(change.groups, change.names()); err != nil {
-			return plan, err
+	before := state.groups
+	found := change.found
+	if found == nil {
+		found = &problems{}
+	}
+	joins := map[string][]string{}
+	var groups []string
+	for _, person := range change.people {
+		for _, name := range person.groups {
+			if joins[name] == nil {
+				groups = append(groups, name)
+			}
+			joins[name] = append(joins[name], person.username)
 		}
+	}
+	for _, name := range groups {
+		if err := state.join([]string{name}, joins[name]); err != nil {
+			if !change.many {
+				return plan, err
+			}
+			found.add(personRow{}, err)
+		}
+	}
+	// A repeated or resumed change finds the people in their groups.
+	if !reflect.DeepEqual(before, state.groups) {
 		plan.changes.Groups, plan.changes.SetGroups = state.groups, true
 	}
 	access := state.access()
@@ -239,8 +269,17 @@ func (a *App) planUserChange(change userChange) (changePlan, error) {
 			parked = &without[i]
 		}
 		if err := a.planPerson(change, person, targets, rows, waits[person.username], parked, &plan); err != nil {
-			return plan, err
+			if !change.many {
+				return plan, err
+			}
+			found.add(person.row, err)
 		}
+	}
+	if err := found.err(); err != nil {
+		return plan, err
+	}
+	if len(plan.withoutServer) > 0 && !change.allowNoServer {
+		return plan, withoutServerError(plan.withoutServer)
 	}
 	if change.action == "rm" {
 		if err := a.removeFromDisabledServers(change.names(), &plan.changes); err != nil {
@@ -257,7 +296,38 @@ func (a *App) planUserChange(change userChange) (changePlan, error) {
 			plan.targets = append(plan.targets, srv)
 		}
 	}
+	if change.many {
+		plan.count(change, servers)
+	}
 	return plan, nil
+}
+
+// count sums up a change of several people for the preview.
+func (p *changePlan) count(change userChange, servers []model.Server) {
+	added, removed, changed := map[int64][]string{}, map[int64][]string{}, map[string]bool{}
+	for _, u := range p.changes.Add {
+		added[u.ServerID] = append(added[u.ServerID], u.Username)
+	}
+	for _, u := range p.changes.Delete {
+		removed[u.ServerID] = append(removed[u.ServerID], u.Username)
+	}
+	for _, u := range p.changes.Update {
+		changed[u.Username] = true
+	}
+	for _, u := range p.changes.WithoutServer {
+		changed[u.Username] = true
+	}
+	for _, srv := range servers {
+		if users := added[srv.ID]; len(users) > 0 {
+			p.gains = append(p.gains, serverPeople{srv, users})
+		}
+		if users := removed[srv.ID]; len(users) > 0 {
+			p.losses = append(p.losses, serverPeople{srv, users})
+		}
+	}
+	if change.action != "add" && change.action != "rm" {
+		p.notes = append(p.notes, fmt.Sprintf("%s in the list, and %d of them change", counted(len(change.people), "user"), len(changed)))
+	}
 }
 
 func (a *App) usersByName(serverID int64) (map[string]*model.User, error) {
@@ -303,9 +373,6 @@ func (a *App) planPerson(change userChange, person changedPerson, targets []mode
 	if len(targets) == 0 {
 		switch change.action {
 		case "add":
-			if parked == nil && !change.allowNoServer {
-				return withoutServerError([]string{person.username})
-			}
 			if parked == nil {
 				add := person.user
 				add.ServerID = 1 // the check asks for a number, and there is no server
@@ -474,8 +541,12 @@ func deployCommands(servers []string) string {
 
 // changedThing names what an operation changes, for a message.
 func changedThing(plan operations.Plan) string {
-	if groupMutation(plan.Action) && len(plan.Request.Arguments) > 0 {
+	if plannedMutation(plan.Action) && len(plan.Request.Arguments) > 0 {
 		return "group " + plan.Request.Arguments[0]
+	}
+	if strings.HasPrefix(plan.Action, "user.many.") {
+		rows, _ := parsePeople(plan.Request.Values["people"])
+		return counted(len(rows), "user")
 	}
 	return "user " + strings.TrimSpace(plan.Request.Values["username"])
 }
@@ -524,6 +595,11 @@ func (a *App) saveUserChanges(changes local.UserChanges) error {
 
 // previewUserChange prints what the change would do.
 func (a *App) previewUserChange(change userChange, plan changePlan) error {
+	if change.many {
+		printAccess(a.output(), plan.preview())
+		a.dryRunSummary()
+		return nil
+	}
 	targets, changes := plan.targets, plan.changes
 	names := map[int64]string{}
 	servers, err := a.store.ListServers(a.ctx)
@@ -879,7 +955,7 @@ func (a *App) partialUserChange(plan operations.Plan, job operations.Job, cause 
 	case !saved:
 		lines = append(lines, "Run the same command again when the server answers.")
 	case len(waiting) == 0:
-	case subscriptionUserAction(plan.Action) == "user.add", groupMutation(plan.Action):
+	case subscriptionUserAction(plan.Action) == "user.add", plannedMutation(plan.Action):
 		lines = append(lines, "When the server answers, run "+deployCommands(waiting)+".")
 	default:
 		lines = append(lines, "When the server answers, run the same command again or "+deployCommands(waiting)+".")

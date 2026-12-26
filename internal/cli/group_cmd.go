@@ -26,19 +26,19 @@ func (a *App) newGroupCmd() *cobra.Command {
 	return cmd
 }
 
-// groupMutation lists the operations on groups. They save the wanted access of all people first and
-// then bring each server to it.
-func groupMutation(action string) bool {
+// plannedMutation lists the operations on groups and on several people. They save the wanted state of all
+// people first and then bring each server to it. The command itself plans them; see prepareCommand.
+func plannedMutation(action string) bool {
 	switch action {
 	case "group.create", "group.rename", "group.remove", "group.servers", "group.users":
 		return true
 	}
-	return false
+	return strings.HasPrefix(action, "user.many.")
 }
 
 // accessMutation reports whether the action changes the people of several servers.
 func accessMutation(action string) bool {
-	return groupMutation(action) || userGlobalMutation(subscriptionUserAction(action))
+	return plannedMutation(action) || userGlobalMutation(subscriptionUserAction(action))
 }
 
 func allowNoServerFlag(cmd *cobra.Command, allow *bool) {
@@ -408,7 +408,10 @@ func printJSON(out io.Writer, value any) error {
 
 // accessResult says what a finished change of a group left.
 func (a *App) accessResult(request operations.Request) string {
-	if !groupMutation(request.Action) || len(request.Arguments) == 0 {
+	if strings.HasPrefix(request.Action, "user.many.") {
+		return a.manyResult(request)
+	}
+	if !plannedMutation(request.Action) || len(request.Arguments) == 0 {
 		return ""
 	}
 	name := request.Arguments[0]
