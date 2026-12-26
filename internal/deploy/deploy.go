@@ -230,8 +230,15 @@ func buildDeployApplyCommand() string {
 	)
 }
 
+// telegramAdminCompose gives the Telegram bot the Docker socket.
+const telegramAdminCompose = "docker-compose.telegram-admin.yml"
+
+// botDockerScript sets $bot_docker when the bot has an admin token, which its /restart and /heal need. A
+// deleted token file comes back empty: Docker would make a directory in its place.
+const botDockerScript = "bot_docker=''; admin_token=monitoring/secrets/telegram_admin_token; if [ -d monitoring/secrets ] && [ ! -e $admin_token ]; then (umask 077; : > $admin_token); fi; if [ -f " + telegramAdminCompose + " ] && sudo grep -qs '[^[:space:]]' $admin_token; then bot_docker='-f " + telegramAdminCompose + "'; fi"
+
 // monitoringFilesScript sets $monitor_files when this host runs the optional monitoring stack.
-const monitoringFilesScript = "monitor_files=''; monitor_services='xraykeeper-prometheus|xraykeeper-alertmanager|xraykeeper-grafana|xraykeeper-node-exporter|xraykeeper-cadvisor|xraykeeper-telegram-bot'; if [ -f docker-compose.monitoring.yml ] && sudo docker ps -a --format '{{.Names}}' | grep -Eq \"^($monitor_services)$\"; then monitor_files='-f docker-compose.monitoring.yml --profile monitoring'; fi"
+const monitoringFilesScript = botDockerScript + "; monitor_files=''; monitor_services='xraykeeper-prometheus|xraykeeper-alertmanager|xraykeeper-grafana|xraykeeper-node-exporter|xraykeeper-cadvisor|xraykeeper-telegram-bot'; if [ -f docker-compose.monitoring.yml ] && sudo docker ps -a --format '{{.Names}}' | grep -Eq \"^($monitor_services)$\"; then monitor_files=\"-f docker-compose.monitoring.yml $bot_docker --profile monitoring\"; fi"
 
 // buildDeployUpCommand renders the `docker compose up` that force-recreates services, preserving an already-enabled monitoring stack.
 func buildDeployUpCommand() string {
@@ -251,7 +258,7 @@ func buildDeployStatusCommand() string {
 
 // buildMonitoringUpCommand renders the command that starts the monitoring stack, skipping the bot when no token is present.
 func buildMonitoringUpCommand() string {
-	return fmt.Sprintf("set -e; cd %s; if [ -s monitoring/secrets/telegram_bot_token ]; then sudo docker compose --env-file .env -f docker-compose.yml -f docker-compose.monitoring.yml --profile monitoring up -d --remove-orphans; else echo 'telegram token file is empty: starting monitoring without xraykeeper-telegram-bot' >&2; sudo docker compose --env-file .env -f docker-compose.yml -f docker-compose.monitoring.yml --profile monitoring up -d --remove-orphans --scale xraykeeper-telegram-bot=0; fi", RemoteDir)
+	return fmt.Sprintf("set -e; cd %s; "+botDockerScript+"; if [ -s monitoring/secrets/telegram_bot_token ]; then eval sudo docker compose --env-file .env -f docker-compose.yml -f docker-compose.monitoring.yml $bot_docker --profile monitoring up -d --remove-orphans; else echo 'telegram token file is empty: starting monitoring without xraykeeper-telegram-bot' >&2; sudo docker compose --env-file .env -f docker-compose.yml -f docker-compose.monitoring.yml --profile monitoring up -d --remove-orphans --scale xraykeeper-telegram-bot=0; fi", RemoteDir)
 }
 
 // buildMonitoringDownCommand renders the command that stops and removes the monitoring services.
@@ -413,7 +420,7 @@ func MonitoringUpRemote(ctx context.Context, runner Runner, cfg ssh.Config) erro
 // so that a freshly written token file is picked up without a full monitoring stack restart.
 func RestartTelegramBotRemote(ctx context.Context, runner Runner, cfg ssh.Config) error {
 	cmd := fmt.Sprintf(
-		"set -e; cd %s; if sudo docker ps -a --format '{{.Names}}' | grep -q '^xraykeeper-telegram-bot$'; then sudo docker compose --env-file .env -f docker-compose.yml -f docker-compose.monitoring.yml --profile monitoring up -d --force-recreate xraykeeper-telegram-bot; fi",
+		"set -e; cd %s; "+botDockerScript+"; if sudo docker ps -a --format '{{.Names}}' | grep -q '^xraykeeper-telegram-bot$'; then eval sudo docker compose --env-file .env -f docker-compose.yml -f docker-compose.monitoring.yml $bot_docker --profile monitoring up -d --force-recreate xraykeeper-telegram-bot; fi",
 		RemoteDir,
 	)
 	if _, err := runner.Exec(ctx, cfg, cmd); err != nil {

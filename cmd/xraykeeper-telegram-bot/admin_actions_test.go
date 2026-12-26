@@ -66,3 +66,29 @@ func TestNewDockerServiceOperatorIncludesHAProxy(t *testing.T) {
 		t.Fatalf("unexpected haproxy container mapping: %q", got)
 	}
 }
+
+// Without an admin token the container has no Docker socket. Everything that only reads still works.
+func TestReadOnlyViewsWorkWithoutDocker(t *testing.T) {
+	t.Parallel()
+
+	b := newBotTestHarness(t, &telegramRecorder{}, false)
+	b.adminToken, b.operator = "", nil
+	ctx := context.Background()
+	for name, view := range map[string]struct{ text, want string }{
+		"status":   {b.renderStatusSummary(ctx), "Overall: OK"},
+		"services": {b.renderServicesOverview(ctx), "Healthy:"},
+		"service":  {b.renderSingleService(ctx, "xraykeeper-agent"), "Status: OK"},
+		"doctor":   {b.renderDoctorReport(ctx), "Service Matrix"},
+	} {
+		if !strings.Contains(view.text, view.want) {
+			t.Errorf("%s without Docker: %s", name, view.text)
+		}
+	}
+	if reason := b.adminDisabledReason(); !strings.Contains(reason, "TELEGRAM_ADMIN_TOKEN") {
+		t.Errorf("without a token: %s", reason)
+	}
+	b.adminToken = "enabled"
+	if reason := b.adminDisabledReason(); b.adminActionsEnabled() || !strings.Contains(reason, "monitor up") {
+		t.Errorf("with a token and no Docker: %s", reason)
+	}
+}

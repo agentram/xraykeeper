@@ -422,6 +422,14 @@ func RenderBundle(in Input) (*Bundle, error) {
 	if err := os.WriteFile(filepath.Join(tmpDir, "docker-compose.monitoring.yml"), monitoringComposeTpl, 0o644); err != nil {
 		return nil, err
 	}
+	// The server decides whether it is used, because the token can be only there; see botDockerScript.
+	telegramAdminTpl, err := AssetFS.ReadFile("templates/docker-compose.telegram-admin.yml.tmpl")
+	if err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(filepath.Join(tmpDir, telegramAdminCompose), telegramAdminTpl, 0o644); err != nil {
+		return nil, err
+	}
 	if err := os.WriteFile(filepath.Join(tmpDir, ".env"), []byte(env), 0o600); err != nil {
 		return nil, err
 	}

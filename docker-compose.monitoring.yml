@@ -79,7 +79,6 @@ services:
       - ./monitoring/telegram-bot/link-config.json:/opt/xraykeeper-telegram-bot/link-config.json:ro
       - ./monitoring/secrets/telegram_bot_token:/run/secrets/telegram_bot_token:ro
       - ./monitoring/secrets/telegram_admin_token:/run/secrets/telegram_admin_token:ro
-      - /var/run/docker.sock:/var/run/docker.sock
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/health >/dev/null || exit 1"]
       interval: 30s
@@ -156,7 +155,7 @@ services:
       - --max_housekeeping_interval=5m
     volumes:
       - /:/rootfs:ro
-      - /var/run:/var/run:rw
+      - /var/run:/var/run:ro
       - /sys:/sys:ro
       - /var/lib/docker:/var/lib/docker:ro
       - /dev/disk:/dev/disk:ro

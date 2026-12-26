@@ -252,7 +252,7 @@ If occupied, set a different value:
 - Use file-backed secret token (`monitoring/secrets/telegram_bot_token`).
 - Restrict operator access with owner-only policy (`TELEGRAM_OWNER_USER_ID`).
 - The bot is read-only by default and never runs shell commands.
-- `/restart` and `/heal` work only when you set an admin token. They are owner-only and ask for a second confirmation. The token gives the bot container access to the Docker socket.
+- `/restart` and `/heal` work only when you set an admin token. They are owner-only and ask for a second confirmation. Only with this token does the bot container get the Docker socket, which is as good as root on the server. Everything else in the bot works without it.
 - Full VLESS links are owner-only:
   - `TELEGRAM_OWNER_USER_ID`
   - value must be exactly one numeric Telegram user ID
