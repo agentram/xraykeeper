@@ -16,15 +16,22 @@ import (
 // target of the server. Xray does this and not the web service, because REALITY needs its target for
 // every connection of a user: the VPN must not end with the web service.
 const (
-	// OwnTarget is the REALITY target: a port alone means this machine, here the Xray container. A socket
-	// file would do without a port, but Xray 26.3 cannot pass its connections on.
-	OwnTarget     = "8446"
-	ownTargetPort = 8446
+	// OwnTarget is the REALITY target, on the loopback of the Xray container. A socket file would do
+	// without a port, but Xray 26.3 cannot pass its connections on.
+	//
+	// The port must be the one of REALITY. REALITY asks its target once, when it starts to listen, how it
+	// behaves after the handshake, and Xray starts its inbounds in random order. While the target does not
+	// listen yet, its address with this port leads to REALITY itself, which listens on all addresses and
+	// passes the question on to its target, so the question goes round until the target listens. On
+	// another port it is refused, and REALITY copies its target less well until the next start.
+	OwnTarget     = "127.0.0.2:443"
+	ownTargetHost = "127.0.0.2"
+	ownTargetPort = 443
 	// RealityTargetTag is the inbound on it. Its settings have the target of the server.
 	RealityTargetTag = "reality-target"
 	// OwnSiteTag is the inbound with the certificate of the domain.
 	OwnSiteTag = "own-site"
-	// Both inbounds are on the loopback of the Xray container, so nobody else reaches them.
+	// Nobody outside the Xray container reaches this one either.
 	ownSiteAddress = "127.0.0.1"
 	ownSitePort    = 8445
 )
@@ -72,7 +79,7 @@ func ownSiteInbounds(spec Spec) []any {
 	return []any{
 		map[string]any{
 			"tag":      RealityTargetTag,
-			"listen":   ownSiteAddress,
+			"listen":   ownTargetHost,
 			"port":     ownTargetPort,
 			"protocol": "dokodemo-door",
 			"settings": map[string]any{"address": host, "port": port, "network": "tcp"},
