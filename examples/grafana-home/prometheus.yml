@@ -1,0 +1,13 @@
+global:
+  scrape_interval: 60s
+
+scrape_configs:
+  - job_name: xraykeeper_agent
+    static_configs:
+      # One entry for each server: the local port of its SSH tunnel and a name for the dashboards.
+      - targets: ["host.docker.internal:19000"]
+        labels:
+          server: server-1
+      # - targets: ["host.docker.internal:19001"]
+      #   labels:
+      #     server: server-2
