@@ -251,7 +251,7 @@ is_on() { [ "$(docker info --format '{{.LiveRestoreEnabled}}' 2>/dev/null)" = tr
 # A reload changes only what the file names, so a file without the line leaves the setting on. A file that turns
 # it off does the rest, and then the old one comes back.
 back() {
-  if [ -z "$moved" ] || ! is_on; then return; fi
+  if [ -z "$moved" ]; then return; fi
   # The old file waits beside the other one, so its way back needs no room. Without room nothing is done: Docker
   # keeps the setting until it starts again.
   was=""
