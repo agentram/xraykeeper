@@ -115,7 +115,7 @@ TimeoutStartSec=3min
 Group=` + monitorUser + `
 StateDirectory=` + filepath.Base(monitor.LogsDir) + `
 StateDirectoryMode=0700
-ReadWritePaths=` + monitor.FactsDir + ` /run/lock
+ReadWritePaths=` + monitor.FactsDir + ` ` + monitor.ConfigDir + ` /run/lock
 InaccessiblePaths=-` + RemoteDir + ` -` + RemoteBackupDir + `
 CapabilityBoundingSet=
 PrivateNetwork=yes
@@ -247,6 +247,7 @@ else
 fi
 systemctl daemon-reload
 if [ -e "$tmp/` + repairPath + `" ]; then
+  if [ -d /etc/tmpfiles.d ]; then echo "` + savedLogsRule + `" >` + remoteLogsTmpfiles + `; fi
   systemctl enable --quiet ` + repairPath + `
   systemctl restart ` + repairPath + `
 fi

@@ -54,12 +54,12 @@ func facts() error {
 		return err
 	}
 	previous, _ := monitor.ReadFacts(monitor.FactsFile) // none in the first round
-	collector := monitor.Collector{Dir: "/opt/xraykeeper", DockerSocket: "/run/docker.sock", Proc: "/proc", Answer: limits.Time("answer"), Now: time.Now}
+	collector := monitor.Collector{Dir: "/opt/xraykeeper", DockerSocket: "/run/docker.sock", Proc: "/proc", Answer: limits.Time("answer"), Now: time.Now, Systemctl: systemctl}
 	facts := collector.Collect(context.Background(), previous)
 	if err := monitor.WriteFacts(monitor.FactsFile, facts); err != nil || config.NoRepair {
 		return err
 	}
-	return monitor.RequestRepairs(facts, monitor.RepairsFile, monitor.RequestFile)
+	return monitor.RequestRepairs(facts, []string{monitor.RepairsFile, monitor.RepairsKept}, monitor.RequestFile)
 }
 
 func repair() error {
@@ -68,14 +68,15 @@ func repair() error {
 		return err
 	}
 	return monitor.Repairer{
-		DockerSocket: "/run/docker.sock", RequestPath: monitor.RequestFile, RepairsPath: monitor.RepairsFile, LockPath: monitor.LockFile,
+		DockerSocket: "/run/docker.sock", RequestPath: monitor.RequestFile, RepairsPath: monitor.RepairsFile, KeptPath: monitor.RepairsKept, LockPath: monitor.LockFile,
 		LogsDir: monitor.LogsDir, DockerDisk: "/var/lib", PackageLocks: []string{"/var/lib/dpkg/lock-frontend", "/var/lib/dpkg/lock"},
-		Systemctl: func(ctx context.Context, args ...string) (string, error) {
-			out, err := exec.CommandContext(ctx, "systemctl", args...).Output() // #nosec G204 -- fixed arguments.
-			return string(out), err
-		},
-		Now: time.Now, Logger: logger,
+		Systemctl: systemctl, Now: time.Now, Logger: logger,
 	}.Run(context.Background())
+}
+
+func systemctl(ctx context.Context, args ...string) (string, error) {
+	out, err := exec.CommandContext(ctx, "systemctl", args...).Output() // #nosec G204 -- fixed arguments.
+	return string(out), err
 }
 
 func newLogger() (*slog.Logger, error) {
@@ -120,7 +121,7 @@ func watch() error {
 		Engine: monitor.Engine{State: state, Limits: limits}, Logger: logger, FactsPath: monitor.FactsFile, StatePath: paths,
 		// Docker keeps its images in /var/lib, which can be a disk of its own.
 		Proc: "/proc", Disks: []string{"/", "/var/lib"}, Now: time.Now, Dial: monitor.DialTarget,
-		Lookup: monitor.LookupName, RepairsPath: monitor.RepairsFile, Root: "/", Sender: sender,
+		Lookup: monitor.LookupName, RepairsPaths: []string{monitor.RepairsFile, monitor.RepairsKept}, Root: "/", Sender: sender,
 	}
 	logger.Info("started", "version", version.Current(), "open_problems", len(state.Problems))
 	watcher.Run(ctx)

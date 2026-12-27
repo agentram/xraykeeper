@@ -394,6 +394,8 @@ func TestCollect(t *testing.T) {
 		}
 	}
 	collector := Collector{Dir: dir, DockerSocket: socket, Proc: proc, Answer: time.Second, Now: func() time.Time { return start }}
+	unit := "LoadState=loaded\nActiveState=active\n"
+	collector.Systemctl = func(context.Context, ...string) (string, error) { return unit, nil }
 	raw, err := json.Marshal(collector.Collect(context.Background(), Facts{}))
 	if err != nil {
 		t.Fatal(err)
@@ -406,6 +408,12 @@ func TestCollect(t *testing.T) {
 	if string(raw) != want {
 		t.Fatalf("facts\n%s\nwant\n%s", raw, want)
 	}
+	// A question to the socket would start a Docker that somebody stopped.
+	unit = "LoadState=loaded\nActiveState=inactive\n"
+	if facts := collector.Collect(context.Background(), Facts{}); facts.DockerWorks || facts.Containers != nil {
+		t.Fatalf("a stopped Docker was asked: %+v", facts)
+	}
+	unit = "LoadState=not-found\nActiveState=inactive\n" // it has another name here
 	// While the agent is stopped, another program could listen on its port and must not get the token.
 	agentRuns = "exited"
 	if facts := collector.Collect(context.Background(), Facts{}); facts.Agent == nil || facts.Agent.Answers || facts.Traffic != nil || facts.Backends != nil {

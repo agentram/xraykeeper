@@ -25,13 +25,16 @@ const (
 	// keep the folder near 100 MB: nine services, twelve with Prometheus, ten times.
 	savedLogLines = 2000
 	savedLogBytes = 1 << 20
-	savedLogTimes = 10
+	savedLogTimes = 10 // a repair keeps its own three, see internal/monitor
 	savedLogDays  = 7
 	// savedLogFreeKB is the free space below which nothing is saved: a full disk can be the reason of a return.
 	savedLogFreeKB = 100 << 10
 	// The script gets savedLogSeconds and is killed 2 seconds later, so it delays nothing by 20 seconds.
 	savedLogSeconds = 15
 )
+
+// savedLogsRule lets the server itself delete them after savedLogDays.
+const savedLogsRule = "d " + RemoteLogsDir + " 0700 root root 7d"
 
 // serviceLoop runs body for each container of this server, with $id and $service.
 const serviceLoop = `ids=$(docker ps -aq --filter label=com.docker.compose.project=xraykeeper --filter label=com.docker.compose.oneoff=False)
@@ -50,13 +53,13 @@ done
 [ -n "${known:-}" ] || exit 0
 [ "$(df -Pk /var/lib | awk "NR==2 {print \$4}")" -ge %[2]d ]
 install -d -m 0700 %[3]s
-if [ -d /etc/tmpfiles.d ]; then echo "d %[3]s 0700 root root %[4]dd" > %[5]s; fi
+if [ -d /etc/tmpfiles.d ]; then echo "%[4]s" > %[5]s; fi
 find %[3]s -mindepth 1 -maxdepth 1 -type d -mtime +%[6]d -exec rm -rf {} +
-ls -1r %[3]s | tail -n +%[7]d | while read -r old; do rm -rf "%[3]s/$old"; done
+ls -1r %[3]s | grep -v -e -repair | tail -n +%[7]d | while read -r old; do rm -rf "%[3]s/$old"; done
 now=%[3]s/$(date -u +%%Y%%m%%dT%%H%%M%%SZ)
 mkdir "$now"
 %[1]s  docker logs --timestamps --tail %[8]d "$id" 2>&1 | tail -c %[9]d > "$now/$service.log"
-done`, serviceLoop, savedLogFreeKB, RemoteLogsDir, savedLogDays, remoteLogsTmpfiles, savedLogDays-1, savedLogTimes, savedLogLines, savedLogBytes)
+done`, serviceLoop, savedLogFreeKB, RemoteLogsDir, savedLogsRule, remoteLogsTmpfiles, savedLogDays-1, savedLogTimes, savedLogLines, savedLogBytes)
 	return fmt.Sprintf("sudo timeout -k 2 %d sh -c %s >/dev/null 2>&1 || echo %s\n", savedLogSeconds, shellQuote(script), LogsNotSaved)
 }
 

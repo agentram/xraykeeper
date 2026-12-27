@@ -33,6 +33,8 @@ const (
 	// writes both.
 	RequestFile = FactsDir + "/repair.json"
 	RepairsFile = FactsDir + "/repairs.json"
+	// RepairsKept is a copy of it on the disk, so that a restart of the server does not reset the limits.
+	RepairsKept = ConfigDir + "/repairs.json"
 	// LogsDir keeps the last log lines of containers from before they were restarted or replaced.
 	LogsDir = "/var/lib/xraykeeper-logs"
 	// LockFile is the lock that every command which changes the server holds; the same as ssh.LockFile.

@@ -279,3 +279,35 @@ func TestTelegramCommand(t *testing.T) {
 		t.Fatalf("%s, %v, %s", out, err, got)
 	}
 }
+
+// The workspace of another computer knows the bot; this one would end the messages without a word.
+func TestMonitorOnKeepsTheMessagesOfAnotherComputer(t *testing.T) {
+	f, look := monitorFixture(t)
+	*look = monitorStateOf(t, monitor.State{Saved: time.Now(), Messages: &monitor.Delivery{}})
+	if _, err := f.run(t, "monitor", "on", "main"); errtext.Code(err) != codeMonitorNoBot || f.commands(t, f.main, monitorInstallCommand) != 0 {
+		t.Fatalf("err = %v", err)
+	}
+	newFalseBot(t, f)
+	if out, err := f.run(t, "monitor", "on", "main"); err != nil {
+		t.Fatalf("%s, %v", out, err)
+	}
+}
+
+func TestTheTokenGoesWithTheLastServer(t *testing.T) {
+	f, _ := monitorFixture(t)
+	if err := f.app.saveSharedBot(&local.MonitorBot{Token: botToken, ChatID: "42", Name: "test_bot"}); err != nil {
+		t.Fatal(err)
+	}
+	servers, err := f.app.store.ListServers(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, srv := range servers {
+		if err := f.app.store.DeleteServerByName(t.Context(), srv.Name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if out, err := f.run(t, "monitor", "off", "--all"); err != nil || !strings.Contains(out, "forgot the token of @test_bot") {
+		t.Fatalf("%s, %v", out, err)
+	}
+}

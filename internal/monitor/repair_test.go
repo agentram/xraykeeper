@@ -71,7 +71,7 @@ func TestRequestKeepsTheLimits(t *testing.T) {
 	asks := func(done ...Repair) bool {
 		t.Helper()
 		_ = os.Remove(wanted)
-		if err := errors.Join(writeJSON(repairs, done, 0o600), RequestRepairs(facts, repairs, wanted)); err != nil {
+		if err := errors.Join(writeJSON(repairs, done, 0o600), RequestRepairs(facts, []string{repairs}, wanted)); err != nil {
 			t.Fatal(err)
 		}
 		raw, err := os.ReadFile(wanted)
@@ -102,8 +102,23 @@ func TestRequestKeepsTheLimits(t *testing.T) {
 	if err := os.WriteFile(repairs, []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := RequestRepairs(facts, repairs, wanted); err == nil {
+	if err := RequestRepairs(facts, []string{repairs}, wanted); err == nil {
 		t.Fatal("damaged limits count as none")
+	}
+}
+
+func TestLogsOfRepairsKeepTheOnesOfDeploys(t *testing.T) {
+	r, _ := newRepairer(t)
+	deploy := filepath.Join(r.LogsDir, "20270101T000000Z")
+	for _, dir := range []string{deploy, filepath.Join(r.LogsDir, "20270102T000000Z-repair"), filepath.Join(r.LogsDir, "20270103T000000Z-repair"), filepath.Join(r.LogsDir, "20270104T000000Z-repair")} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.ask(t, serviceXray)
+	left, err := filepath.Glob(filepath.Join(r.LogsDir, "*"))
+	if err != nil || len(left) != 4 || left[0] != deploy || !strings.HasSuffix(left[3], "20270110T120000Z-repair") {
+		t.Fatalf("%q, %v", left, err)
 	}
 }
 
@@ -162,7 +177,7 @@ func newRepairer(t *testing.T) (Repairer, *fakeDocker) {
 	server := &http.Server{Handler: docker, ReadHeaderTimeout: time.Second}
 	go func() { _ = server.Serve(listener) }()
 	t.Cleanup(func() { _ = server.Close() })
-	return Repairer{DockerSocket: filepath.Join(dir, "d"), RequestPath: filepath.Join(dir, "repair.json"), RepairsPath: filepath.Join(dir, "repairs.json"),
+	return Repairer{DockerSocket: filepath.Join(dir, "d"), RequestPath: filepath.Join(dir, "repair.json"), RepairsPath: filepath.Join(dir, "repairs.json"), KeptPath: filepath.Join(dir, "kept.json"),
 		LockPath: filepath.Join(dir, "lock"), LogsDir: filepath.Join(dir, "logs"), DockerDisk: dir, Now: func() time.Time { return start }, Logger: slog.New(slog.DiscardHandler)}, docker
 }
 
@@ -195,7 +210,7 @@ func TestRepairRestartsOnlyOurContainersThatRun(t *testing.T) {
 	if len(got) != 2 || got[0] != (Repair{At: start, Service: serviceXray, Result: Repaired, LogSaved: true}) || got[1].Service != serviceWeb {
 		t.Fatalf("%+v", got)
 	}
-	log := filepath.Join(r.LogsDir, "20270110T120000Z", "xray.log")
+	log := filepath.Join(r.LogsDir, "20270110T120000Z-repair", "xray.log")
 	if raw, err := os.ReadFile(log); err != nil || string(raw) != "first line\nsecond line\n" {
 		t.Fatalf("%q, %v", raw, err)
 	}
@@ -204,6 +219,20 @@ func TestRepairRestartsOnlyOurContainersThatRun(t *testing.T) {
 	}
 	// The limits hold for a request that gets around the timer too.
 	if r.ask(t, serviceXray); len(docker.restarts) != 3 {
+		t.Fatalf("restarts %q", docker.restarts)
+	}
+	// A restart of the server empties the memory, and the limits stay.
+	if err := os.Remove(r.RepairsPath); err != nil {
+		t.Fatal(err)
+	}
+	if r.ask(t, serviceXray); len(docker.restarts) != 3 {
+		t.Fatalf("restarts %q", docker.restarts)
+	}
+	// A full disk does not stop a repair.
+	r.KeptPath = filepath.Join(t.TempDir(), "missing", "kept.json")
+	r.Now = func() time.Time { return start.Add(time.Minute) }
+	docker.containers["xraykeeper-agent"] = composeContainer(serviceAgent, "xraykeeper", "running", start.Add(-time.Hour))
+	if r.ask(t, serviceAgent); len(docker.restarts) != 4 {
 		t.Fatalf("restarts %q", docker.restarts)
 	}
 }

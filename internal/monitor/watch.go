@@ -29,10 +29,10 @@ type Watcher struct {
 	Now       func() time.Time // with the monotonic clock, so a corrected clock starts no problem
 	Dial      func(ctx context.Context, target string) error
 	// Lookup finds the address of a name.
-	Lookup      func(ctx context.Context, host string) error
-	RepairsPath string
-	Root        string // the file system of the server; "/" but in tests
-	Sender      Sender
+	Lookup       func(ctx context.Context, host string) error
+	RepairsPaths []string
+	Root         string // the file system of the server; "/" but in tests
+	Sender       Sender
 
 	started   bool
 	facts     *Facts
@@ -74,7 +74,7 @@ func (w *Watcher) Round(ctx context.Context) []Event {
 	inputs.Target, inputs.Names = w.tryTarget(ctx, now)
 	inputs.Online, inputs.ClockOff = w.Sender.outside(now)
 	events := w.Engine.Round(now, Evaluate(inputs, w.Engine.Limits, w.Engine.Open()))
-	if repairs, err := ReadRepairs(w.RepairsPath); err == nil {
+	if repairs, err := ReadRepairs(w.RepairsPaths...); err == nil {
 		events = append(events, w.Engine.Repairs(now, repairs)...)
 	}
 	if w.facts != nil {

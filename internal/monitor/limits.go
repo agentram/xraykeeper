@@ -33,7 +33,7 @@ type Limit struct {
 var AllLimits = []Limit{
 	{"xray-for", Duration, "3m", "Xray does not answer"},
 	{"agent-for", Duration, "3m", "xraykeeper-agent does not answer"},
-	{"answer", Duration, "5s", "how long Docker and xraykeeper-agent have for an answer (1s to 6s)"},
+	{"answer", Duration, "5s", "how long Docker and xraykeeper-agent have for an answer (3s to 6s)"},
 	{"docker-for", Duration, "3m", "Docker does not answer"},
 	{"container-for", Duration, "3m", "a container is down or keeps restarting"},
 	{"memory", Megabyte, "64", "available memory below this"},
@@ -114,9 +114,9 @@ func CheckLimit(name, value string) error {
 			switch {
 			case err != nil || d < 0 || d > 24*time.Hour:
 				return fmt.Errorf("%s is a time up to 24h, for example %s", name, limit.Default)
-			case name == "answer" && (d < time.Second || d > 6*time.Second):
-				// The timer asks a few times and has collectTime.
-				return fmt.Errorf("%s is a time from 1s to 6s", name)
+			case name == "answer" && (d < 3*time.Second || d > 6*time.Second):
+				// The timer asks a few times and has collectTime. The agent itself waits 2 seconds for Xray.
+				return fmt.Errorf("%s is a time from 3s to 6s", name)
 			}
 			return nil
 		}

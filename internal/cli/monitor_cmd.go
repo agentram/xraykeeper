@@ -123,7 +123,11 @@ func (a *App) monitorOffCmd() *cobra.Command {
 		Long:  "Remove the monitoring from servers. With --all this computer also forgets the token of the Telegram bot.",
 		Args:  serversOrAll(&all),
 		RunE: func(_ *cobra.Command, args []string) error {
-			if err := a.eachMonitored(args, all, a.monitorOff); err != nil || !all || a.dryRun {
+			err := a.eachMonitored(args, all, a.monitorOff)
+			if all && errtext.Code(err) == "NO_ENABLED_SERVERS" {
+				err = nil // the last server is gone, and the token of the bot is still here
+			}
+			if err != nil || !all || a.dryRun {
 				return err
 			}
 			return a.forgetBot()
@@ -484,6 +488,8 @@ func (a *App) installMonitor(srv model.Server, settings local.MonitorSettings, l
 	}
 	if bot != nil {
 		config.ChatID, token = bot.ChatID, bot.Token
+	} else if look.State != nil && look.State.Messages != nil {
+		return &detailedError{code: codeMonitorNoBot, detail: fmt.Errorf("%[1]s sends messages with a Telegram bot that this computer does not know, and would send no more, so nothing was changed. Give the token of the bot with `xraykeeper monitor on %[1]s --token-file <file>`; for a server without messages run `xraykeeper monitor off %[1]s` first", srv.Name)}
 	}
 	pkg, err := deploy.PackMonitor(program, config, token)
 	if err != nil {

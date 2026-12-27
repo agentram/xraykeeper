@@ -329,7 +329,7 @@ func TestServerRepairsItself(t *testing.T) {
 		s.wait("the repairs are in the state", 20*time.Second, "grep -q '\"service\":\"xray\"' "+monitor.StateCopy)
 
 		// Stopped by a person.
-		s.sh("rm " + monitor.RepairsFile + "; docker stop -t 1 xraykeeper-xray")
+		s.sh("rm " + monitor.RepairsFile + " " + monitor.RepairsKept + "; docker stop -t 1 xraykeeper-xray")
 		s.rounds(5)
 		if got := s.started("xraykeeper-xray"); !strings.HasPrefix(got, "exited") || len(s.repairs()) != 0 {
 			t.Fatalf("a stopped container: %s, %+v", got, s.repairs())
@@ -337,7 +337,7 @@ func TestServerRepairsItself(t *testing.T) {
 
 		// Docker that ended by its own fault, and Docker that a person stopped.
 		s.sh(`mkdir -p /etc/systemd/system/docker.service.d && printf '[Service]\nRestart=no\n' > /etc/systemd/system/docker.service.d/test.conf && systemctl daemon-reload
-systemctl kill -s KILL docker.service; sleep 1; systemctl stop docker.socket; systemctl is-failed docker.service`)
+systemctl kill -s KILL docker.service; sleep 1; systemctl is-failed docker.service`)
 		s.sh("systemd-run --quiet --unit apt python3 -c 'import fcntl, time; f = open(\"/var/lib/dpkg/lock-frontend\", \"w\"); fcntl.lockf(f, fcntl.LOCK_EX); time.sleep(1000)'; sleep 1")
 		s.rounds(4)
 		s.wait("the repair waits for the packages", 20*time.Second, idle)
@@ -347,7 +347,7 @@ systemctl kill -s KILL docker.service; sleep 1; systemctl stop docker.socket; sy
 		if got := s.repairs(); len(got) != 1 || got[0].Service != "docker" || got[0].Result != monitor.Repaired {
 			t.Fatalf("%+v", got)
 		}
-		s.sh("rm " + monitor.RepairsFile + "; systemctl stop docker.socket docker.service")
+		s.sh("rm " + monitor.RepairsFile + " " + monitor.RepairsKept + "; systemctl stop docker.service; systemctl is-active docker.socket")
 		s.rounds(4)
 		s.wait("the repair is over", 20*time.Second, idle+" && test -e "+monitor.RepairsFile)
 		if got := s.repairs(); len(got) != 1 || got[0].Reason != monitor.ReasonStopped {

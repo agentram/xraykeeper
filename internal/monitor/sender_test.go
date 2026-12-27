@@ -89,7 +89,7 @@ func newWatched(t *testing.T) *watched {
 	s.telegram.now = func() time.Time { return s.now }
 	client := s.telegram.Client()
 	s.w = &Watcher{Engine: Engine{Limits: limits}, Logger: slog.New(slog.DiscardHandler), FactsPath: filepath.Join(dir, "facts"), StatePath: []string{filepath.Join(dir, "state")},
-		Proc: dir, Root: dir, RepairsPath: filepath.Join(dir, "repairs"), Now: func() time.Time { return s.now },
+		Proc: dir, Root: dir, RepairsPaths: []string{filepath.Join(dir, "repairs")}, Now: func() time.Time { return s.now },
 		Sender: Sender{Telegram: &Telegram{Token: testToken, Base: s.telegram.URL, HTTP: client}, ChatID: "42", Label: "main", HTTP: client, MutePath: filepath.Join(dir, "mute")}}
 	return s
 }
@@ -124,7 +124,7 @@ func (s *watched) restart(after time.Duration) {
 	}
 	old := s.w
 	s.w = &Watcher{Engine: Engine{State: state, Limits: old.Engine.Limits}, Logger: old.Logger, FactsPath: old.FactsPath, StatePath: old.StatePath, Proc: old.Proc, Root: old.Root,
-		RepairsPath: old.RepairsPath, Now: old.Now, Sender: Sender{Telegram: old.Sender.Telegram, ChatID: old.Sender.ChatID, Label: old.Sender.Label, HTTP: old.Sender.HTTP, MutePath: old.Sender.MutePath, Heartbeat: old.Sender.Heartbeat}}
+		RepairsPaths: old.RepairsPaths, Now: old.Now, Sender: Sender{Telegram: old.Sender.Telegram, ChatID: old.Sender.ChatID, Label: old.Sender.Label, HTTP: old.Sender.HTTP, MutePath: old.Sender.MutePath, Heartbeat: old.Sender.Heartbeat}}
 	s.now = s.now.Add(after)
 }
 

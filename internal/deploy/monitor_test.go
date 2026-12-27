@@ -94,7 +94,7 @@ func TestMonitorUnitsStayClosed(t *testing.T) {
 	for unit, lines := range map[string][]string{
 		monitorService: {"User=xraykeeper-monitor", "CapabilityBoundingSet=\n", "NoNewPrivileges=yes", "ProtectSystem=strict", "-/opt/xraykeeper ", "-/run/docker.sock", "SystemCallFilter=~listen\n"},
 		factsService:   {"IPAddressDeny=any", "IPAddressAllow=localhost", "ProtectSystem=strict", "TimeoutStartSec=30"},
-		repairService:  {"CapabilityBoundingSet=\n", "PrivateNetwork=yes", "RestrictAddressFamilies=AF_UNIX\n", "-/opt/xraykeeper ", "ProtectSystem=strict", "ReadWritePaths=/run/xraykeeper-monitor /run/lock\n"},
+		repairService:  {"CapabilityBoundingSet=\n", "PrivateNetwork=yes", "RestrictAddressFamilies=AF_UNIX\n", "-/opt/xraykeeper ", "ProtectSystem=strict", "ReadWritePaths=/run/xraykeeper-monitor /etc/xraykeeper-monitor /run/lock\n"},
 	} {
 		for _, line := range lines {
 			if !strings.Contains(monitorUnits[unit], line) {

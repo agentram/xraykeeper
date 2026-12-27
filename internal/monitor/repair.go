@@ -36,12 +36,15 @@ const (
 	repairAtMost   = 4 * time.Minute // a minute more than its unit has, see internal/deploy
 	savedLogLines  = 2000
 	savedLogBytes  = 1 << 20
-	savedLogTimes  = 10
+	savedLogTimes  = 3         // apart from the ones of deploys, whose containers are gone; see internal/deploy
 	roomNeeded     = 100 << 20 // free bytes for a log, and for a start of Docker
 	stopSeconds    = 10        // as in `docker restart`
 	restartTimeout = 60 * time.Second
 	logTimeout     = 15 * time.Second
 )
+
+// repairLogs ends the name of a folder with logs that a repair saved.
+const repairLogs = "-repair"
 
 // Results and reasons of a repair.
 const (
@@ -105,8 +108,8 @@ type request struct {
 }
 
 // RequestRepairs asks for a repair of what has been silent for long enough, within the limits.
-func RequestRepairs(facts Facts, repairsPath, requestPath string) error {
-	repairs, err := ReadRepairs(repairsPath)
+func RequestRepairs(facts Facts, repairsPaths []string, requestPath string) error {
+	repairs, err := ReadRepairs(repairsPaths...)
 	if err != nil {
 		return err // without the limits nothing is repaired
 	}
@@ -122,14 +125,15 @@ func RequestRepairs(facts Facts, repairsPath, requestPath string) error {
 	return writeJSON(requestPath, wanted, 0o600)
 }
 
-// ReadRepairs reads what root did. No file means nothing yet.
-func ReadRepairs(path string) ([]Repair, error) {
-	var repairs []Repair
-	err := readJSON(path, &repairs)
-	if errors.Is(err, os.ErrNotExist) {
-		err = nil
+// ReadRepairs reads what root did, from the first file that is there. No file means nothing yet.
+func ReadRepairs(paths ...string) ([]Repair, error) {
+	for _, path := range paths {
+		var repairs []Repair
+		if err := readJSON(path, &repairs); !errors.Is(err, os.ErrNotExist) {
+			return repairs, err
+		}
 	}
-	return repairs, err
+	return nil, nil
 }
 
 // repairAllowed keeps the limits. What has a time in the future, after a jump of the clock, counts too.
@@ -154,6 +158,7 @@ type Repairer struct {
 	DockerSocket string
 	RequestPath  string
 	RepairsPath  string
+	KeptPath     string // the copy that outlives a restart of the server
 	LockPath     string
 	LogsDir      string
 	DockerDisk   string   // a folder on the disk of Docker
@@ -183,7 +188,7 @@ func (r Repairer) Run(ctx context.Context) error {
 		return nil
 	}
 	defer release()
-	repairs, err := ReadRepairs(r.RepairsPath)
+	repairs, err := ReadRepairs(r.RepairsPath, r.KeptPath)
 	if err != nil {
 		return err
 	}
@@ -202,7 +207,7 @@ func (r Repairer) Run(ctx context.Context) error {
 		// It counts before it happens, so a crash cannot get around the limits.
 		before := repairs
 		repairs = append(slices.Clone(before), Repair{At: r.Now().UTC(), Service: service, Result: Repairing})
-		if err := writeJSON(r.RepairsPath, repairs, 0o640); err != nil {
+		if err := r.write(repairs); err != nil {
 			return errors.Join(failed, err)
 		}
 		done := act()
@@ -216,9 +221,16 @@ func (r Repairer) Run(ctx context.Context) error {
 			repairs = append(repairs, done)
 			r.Logger.Info("repair", "service", service, "result", done.Result, "reason", done.Reason, "log_saved", done.LogSaved)
 		}
-		failed = errors.Join(failed, writeJSON(r.RepairsPath, repairs, 0o640))
+		failed = errors.Join(failed, r.write(repairs))
 	}
 	return failed
+}
+
+func (r Repairer) write(repairs []Repair) error {
+	if err := writeJSON(r.KeptPath, repairs, 0o640); err != nil {
+		r.Logger.Warn("the limits of the repairs do not outlive a restart of the server", "error", err) // a full disk
+	}
+	return writeJSON(r.RepairsPath, repairs, 0o640)
 }
 
 func (r Repairer) docker() *http.Client {
@@ -328,12 +340,12 @@ func (r Repairer) saveLog(ctx context.Context, client *http.Client, service stri
 	if err := os.MkdirAll(r.LogsDir, 0o700); err != nil {
 		return err
 	}
-	if old, err := os.ReadDir(r.LogsDir); err == nil {
+	if old, err := filepath.Glob(filepath.Join(r.LogsDir, "*"+repairLogs)); err == nil {
 		for i := 0; i <= len(old)-savedLogTimes; i++ { // sorted by name, which is the time
-			_ = os.RemoveAll(filepath.Join(r.LogsDir, old[i].Name()))
+			_ = os.RemoveAll(old[i])
 		}
 	}
-	dir := filepath.Join(r.LogsDir, r.Now().UTC().Format("20060102T150405Z"))
+	dir := filepath.Join(r.LogsDir, r.Now().UTC().Format("20060102T150405Z")+repairLogs)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}

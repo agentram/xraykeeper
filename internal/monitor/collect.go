@@ -38,6 +38,7 @@ type Collector struct {
 	DockerSocket string
 	Proc         string
 	Answer       time.Duration // for one answer
+	Systemctl    func(ctx context.Context, args ...string) (string, error)
 	Now          func() time.Time
 }
 
@@ -65,7 +66,9 @@ func (c Collector) collect(ctx context.Context) Facts {
 	env := c.env()
 	facts.Target = c.target()
 	facts.Certificate = c.certificate(env)
-	if containers, err := c.containers(ctx); err == nil {
+	if c.dockerIsDown(ctx) {
+		// Any connection to the socket would start it, also one that somebody stopped on purpose.
+	} else if containers, err := c.containers(ctx); err == nil {
 		facts.DockerWorks, facts.Containers = true, containers
 	}
 	facts.Answers[serviceDocker] = facts.DockerWorks
@@ -79,6 +82,14 @@ func (c Collector) collect(ctx context.Context) Facts {
 		c.services443(ctx, &facts)
 	}
 	return facts
+}
+
+// dockerIsDown reports whether systemd knows that Docker does not run.
+func (c Collector) dockerIsDown(ctx context.Context) bool {
+	ctx, cancel := context.WithTimeout(ctx, c.Answer)
+	defer cancel()
+	out, err := c.Systemctl(ctx, "show", "docker.service", "--property=LoadState,ActiveState")
+	return err == nil && strings.Contains(out, "LoadState=loaded") && (strings.Contains(out, "ActiveState=inactive") || strings.Contains(out, "ActiveState=failed"))
 }
 
 func (c Collector) read(name string) []byte {
@@ -303,7 +314,9 @@ func (c Collector) agent(ctx context.Context, env map[string]string, facts *Fact
 	}
 	facts.Agent = &Agent{}
 	if err := getJSON(ctx, client, base+"/health", "", &health); err != nil || !health.OK {
-		facts.Answers[serviceAgent] = false
+		if ctx.Err() == nil { // without time left it is not known
+			facts.Answers[serviceAgent] = false
+		}
 		return
 	}
 	facts.Agent.Answers, facts.Agent.XrayAnswers = true, health.Xray
