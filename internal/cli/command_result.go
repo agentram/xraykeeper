@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"xraykeeper/internal/errtext"
+	"xraykeeper/internal/logx"
 	"xraykeeper/internal/operations"
 )
 
@@ -195,7 +196,23 @@ func (r *commandResult) print(out io.Writer, cmd *cobra.Command, err error) erro
 			r.Error.Details = list.Problems()
 		}
 	}
+	r.sanitize()
 	return printJSON(out, r)
+}
+
+// sanitize takes keys, links and addresses out of the texts, as in the results for Desk: scripts log them.
+// What the command is asked for stays: the data, the content, and the names in the details of a list.
+func (r *commandResult) sanitize() {
+	r.Output = logx.Sanitize(r.Output)
+	for i, warning := range r.Warnings {
+		r.Warnings[i] = logx.Sanitize(warning)
+	}
+	for i := range r.Steps {
+		r.Steps[i].Message = logx.Sanitize(r.Steps[i].Message)
+	}
+	if r.Error != nil {
+		r.Error.Message = logx.Sanitize(r.Error.Message)
+	}
 }
 
 // exitOf counts everything that Cobra refuses before the command starts as a wrong command line.

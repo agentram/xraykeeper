@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -166,6 +167,42 @@ func TestChangesAsJSON(t *testing.T) {
 	result, _, _ = f.script("user", "link", "--server", "main", "--username", "carl", "--json")
 	if !strings.HasPrefix(result.Content, "vless://") || result.Output != "" {
 		t.Fatalf("%+v", result)
+	}
+}
+
+func TestTextsOfTheDocumentHaveNoSecrets(t *testing.T) {
+	const secrets = "vless://11111111-1111-4111-8111-111111111111@192.0.2.1:443 alice@example.net 192.0.2.7 token=abcdef"
+	const link = "vless://22222222-2222-4222-8222-222222222222@192.0.2.1:443"
+	a := &App{}
+	cmd := &cobra.Command{Use: "xraykeeper", RunE: func(*cobra.Command, []string) error {
+		a.sharedContent, a.sharedData = link, json.RawMessage(`{"host":"192.0.2.1"}`)
+		fmt.Fprintln(a.output(), link, secrets)
+		a.note("%s", secrets)
+		a.result.Steps = append(a.result.Steps, resultStep{State: "failed", Message: secrets})
+		return errors.New(secrets)
+	}}
+	var out bytes.Buffer
+	cmd.Annotations = map[string]string{startedAnnotation: "yes"}
+	cmd.SetOut(&out)
+	attachResults(cmd, a)
+	cmd.SetArgs([]string{"--json"})
+	cmd.SilenceErrors, cmd.SilenceUsage = true, true
+	if err := cmd.Execute(); err == nil {
+		t.Fatal("no error")
+	}
+	var got commandResult
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatalf("%v: %s", err, out.String())
+	}
+	if got.Content != link || !strings.Contains(string(got.Data), "192.0.2.1") {
+		t.Errorf("the answer itself is changed: %+v", got)
+	}
+	for name, text := range map[string]string{"output": got.Output, "warning": got.Warnings[0], "step": got.Steps[0].Message, "error": got.Error.Message} {
+		for _, secret := range []string{"1111", "alice@", "192.0.2", "abcdef"} {
+			if strings.Contains(text, secret) || !strings.Contains(text, "[address]") {
+				t.Errorf("%s: %s", name, text)
+			}
+		}
 	}
 }
 
