@@ -22,7 +22,7 @@ const (
 	LogsNotSaved = "LOGS_NOT_SAVED"
 
 	// The limits below are guesses, to be compared with real servers at the release of 2.6.0. Together they
-	// keep the folder under 100 MB: eight services at most, ten times.
+	// keep the folder near 100 MB: nine services, twelve with Prometheus, ten times.
 	savedLogLines = 2000
 	savedLogBytes = 1 << 20
 	savedLogTimes = 10

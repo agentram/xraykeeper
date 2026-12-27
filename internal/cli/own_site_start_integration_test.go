@@ -16,7 +16,6 @@ import (
 	"xraykeeper/internal/defaults"
 	"xraykeeper/internal/deploy"
 	"xraykeeper/internal/model"
-	"xraykeeper/internal/xraycfg"
 )
 
 // REALITY asks its target once, when it starts to listen, how it behaves after the handshake: six
@@ -47,7 +46,7 @@ func TestOwnSiteAnswersRealityAtEveryStart(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				bundle, err := deploy.RenderBundle(deploy.Input{SecurityProfile: xraycfg.SecurityProfileOff, ConnectionDiagnostics: "off", XrayLogLevel: "debug",
+				bundle, err := deploy.RenderBundle(deploy.Input{ConnectionDiagnostics: "off", XrayLogLevel: "debug",
 					SubscriptionDelivery: true, DeliveryOrigin: "https://" + domain,
 					Server: model.Server{Name: "main", Role: model.ServerRoleVPN, Host: "192.0.2.10", Domain: domain, XrayVersion: version,
 						RealityPrivateKey: base64.RawURLEncoding.EncodeToString(key.Bytes()), RealityPublicKey: base64.RawURLEncoding.EncodeToString(key.PublicKey().Bytes()),

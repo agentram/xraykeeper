@@ -21,7 +21,6 @@ import (
 	"xraykeeper/internal/defaults"
 	"xraykeeper/internal/deploy"
 	"xraykeeper/internal/model"
-	"xraykeeper/internal/xraycfg"
 )
 
 // Delivery behind REALITY: links that people have already work before, with and without delivery, in all
@@ -68,7 +67,7 @@ func TestOwnSiteBehindReality(t *testing.T) {
 			configPath, webPath := filepath.Join(dir, "config.json"), filepath.Join(dir, "nginx.conf")
 			render := func(delivery bool) {
 				t.Helper()
-				bundle, err := deploy.RenderBundle(deploy.Input{Server: srv, Users: []model.User{user}, SecurityProfile: xraycfg.SecurityProfileOff,
+				bundle, err := deploy.RenderBundle(deploy.Input{Server: srv, Users: []model.User{user},
 					ConnectionDiagnostics: "off", SubscriptionDelivery: delivery, DeliveryOrigin: "https://" + domain})
 				if err != nil {
 					t.Fatal(err)
@@ -78,13 +77,18 @@ func TestOwnSiteBehindReality(t *testing.T) {
 				if err := json.Unmarshal(bundle.ConfigRaw, &config); err != nil {
 					t.Fatal(err)
 				}
-				// The page that the clients open is on a private address, which is closed to VPN users.
-				if !xraycfg.DropPrivate(config) {
-					t.Fatal("private addresses are open")
-				}
+				// VPN users do not reach private addresses, and only the page that the clients open is on one.
+				page := []string{fixtureIP + "/32"}
+				routing := config["routing"].(map[string]any)
+				routing["rules"] = append([]any{map[string]any{"ip": page, "outboundTag": "direct"}}, routing["rules"].([]any)...)
 				for _, item := range config["outbounds"].([]any) {
 					if outbound := item.(map[string]any); outbound["tag"] == "direct" {
-						outbound["settings"].(map[string]any)["finalRules"] = []any{map[string]any{"action": "allow", "ip": []string{fixtureIP + "/32"}}}
+						settings := outbound["settings"].(map[string]any)
+						for _, name := range []string{"firewall", "finalRules"} { // see internal/xraycfg
+							if closed, ok := settings[name].([]any); ok {
+								settings[name] = append([]any{map[string]any{"action": "allow", "ip": page}}, closed...)
+							}
+						}
 					}
 				}
 				apiInbound(config)["listen"] = "127.0.0.1"

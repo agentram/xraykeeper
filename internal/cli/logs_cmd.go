@@ -83,7 +83,7 @@ With --since you also see lines from before the last deploys: a server keeps the
 					return ""
 				}
 				if !plain {
-					line.text = logx.HideIPv6(logx.Sanitize(line.text))
+					line.text = logx.HidePeople(logx.HideIPv6(logx.Sanitize(line.text)))
 				}
 				return fmt.Sprintf("%s %s %s %s\n", line.server, line.service, shortTime(line.at), line.text)
 			}

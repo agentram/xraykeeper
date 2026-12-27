@@ -128,6 +128,8 @@ func TestParseInboundCountersSkipsTheAPIAndUserCounters(t *testing.T) {
 		"inbound>>>vless-reality>>>traffic>>>downlink":        20,
 		"inbound>>>vless-xhttp-plain>>>traffic>>>downlink":    5,
 		"inbound>>>api>>>traffic>>>uplink":                    99,
+		"inbound>>>reality-target>>>traffic>>>uplink":         99,
+		"inbound>>>own-site>>>traffic>>>downlink":             99,
 		"user>>>alice@global>>>traffic>>>uplink":              7,
 		"outbound>>>direct>>>traffic>>>uplink":                8,
 		"inbound>>>vless-reality>>>traffic>>>uplink>>>broken": 1,

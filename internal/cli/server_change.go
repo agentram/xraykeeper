@@ -252,6 +252,7 @@ return. Nothing changes on the server now.`,
 				return usagef("--confirm must be the name of the server, %s", srv.Name)
 			}
 			if confirm == "" || a.dryRun {
+				a.printAddressDifference(*srv)
 				fmt.Fprintf(a.output(), "nothing changed. The other computer may have newer users, keys and settings. To drop them and go on from here, run `xraykeeper server take-over %s --confirm %s`\n", srv.Name, srv.Name)
 				return nil
 			}
@@ -264,7 +265,7 @@ return. Nothing changes on the server now.`,
 			if err != nil {
 				return err
 			}
-			ended, err := a.takeAddresses(addresses)
+			ended, err := a.takeAddresses(addresses, false)
 			if err != nil {
 				return err
 			}
@@ -282,6 +283,23 @@ return. Nothing changes on the server now.`,
 		}}
 	cmd.Flags().StringVar(&confirm, "confirm", "", "Name of the server, to confirm")
 	return cmd
+}
+
+// printAddressDifference names the people whose subscription loses the address that this computer has. One that
+// was issued here and did not reach the server yet is among them.
+func (a *App) printAddressDifference(srv model.Server) {
+	addresses, err := a.deliveredAddresses(srv)
+	var ended []string
+	if err == nil {
+		ended, err = a.takeAddresses(addresses, true)
+	}
+	if err != nil {
+		fmt.Fprintf(a.output(), "warning: the subscriptions on %s could not be compared: %v\n", srv.Name, err)
+		return
+	}
+	if len(ended) > 0 {
+		fmt.Fprintf(a.output(), "with another subscription address on %s, or none; the address that this computer has ends for good: %s\n", srv.Name, nameList(ended, len(ended)))
+	}
 }
 
 // printUserDifference names the users that the next deploy or user change from here removes, adds

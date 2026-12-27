@@ -138,6 +138,7 @@ func (d *deskControl) finishRemovalsOn(ctx context.Context, srv model.Server) er
 	defer a.store.Close()
 	a.restoreArchive = d.restoreArchives[target.ID]
 	d.restoreArchives = nil
+	a.unattended = true
 	if err := a.applyPendingUsers(srv); err != nil {
 		return err
 	}
@@ -258,8 +259,9 @@ func (a *App) deliveredAddresses(srv model.Server) (map[string]string, error) {
 }
 
 // takeAddresses gives the subscriptions of this workspace the addresses that a server delivers. A
-// subscription that the server does not have ended there. It returns whose address ended here.
-func (a *App) takeAddresses(addresses map[string]string) ([]string, error) {
+// subscription that the server does not have ended there. It returns whose address ended here, or would end
+// when it is only a preview.
+func (a *App) takeAddresses(addresses map[string]string, preview bool) ([]string, error) {
 	if len(addresses) == 0 {
 		return nil, nil // the server delivers nothing, so it knows nothing about the addresses
 	}
@@ -277,13 +279,16 @@ func (a *App) takeAddresses(addresses map[string]string) ([]string, error) {
 	}
 	var ended []string
 	for _, b := range bundles {
-		changed, err := store.TakeAddress(b.ID, addresses[b.ID])
-		if err != nil {
-			return ended, err
+		changed := !b.Disabled && !b.HasTokenHash(addresses[b.ID])
+		if !preview {
+			if changed, err = store.TakeAddress(b.ID, addresses[b.ID]); err != nil {
+				return ended, err
+			}
 		}
 		if changed && !slices.Contains(ended, b.Owner) {
 			ended = append(ended, b.Owner)
 		}
 	}
+	slices.Sort(ended)
 	return ended, nil
 }

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -163,6 +164,28 @@ func TestDeskEndsOldIDsWhenTheServerAnswers(t *testing.T) {
 	f.onlyID("second", aliceUUID) // it refused a moment ago
 	d.finishRemovals(context.Background(), map[int64]time.Time{})
 	f.onlyID("second", f.user("main", "alice").UUID)
+	wantNames(t, "waiting on second", f.waiting("second"))
+}
+
+// A deploy disconnects everybody, so Desk does not start one by itself when a server refuses the change.
+func TestDeskEndsOldIDsWithoutADeploy(t *testing.T) {
+	f := newFleet(t)
+	f.mode("second", "down")
+	_, _ = f.run("user", "new-link", "alice", "--yes")
+	f.mode("second", "")
+	f.broken["second"] = true
+	var log strings.Builder
+	template := f.app(nil)
+	template.logger = slog.New(slog.NewTextHandler(&log, nil))
+	d := &deskControl{dataDir: f.dir, template: template, interactive: true}
+	later := map[int64]time.Time{}
+	d.finishRemovals(context.Background(), later)
+	if len(later) != 1 || !strings.Contains(log.String(), "xraykeeper deploy second") || strings.Contains(log.String(), "rolled back") {
+		t.Errorf("%v\n%s", later, log.String())
+	}
+	wantNames(t, "waiting on second", slices.Compact(f.waiting("second")), "alice")
+	f.mode("second", "")
+	d.finishRemovals(context.Background(), map[int64]time.Time{})
 	wantNames(t, "waiting on second", f.waiting("second"))
 }
 

@@ -330,6 +330,9 @@ func monitorLabel(srv model.Server) string {
 // renewMonitor ends a deploy or an update of a server with monitoring. The VPN works without it, so a
 // problem is only named.
 func (a *App) renewMonitor(srv model.Server) {
+	if a.dryRun {
+		return // nothing answers in a preview
+	}
 	settings, err := a.store.MonitorSettings(a.ctx, srv.ID)
 	if err != nil || !settings.On {
 		if err != nil {

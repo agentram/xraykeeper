@@ -106,6 +106,14 @@ func (s *Store) move(id, owner, oldUUID, newUUID string, newAddress bool) error 
 	return s.write(b)
 }
 
+// HasTokenHash reports whether the address of a subscription has this hash. An empty one means no address.
+func (b Bundle) HasTokenHash(hash string) bool {
+	if hash == "" {
+		hash = noAddress
+	}
+	return b.TokenHash == hash
+}
+
 // TakeAddress gives a subscription the token hash that its address has on a delivery server. Without a
 // hash the address ended there, and it ends here too. It reports whether something changed.
 func (s *Store) TakeAddress(id, hash string) (bool, error) {

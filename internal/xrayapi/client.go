@@ -3,6 +3,7 @@ package xrayapi
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -196,10 +197,13 @@ type InboundCounter struct {
 // ParseInboundCounters folds raw `inbound>>>...` stat keys into per-inbound counters. The
 // internal API inbound is skipped: it carries no client traffic.
 func ParseInboundCounters(stats map[string]int64) map[string]InboundCounter {
+	// These inbounds are no profiles: the API, and the way of visitors to the own page and to the REALITY target.
+	// See internal/xraycfg.
+	inner := []string{"api", "reality-target", "own-site"}
 	out := map[string]InboundCounter{}
 	for name, val := range stats {
 		parts := strings.Split(name, ">>>")
-		if len(parts) != 4 || parts[0] != "inbound" || parts[2] != "traffic" || parts[1] == "" || parts[1] == "api" {
+		if len(parts) != 4 || parts[0] != "inbound" || parts[2] != "traffic" || parts[1] == "" || slices.Contains(inner, parts[1]) {
 			continue
 		}
 		entry := out[parts[1]]

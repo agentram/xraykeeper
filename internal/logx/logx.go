@@ -100,6 +100,13 @@ func Sanitize(value string) string {
 	return diagnosticIP.ReplaceAllString(value, "[address]")
 }
 
+var personValue = regexp.MustCompile(`(?i)\b((?:chat|user|telegram)_?id|user_?name|user)(=|"\s*:\s*)("[^"]*"|[^\s,;}]+)`)
+
+// HidePeople replaces the names and the Telegram IDs of people in lines of a log.
+func HidePeople(value string) string {
+	return personValue.ReplaceAllString(value, "${1}${2}[identity]")
+}
+
 var bareIPv6 = regexp.MustCompile(`(?i)[0-9a-f:]*:[0-9a-f:.]*:[0-9a-f.]*`)
 
 // HideIPv6 replaces the IPv6 addresses without brackets, which Sanitize leaves.
