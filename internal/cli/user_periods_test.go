@@ -95,6 +95,37 @@ func TestTrafficMonthNeedsANewAgent(t *testing.T) {
 	f.mustRun("user", "quota-period", "alice", "--day", "rolling")
 }
 
+// After a restore the version on the server is not known: it can count from the day, or not.
+func TestTrafficMonthAfterARestore(t *testing.T) {
+	for _, old := range []bool{false, true} {
+		f := newFleet(t)
+		f.deployedBy("2.4.0", "main", "second")
+		f.mustRun("user", "quota-period", "alice", "--day", "15")
+		f.oldAgent = old
+		if old {
+			f.deployedBy("2.3.0", "second")
+			status := f.live["main"]["alice@global"]
+			status.QuotaDay = 0
+			f.live["main"]["alice@global"] = status
+		}
+		st := f.open()
+		srv, err := st.GetServerByName(t.Context(), "main")
+		if err != nil {
+			t.Fatal(err)
+		}
+		a := f.app(st)
+		if err := a.recordRestore(*srv); err != nil {
+			t.Fatal(err)
+		}
+		if names, err := a.alignRestoredUsers(*srv); len(names) > 0 || err != nil {
+			t.Fatalf("old agent %t: these count as changed: %v, %v", old, names, err)
+		}
+		st.Close()
+		f.mustRun("user", "disable", "alice")
+		f.mustRun("user", "enable", "alice")
+	}
+}
+
 func TestExtendAccess(t *testing.T) {
 	f := newFleet(t)
 	now := time.Now().UTC()

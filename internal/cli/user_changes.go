@@ -1162,7 +1162,7 @@ func (a *App) verifyUsers(srv model.Server, action, username string) error {
 		if err != nil {
 			return err
 		}
-		if i < 0 || !userApplied(a.asServed(*want), status.Users[i]) {
+		if i < 0 || !userApplied(a.asServed(*want, status.Users[i]), status.Users[i]) {
 			return errors.New("APPLY_UNVERIFIED")
 		}
 	}

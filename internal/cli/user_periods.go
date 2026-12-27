@@ -202,12 +202,18 @@ func (a *App) knowsMonth(serverID int64) (bool, error) {
 	return core != "" && (!ok || order >= 0), err
 }
 
-// asServed is the user as the agent of the server can report it. An older one ignores the day.
-func (a *App) asServed(u model.User) model.User {
-	if u.QuotaDay != 0 {
-		if knows, err := a.knowsMonth(u.ServerID); err == nil && !knows {
-			u.QuotaDay = 0
-		}
+// asServed is the user as the agent of the server can report it, given what it reports. An older one ignores
+// the day. After a restore nobody knows which version runs there, so both answers are right.
+func (a *App) asServed(u model.User, live model.UserAccessStatus) model.User {
+	if u.QuotaDay == 0 {
+		return u
+	}
+	core, err := a.deployedCore(u.ServerID)
+	if err != nil || core == "" && live.QuotaDay != 0 {
+		return u
+	}
+	if knows, err := a.knowsMonth(u.ServerID); err == nil && !knows {
+		u.QuotaDay = 0
 	}
 	return u
 }
