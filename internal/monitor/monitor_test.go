@@ -81,6 +81,15 @@ func TestProblemStartsAfterItsTimeAndEndsAfterTwoGoodRounds(t *testing.T) {
 	s.want(2, "17m0s ended xray critical")
 }
 
+// The ticker of the service and the timer drift by milliseconds.
+func TestRoundsThatComeALittleEarly(t *testing.T) {
+	s := newServer(t, nil)
+	s.in.Facts.Agent.XrayAnswers = false
+	s.want(1)
+	s.now = s.now.Add(-time.Millisecond)
+	s.want(3, "3m59.999s started xray critical")
+}
+
 func TestSameFactsCountOnce(t *testing.T) {
 	s := newServer(t, nil)
 	s.in.Facts.Agent.XrayAnswers = false

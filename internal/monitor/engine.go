@@ -77,7 +77,8 @@ type Event struct {
 // track is what the engine knows about one check between the rounds.
 type track struct {
 	last  time.Time               // the last observation
-	since [Critical + 1]time.Time // since when the check is at least this bad
+	first time.Time               // the first bad observation
+	since [Critical + 1]time.Time // since when the check is at least this bad, by the clock of this process
 	good  int
 }
 
@@ -134,6 +135,9 @@ func (e *Engine) judge(now time.Time, r Result) *Event {
 		return nil
 	}
 	t.last = r.At
+	if r.Level > Good && t.since[Warning].IsZero() {
+		t.first = r.At
+	}
 	reached := Good
 	for level := Warning; level <= Critical; level++ {
 		if r.Level < level {
@@ -143,7 +147,8 @@ func (e *Engine) judge(now time.Time, r Result) *Event {
 		if t.since[level].IsZero() {
 			t.since[level] = now
 		}
-		if now.Sub(t.since[level]) >= e.Limits.lasts(r.ID, level) {
+		// Rounds are never exactly a minute apart, so half of one is the tolerance.
+		if now.Sub(t.since[level]) >= e.Limits.lasts(r.ID, level)-Every/2 {
 			reached = level
 		}
 	}
@@ -151,7 +156,7 @@ func (e *Engine) judge(now time.Time, r Result) *Event {
 		if reached == Good {
 			return nil
 		}
-		problem := Problem{ID: r.ID, Level: reached, Text: r.Text, Next: r.Next, Started: t.since[Warning].UTC()}
+		problem := Problem{ID: r.ID, Level: reached, Text: r.Text, Next: r.Next, Started: t.first.UTC()}
 		e.State.Problems = append(e.State.Problems, problem)
 		t.good = 0
 		return &Event{Started, problem, now}

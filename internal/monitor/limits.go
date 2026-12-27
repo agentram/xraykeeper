@@ -49,6 +49,7 @@ var AllLimits = []Limit{
 	{"connections", Percent, "70", "a connection table that is fuller is a warning"},
 	{"connections-critical", Percent, "90", "a connection table that is fuller is critical"},
 	{"connections-for", Duration, "5m", ""},
+	{"connections-critical-for", Duration, "2m", ""},
 	{"certificate", Days, "", "days before the end; the default is a quarter of the lifetime, 21 days at most"},
 	{"certificate-for", Duration, "30m", ""},
 	{"traffic", Percent, strconv.Itoa(model.AllowanceWarnPercent), "of the monthly allowance is a warning"},
