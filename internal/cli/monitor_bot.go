@@ -361,7 +361,7 @@ func (a *App) monitorTestCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "test <server> [server...]",
 		Short: "Send a test message from servers",
-		Args:  serversOrAll(&all),
+		Args:  a.serversOrAll(&all),
 		RunE: func(_ *cobra.Command, args []string) error {
 			return a.eachMonitored(args, all, func(srv model.Server) error {
 				if err := a.needMonitor(srv, true); err != nil {
@@ -390,7 +390,7 @@ func (a *App) monitorMuteCmd() *cobra.Command {
 The server goes on looking and repairing, and the signs of life go on. A problem that is still open at the end
 of the time is sent then; one that began and ended in between is not.`,
 		Example: "  xraykeeper monitor mute main --for 2h\n  xraykeeper monitor mute --all --for 3d\n  xraykeeper monitor mute main --end",
-		Args:    serversOrAll(&all),
+		Args:    a.serversOrAll(&all),
 		RunE: func(_ *cobra.Command, args []string) error {
 			d, err := muteTime(long)
 			if end == (long != "") || err != nil {
@@ -450,7 +450,7 @@ func (a *App) monitorTokenCmd() *cobra.Command {
 With --all the bot is for all servers, now and later; servers with a bot of their own keep it. With names the bot
 is only for these servers, and --shared takes them back to the bot for all. Messages that wait go to the new bot.`,
 		Example: "  xraykeeper monitor token --all\n  xraykeeper monitor token main\n  xraykeeper monitor token main --shared",
-		Args:    serversOrAll(&all),
+		Args:    a.serversOrAll(&all),
 		RunE: func(_ *cobra.Command, args []string) error {
 			if err := options.check(); err != nil {
 				return err

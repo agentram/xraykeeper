@@ -40,7 +40,7 @@ func attachOperationHandlers(root *cobra.Command, a *App) {
 	var wrap func(*cobra.Command)
 	wrap = func(command *cobra.Command) {
 		id := actionID(command)
-		if original := command.RunE; original != nil && definitions[id].Mutation {
+		if original := command.RunE; original != nil && definitions[id].Mutation && !deskOnly[id] {
 			command.RunE = func(command *cobra.Command, args []string) error {
 				if !a.internal {
 					several, err := a.severalPeople(command, args)

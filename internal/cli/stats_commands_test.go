@@ -185,3 +185,18 @@ func TestStatsShowsUsagePerProfile(t *testing.T) {
 		t.Fatalf("older agent json = %+v, %v", report, err)
 	}
 }
+
+func TestStatsUserNamesThePeople(t *testing.T) {
+	f := newUpdateFixture(t)
+	users, err := f.app.store.ListUsers(t.Context(), f.main.ID)
+	if err != nil || len(users) == 0 {
+		t.Fatalf("%d users, %v", len(users), err)
+	}
+	f.app.remoteHTTPHook = func(model.Server, string, string, any) ([]byte, error) {
+		return []byte(`[{"email":"` + users[0].Email + `","uplink_bytes":1},{"email":"gone@global","uplink_bytes":2}]`), nil
+	}
+	out, err := f.run(t, "stats", "user", "--server", "main", "--json")
+	if err != nil || !strings.Contains(out, `"username":"`+users[0].Username+`"`) && !strings.Contains(out, `"username": "`+users[0].Username+`"`) || strings.Count(out, `"username"`) != 1 {
+		t.Fatalf("%s, %v", out, err)
+	}
+}
