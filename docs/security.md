@@ -14,7 +14,7 @@ Recommended host model:
 - Optional Hysteria2 profile on `443/udp`, with the certificate of the domain
 - Optional self-SNI HTTPS camouflage profile on `443/tcp`, with a real certificate and an internal static fallback site
 - SSH control plane on `22/tcp`
-- Ansible for host baseline and hardening
+- `xraykeeper server protect` for the logins, the firewall and the updates of the server
 - `xraykeeper` for runtime lifecycle
 - No external reverse proxy, and no certificate in the recommended REALITY flow
 
@@ -146,23 +146,17 @@ Users need new links only when they switch to this profile.
 
 `vless-xhttp-vlessenc` is the encrypted XHTTP fallback on `13180/tcp`. It uses Xray's VLESS Encryption key agreement and replay protection, but it is not a replacement for testing the transport against the client networks that matter to you.
 
-Before enabling it, allow `13180/tcp` through the host firewall using the same Ansible inventory used for the host baseline:
-
-```yaml
-xraykeeper_firewall_extra_tcp_ports:
-  - 13180
-```
-
-Then follow [enable and test](transports.md#enable-and-test).
+Allow `13180/tcp` in the panel of the provider. A firewall that `server protect` turned on gets the port with the next deploy. Then follow [enable and test](transports.md#enable-and-test).
 
 The generated client link contains an `encryption` value. The matching server `decryption` value stays in the local workspace, encrypted when a [secret key](#encrypt-the-server-keys) is set, and must never be sent to users, logged, or pasted into a client. The confirmed clients are XrayKeeper Tunnel and Mihomo; treat other clients as unconfirmed until they have passed an import and traffic test. Do not combine this VLESS Encryption setting with the self-SNI profile because its TLS fallback path requires a normal VLESS inbound without `decryption`.
 
 ## SSH and host hardening defaults
 
 - Keep SSH on `22` in the recommended flow.
-- Prefer key-only auth. `setup` can log in with a password once, only to the server whose fingerprint you confirmed. It keeps the password in memory until the key is installed, and never writes, logs or passes it to another program. It does not switch password logins off on the server.
+- Prefer key-only auth. `setup` can log in with a password once, only to the server whose fingerprint you confirmed. It keeps the password in memory until the key is installed, and never writes, logs or passes it to another program. Password logins go off with [`server protect`](first-server.md#protect-the-server), which `setup` offers.
+- `server protect` changes the logins and the firewall only after it proved a login with the key alone. The server takes the change back by itself unless a new connection confirms it, and tries again when a step of that fails. The saved files are in `/var/lib/xraykeeper-protect`, only for `root`, and only until then.
 - Keep root access policy explicit and controlled by inventory.
-- Use fail2ban/UFW through Ansible policy, not ad-hoc commands.
+- With Ansible, use fail2ban/UFW through its policy, not ad-hoc commands.
 - Recommended host is clean xraykeeper-only; Ansible should not remove unrelated services unless explicitly declared in inventory.
 - SSH agent forwarding is disabled by default (`xraykeeper_ssh_allow_agent_forwarding: false`).
 - Obsolete public firewall allows can be removed with `xraykeeper_firewall_remove_tcp_ports`.
@@ -202,25 +196,19 @@ Pending MOTD updates can still appear for normal Ubuntu updates, Docker packages
 
 Ansible does not reboot hosts by default. Reboots remain an explicit operator maintenance action.
 
-## Optional Tor exit-node host profile
+## Blocking of Tor exits with Ansible
 
-Ansible can optionally block Tor exit IPs at host level for `443/tcp` only.
+`xraykeeper_block_tor_exit_nodes: true` does not keep Tor exits away from the VPN. Its rule is in the `INPUT` chain, and Docker redirects the ports that containers publish, such as `443/tcp`, before that chain. It covers only programs that run on the server without Docker. It is off by default.
 
-Defaults:
+To remove it, set `xraykeeper_block_tor_exit_nodes: false` and run the security playbook again, or run this on the server as root:
 
-- `xraykeeper_block_tor_exit_nodes: false`
-- `xraykeeper_tor_exit_block_port: 443`
-- `xraykeeper_tor_exit_list_url: https://check.torproject.org/torbulkexitlist`
-- `xraykeeper_tor_update_schedule: daily`
-
-Implementation behavior:
-
-- daily systemd timer refreshes list
-- atomic update through `ipset` temp set + `swap`
-- fail-open: fetch/parse errors do not wipe existing set/rules
-- scope is limited to INPUT `tcp/443` to avoid collateral impact on other ports/services
-
-Disable path removes timer/service/rule/set.
+```bash
+systemctl disable --now xraykeeper-tor-exit-update.timer
+rm -f /etc/systemd/system/xraykeeper-tor-exit-update.{service,timer} /usr/local/sbin/xraykeeper-tor-exit-update.sh
+systemctl daemon-reload
+iptables -D INPUT -p tcp --dport 443 -m set --match-set xraykeeper_tor_exit src -j DROP
+ipset destroy xraykeeper_tor_exit
+```
 
 ## Loopback conflict policy
 

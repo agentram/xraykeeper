@@ -4,6 +4,58 @@ All notable changes to this project will be documented in this file.
 
 The format is based on Keep a Changelog and this repository uses plain semantic versions without a `v` prefix.
 
+## 2.5.0
+
+The Ansible playbooks **go away in 2.6.0**. What they set on a server stays and keeps working. A new server does not
+need them: `server init` installs Docker, and `server protect` does the rest.
+
+Ansible, until then:
+
+- The security role stops when SSH of the server listens on a port other than 22. Its firewall opens only that port,
+  so before it locked you out (#200).
+- The playbooks never write over an existing `.env` or `xray/config.json` (#200).
+- The documentation says that the blocking of Tor exits does not cover the ports of the VPN, and how to remove it
+  (#200).
+
+Installation:
+
+- `server init` installs Docker from its signed package source and no longer runs the script from get.docker.com.
+  A Docker or a source that is there already stays as it is, and Docker starts with the server (#201).
+- A system that Docker has no packages for gets a clear message before anything changes (#201).
+- The check before an installation accepts a system without packages from Docker when a source is there already (#201).
+- The archive that a deploy makes in the temporary folder of your computer is readable only for you (#206).
+
+Monitoring:
+
+- Monitoring brings the writer of the metric of tracked connections, which only the playbooks installed before. The
+  alert `XrayKeeperConntrackMetricsMissing` no longer stays on for servers without Ansible. The next deploy of a
+  server with monitoring installs it, and `server cleanup` removes it (#204).
+- Monitoring works after a deploy from a computer with a strict `umask`. Before, Prometheus, Alertmanager and Grafana
+  could not read their files and restarted without end, so no alert came. The next deploy repairs such a server (#206).
+- `doctor` names every container that is down or keeps restarting, also those of monitoring. `deploy` and
+  `update apply` look at the monitoring again after 30 seconds and say when it does not stay up. That alone does not
+  return the server to the version before (#206).
+
+Protection of a server:
+
+- `server protect <server>` turns off SSH logins with a password, turns on a firewall (`ufw`), lets security updates
+  install themselves and adds swap on a server with little memory. It shows a plan, asks once and changes only what is
+  missing. `--dry-run`, `--yes`, `--skip` and `--allow <port>/tcp` are there (#203).
+- The server takes the change of the logins and of the firewall back after 5 minutes or at its next start, unless a
+  new connection with your key works before. When a step of that fails, it tries again. The port of SSH and existing
+  rules stay (#203).
+- It leaves the logins alone when settings of `sshd` were changed and never loaded, and names `Match` blocks that keep
+  passwords on (#203).
+- `setup` offers it after the VPN works. A failure there does not fail the setup; `--protect yes|no` answers the
+  question (#203).
+- `deploy` and `server certificate` open missing ports in a firewall that `server protect` turned on. They never close
+  one (#203).
+- `doctor` says which protection is missing: SSH logins with a password alone, no firewall, no automatic security
+  updates, no swap on a server with little memory, a table of tracked connections that is almost full. These are
+  warnings with the next step. The exit status and updates stay as they were (#202).
+- The guide for the first server says that password logins stay on and that there is no firewall, with the steps to
+  change both (#200).
+
 ## 2.4.0
 
 Links, keys, subscriptions in use and settings stay the same. The next deploy recreates the containers, as every

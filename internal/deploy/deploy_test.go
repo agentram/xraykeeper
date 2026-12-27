@@ -75,6 +75,38 @@ func TestAnsibleCamouflageCertsReadableByXrayRuntimeGroup(t *testing.T) {
 	}
 }
 
+func TestAnsibleNeverLocksOutOrOverwritesAServer(t *testing.T) {
+	t.Parallel()
+
+	read := func(path string) string {
+		t.Helper()
+		raw, err := os.ReadFile("../../ansible/roles/" + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	security := read("security/tasks/main.yml")
+	if first, _, _ := strings.Cut(security, "\n\n"); !strings.Contains(first, "ansible.builtin.include_tasks: ssh-port.yml") {
+		t.Fatalf("the security role must check the SSH port before anything else, first task:\n%s", first)
+	}
+	guard := read("security/tasks/ssh-port.yml")
+	for _, want := range []string{"sshd -T", "check_mode: false", "ansible.builtin.assert", "difference(['22'])"} {
+		if !strings.Contains(guard, want) {
+			t.Fatalf("SSH port check misses %q", want)
+		}
+	}
+	for _, task := range strings.Split(read("xraykeeper_host/tasks/main.yml"), "\n- name: ") {
+		writes := false
+		for _, dest := range []string{`dest: "{{ xraykeeper_deploy_root }}/.env"`, `dest: "{{ xraykeeper_xray_config_path }}"`, `dest: "{{ xraykeeper_deploy_root }}/"`} {
+			writes = writes || strings.Contains(task, dest)
+		}
+		if writes && !strings.Contains(task, "\n    force: false\n") {
+			t.Fatalf("task can overwrite a working server:\n%s", task)
+		}
+	}
+}
+
 type fakeRunner struct {
 	execCmds []string
 	uploads  []string
@@ -828,10 +860,13 @@ func TestBootstrapRemoteExecutesExpectedCommand(t *testing.T) {
 		t.Fatalf("expected exactly one command, got %d", len(r.execCmds))
 	}
 	cmd := r.execCmds[0]
-	for _, want := range []string{"get.docker.com", "docker-compose-plugin", "/opt/xraykeeper"} {
+	for _, want := range []string{"signed-by=/etc/apt/keyrings/docker.asc", "docker-compose-plugin", "systemctl enable --now docker", "/opt/xraykeeper"} {
 		if !strings.Contains(cmd, want) {
 			t.Fatalf("expected bootstrap command to contain %q, got %q", want, cmd)
 		}
+	}
+	if strings.Contains(cmd, "get.docker.com") {
+		t.Fatal("the server must not run the installation script from get.docker.com")
 	}
 }
 
@@ -1021,7 +1056,7 @@ func TestUploadBundleCopiesAndExtracts(t *testing.T) {
 	if len(r.uploads) != 1 {
 		t.Fatalf("expected one upload, got %d", len(r.uploads))
 	}
-	if len(r.execCmds) != 1 || !strings.Contains(r.execCmds[0], "tar --no-same-owner -xzf") {
+	if len(r.execCmds) != 1 || !strings.Contains(r.execCmds[0], "tar --no-same-owner -p -xzf") {
 		t.Fatalf("expected extract command, got %#v", r.execCmds)
 	}
 	if !strings.Contains(r.execCmds[0], "sudo rm -rf /opt/xraykeeper/.incoming") ||

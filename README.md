@@ -21,7 +21,7 @@ Xray is the VPN server program. VLESS is its protocol, and REALITY makes the tra
 
 There is no web panel to expose and no account to create: servers, users and keys are kept on your computer.
 
-[Quick start](#quick-start) · [Try it in the browser](https://agentram.github.io/xraykeeper/demo/) · [Documentation](docs/README.md) · [Client setup](docs/clients.md) · [Project site](https://agentram.github.io/xraykeeper/) · [Release 2.4.0](https://github.com/agentram/xraykeeper/releases/tag/2.4.0)
+[Quick start](#quick-start) · [Try it in the browser](https://agentram.github.io/xraykeeper/demo/) · [Documentation](docs/README.md) · [Client setup](docs/clients.md) · [Project site](https://agentram.github.io/xraykeeper/) · [Release 2.5.0](https://github.com/agentram/xraykeeper/releases/tag/2.5.0)
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/images/quick-start-light.svg">
@@ -131,7 +131,8 @@ It asks for the address of the server and the name of the first person, then:
 2. logs in with your SSH key, or asks for the password once and installs a key;
 3. checks the server, installs Docker if it is missing, and starts the VPN;
 4. creates access for the first person and opens a site through it;
-5. shows a personal `vless://` link and a QR code. Both are secrets: anyone who has them can use the VPN as this person.
+5. shows how it would protect the server, and does it when you agree: logins only with a key, a firewall, security updates;
+6. shows a personal `vless://` link and a QR code. Both are secrets: anyone who has them can use the VPN as this person.
 
 It prints every command that it runs. You can stop it and start it again. Would you rather run each step yourself? See [step by step](docs/first-server.md#step-by-step).
 
@@ -162,7 +163,7 @@ Something does not work? See [troubleshooting](docs/troubleshooting.md).
 | Back up, restore or remove a server | `xraykeeper server backup` | [Upgrades and recovery](docs/upgrades.md) |
 | Keep an encrypted copy of servers, users and keys | `xraykeeper workspace export` | [Copy of the workspace](docs/workspace-copy.md) |
 | Move a server to a new address | `xraykeeper server set-host` | [Server lifecycle](docs/cli.md#move-a-server-to-a-new-address) |
-| Harden a production host | Ansible playbooks | [Host setup](README.ansible.md) |
+| Protect a server: SSH logins, firewall, updates | `xraykeeper server protect` | [Protect the server](docs/first-server.md#protect-the-server) |
 
 Many commands, such as `deploy` and user changes, accept `--dry-run` and show what they would do. A command without a preview stops and changes nothing.
 

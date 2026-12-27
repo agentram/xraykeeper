@@ -33,12 +33,7 @@ The proxy's client entrypoint can use `vless-xhttp-reality` next to REALITY, or 
 
 Host bootstrap remains the same as for regular VPN nodes.
 
-Ansible owns only:
-
-- base OS preparation
-- Docker / Compose
-- SSH hardening
-- firewall / fail2ban / host security
+`xraykeeper server init` installs Docker, and `xraykeeper server protect` sets up the logins, the firewall and the updates.
 
 `xraykeeper` owns:
 
@@ -50,11 +45,10 @@ Ansible owns only:
 
 Recommended order ([commands](#step-by-step-rollout)):
 
-1. Add the proxy host to Ansible inventory under `proxy_servers`.
-2. Run Ansible bootstrap and security playbooks.
-3. Register the host in local `xraykeeper` state with `--role proxy --proxy-preset <preset>`.
-4. Attach at least one backend and deploy that backend.
-5. Initialize the proxy and validate it.
+1. Register the host in local `xraykeeper` state with `--role proxy --proxy-preset <preset>`.
+2. Attach at least one backend and deploy that backend.
+3. Initialize the proxy and validate it.
+4. Protect it with `xraykeeper server protect <proxy>`.
 
 ## What runs on the proxy host
 
@@ -169,15 +163,7 @@ Operationally this means:
 
 ## Step-by-step rollout
 
-1. Prepare the proxy host with Ansible:
-
-```bash
-cd ansible
-ANSIBLE_CONFIG=ansible.cfg ansible-playbook -i inventories/production/hosts.yml playbooks/bootstrap.yml --limit <proxy-host>
-ANSIBLE_CONFIG=ansible.cfg ansible-playbook -i inventories/production/hosts.yml playbooks/security.yml --limit <proxy-host>
-```
-
-2. Register the proxy in local state:
+1. Register the proxy in local state:
 Use `--proxy-preset cn` for China-local direct routing.
 
 ```bash
@@ -191,7 +177,7 @@ Use `--proxy-preset cn` for China-local direct routing.
   --ssh-port 22
 ```
 
-3. Attach one backend first:
+2. Attach one backend first:
 
 ```bash
 ./xraykeeper server backend attach --proxy <proxy> --backend <vpn-backend-1>
@@ -199,7 +185,7 @@ Use `--proxy-preset cn` for China-local direct routing.
 
 The first attach lazily provisions the shared backend relay identity if the backend does not have one yet.
 
-4. Deploy the attached backend first:
+3. Deploy the attached backend first:
 
 ```bash
 ./xraykeeper config validate --server <vpn-backend-1>
@@ -207,7 +193,7 @@ The first attach lazily provisions the shared backend relay identity if the back
 ./xraykeeper doctor <vpn-backend-1>
 ```
 
-5. Initialize, validate, and deploy the proxy:
+4. Initialize, validate, and deploy the proxy:
 
 ```bash
 ./xraykeeper server init <proxy>
@@ -219,7 +205,7 @@ The first attach lazily provisions the shared backend relay identity if the back
 `server init <proxy>` requires at least one attached backend because proxy rendering needs a backend pool.
 Deploying the backend before the proxy makes the backend relay identity live before client traffic reaches the proxy.
 
-6. Start monitoring:
+5. Start monitoring:
 
 ```bash
 ./xraykeeper server monitor up <proxy>
@@ -229,7 +215,7 @@ Deploying the backend before the proxy makes the backend relay identity live bef
 If a fresh host hits public registry pull limits, set the images of a mirror first; see [monitoring](monitoring.md#start-and-check).
 The HA design does not require Docker Hub specifically; it only requires that the configured image references are reachable on the proxy host.
 
-7. Verify:
+6. Verify:
 
 - `haproxy` is running
 - Prometheus scrapes `haproxy`
@@ -238,7 +224,7 @@ The HA design does not require Docker Hub specifically; it only requires that th
 - preset-local routes exit directly
 - foreign routes use the attached backend
 
-8. Attach additional backends one by one:
+7. Attach additional backends one by one:
 
 ```bash
 ./xraykeeper server backend attach --proxy <proxy> --backend <vpn-backend-2>
@@ -248,9 +234,9 @@ The HA design does not require Docker Hub specifically; it only requires that th
 
    All servers of the pool have the same people. If the workspace has [groups](cli.md#groups), `attach` and `detach` can give or take access, and they show it first; `--dry-run` only shows it.
 
-9. Pilot proxy links with a small user set.
+8. Pilot proxy links with a small user set.
 
-10. Migrate existing users in batches only after the proxy path is stable.
+9. Migrate existing users in batches only after the proxy path is stable.
 
 ## Monitoring expectations on the proxy
 

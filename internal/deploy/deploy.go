@@ -2,12 +2,11 @@ package deploy
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"os"
 	"os/exec"
-	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 
@@ -96,16 +95,12 @@ func ValidateConfigWithDockerAndMounts(ctx context.Context, xrayImage string, co
 
 // buildBootstrapCommand renders the script that installs Docker/Compose and prepares the runtime directories.
 func buildBootstrapCommand() string {
-	return strings.Join([]string{
-		"set -e",
-		"if ! command -v docker >/dev/null 2>&1; then sudo apt-get update -y && sudo apt-get install -y ca-certificates curl gnupg; fi",
-		"if ! command -v docker >/dev/null 2>&1; then curl -fsSL https://get.docker.com | sh; fi",
-		"if ! sudo docker compose version >/dev/null 2>&1; then sudo apt-get update -y && sudo apt-get install -y docker-compose-plugin; fi",
+	return installDockerScript + strings.Join([]string{
 		"sudo mkdir -p " + RemoteDir,
 		"sudo install -d -m 0700 -o root -g root " + RemoteBackupDir,
 		// Runtime children and snapshots retain their service-specific ownership.
 		"sudo chown \"$USER:$(id -gn)\" " + RemoteDir,
-	}, " && ")
+	}, "\n")
 }
 
 // BootstrapRemote installs Docker/Compose and prepares the runtime directories on a fresh host.
@@ -125,8 +120,9 @@ func buildExtractCommand() string {
 	// .env is left owned by that account at 0600 so deploy/doctor/CLI steps that read it as the SSH
 	// user (config validation, the agent-token lookup) work for non-root deployers; root still reads
 	// it via sudo for `docker compose`. config.json instead targets the xray runtime group because
-	// only the xray container needs to read it.
-	return fmt.Sprintf("set -e; sudo rm -rf %[1]s; sudo install -d -m 755 -o \"$USER\" -g \"$(id -gn)\" %[1]s; tar --no-same-owner -xzf \"$%[2]s\" -C %[1]s; if [ -f %[1]s/.env ]; then chmod 600 %[1]s/.env; fi; if [ -f %[1]s/xray/config.json ]; then sudo chown 0:%[3]d %[1]s/xray/config.json; sudo chmod 640 %[1]s/xray/config.json; fi", RemoteStageDir, ssh.UploadVar, XrayRuntimeGID)
+	// only the xray container needs to read it. -p keeps the modes of the archive for an account with a
+	// strict umask; root keeps them anyway.
+	return fmt.Sprintf("set -e; sudo rm -rf %[1]s; sudo install -d -m 755 -o \"$USER\" -g \"$(id -gn)\" %[1]s; tar --no-same-owner -p -xzf \"$%[2]s\" -C %[1]s; if [ -f %[1]s/.env ]; then chmod 600 %[1]s/.env; fi; if [ -f %[1]s/xray/config.json ]; then sudo chown 0:%[3]d %[1]s/xray/config.json; sudo chmod 640 %[1]s/xray/config.json; fi", RemoteStageDir, ssh.UploadVar, XrayRuntimeGID)
 }
 
 func shellQuote(v string) string {
@@ -143,13 +139,27 @@ func withRemoteTimeout(timeout time.Duration, cmd string) string {
 	return fmt.Sprintf("if command -v timeout >/dev/null 2>&1; then timeout %d sh -c %s; else sh -c %s; fi", seconds, quoted, quoted)
 }
 
+// bundleArchive packs the bundle into a new temporary file. It holds the keys of the server and of the users,
+// so only its owner may read it, also in a temporary folder that everybody can list.
+func bundleArchive(bundleDir string) (string, error) {
+	file, err := os.CreateTemp("", "xraykeeper-*.tar.gz") // mode 0600
+	if err != nil {
+		return "", err
+	}
+	if err := errors.Join(file.Close(), createTarGz(file.Name(), bundleDir)); err != nil {
+		_ = os.Remove(file.Name())
+		return "", err
+	}
+	return file.Name(), nil
+}
+
 // UploadBundle archives the local bundle, then sends it and extracts it into the staging directory in one session.
 func UploadBundle(ctx context.Context, runner Runner, cfg ssh.Config, bundleDir string) error {
-	tarPath := filepath.Join(os.TempDir(), fmt.Sprintf("xraykeeper-%d.tar.gz", time.Now().UnixNano()))
-	defer os.Remove(tarPath)
-	if err := createTarGz(tarPath, bundleDir, runtime.GOOS); err != nil {
+	tarPath, err := bundleArchive(bundleDir)
+	if err != nil {
 		return fmt.Errorf("create bundle archive: %w", err)
 	}
+	defer os.Remove(tarPath)
 	uploadCtx, cancel := ssh.TimeoutCtx(ctx, uploadCopyTimeout+uploadExtractTimeout)
 	defer cancel()
 	if _, err := runner.ExecFile(uploadCtx, cfg, tarPath, withRemoteTimeout(uploadExtractTimeout, buildExtractCommand())); err != nil {
@@ -246,8 +256,8 @@ func buildDeployUpCommand() string {
 	// by running containers on every deploy. Preserve an already-enabled monitoring stack
 	// by including the monitoring compose file only when monitoring containers already exist.
 	return fmt.Sprintf(
-		"set -e; cd %[1]s; %[2]s; %[3]s; if [ -n \"$monitor_files\" ] && [ ! -s monitoring/secrets/telegram_bot_token ]; then eval sudo docker compose --env-file .env -f docker-compose.yml $monitor_files up -d --force-recreate --remove-orphans --scale xraykeeper-telegram-bot=0; else eval sudo docker compose --env-file .env -f docker-compose.yml $monitor_files up -d --force-recreate --remove-orphans; fi; if [ -z \"$logs_mounted\" ]; then sudo rm -rf %[1]s/logs; fi",
-		RemoteDir, monitoringFilesScript, logsFolderScript,
+		"set -e; cd %[1]s; %[2]s; %[3]s; if [ -n \"$monitor_files\" ]; then %[4]s; fi; if [ -n \"$monitor_files\" ] && [ ! -s monitoring/secrets/telegram_bot_token ]; then eval sudo docker compose --env-file .env -f docker-compose.yml $monitor_files up -d --force-recreate --remove-orphans --scale xraykeeper-telegram-bot=0; else eval sudo docker compose --env-file .env -f docker-compose.yml $monitor_files up -d --force-recreate --remove-orphans; fi; if [ -z \"$logs_mounted\" ]; then sudo rm -rf %[1]s/logs; fi",
+		RemoteDir, monitoringFilesScript, logsFolderScript, installConntrackWriter(),
 	)
 }
 
@@ -258,7 +268,7 @@ func buildDeployStatusCommand() string {
 
 // buildMonitoringUpCommand renders the command that starts the monitoring stack, skipping the bot when no token is present.
 func buildMonitoringUpCommand() string {
-	return fmt.Sprintf("set -e; cd %s; "+botDockerScript+"; if [ -s monitoring/secrets/telegram_bot_token ]; then eval sudo docker compose --env-file .env -f docker-compose.yml -f docker-compose.monitoring.yml $bot_docker --profile monitoring up -d --remove-orphans; else echo 'telegram token file is empty: starting monitoring without xraykeeper-telegram-bot' >&2; sudo docker compose --env-file .env -f docker-compose.yml -f docker-compose.monitoring.yml --profile monitoring up -d --remove-orphans --scale xraykeeper-telegram-bot=0; fi", RemoteDir)
+	return fmt.Sprintf("set -e; cd %s; "+botDockerScript+"; %s; if [ -s monitoring/secrets/telegram_bot_token ]; then eval sudo docker compose --env-file .env -f docker-compose.yml -f docker-compose.monitoring.yml $bot_docker --profile monitoring up -d --remove-orphans; else echo 'telegram token file is empty: starting monitoring without xraykeeper-telegram-bot' >&2; sudo docker compose --env-file .env -f docker-compose.yml -f docker-compose.monitoring.yml --profile monitoring up -d --remove-orphans --scale xraykeeper-telegram-bot=0; fi", RemoteDir, installConntrackWriter())
 }
 
 // buildMonitoringDownCommand renders the command that stops and removes the monitoring services.
@@ -273,7 +283,7 @@ func buildMonitoringStatusCommand() string {
 
 // buildCleanupMonitoringCommand renders the command that tears down the monitoring stack during cleanup.
 func buildCleanupMonitoringCommand() string {
-	return fmt.Sprintf("set -e; if [ ! -d %s ]; then exit 0; fi; cd %s; if [ -f docker-compose.yml ] && [ -f docker-compose.monitoring.yml ]; then sudo docker compose --env-file .env -f docker-compose.yml -f docker-compose.monitoring.yml --profile monitoring down --remove-orphans || true; fi", RemoteDir, RemoteDir)
+	return fmt.Sprintf("set -e; %s; if [ ! -d %s ]; then exit 0; fi; cd %s; if [ -f docker-compose.yml ] && [ -f docker-compose.monitoring.yml ]; then sudo docker compose --env-file .env -f docker-compose.yml -f docker-compose.monitoring.yml --profile monitoring down --remove-orphans || true; fi", removeConntrackWriter(), RemoteDir, RemoteDir)
 }
 
 // buildCleanupRuntimeDownCommand renders the command that stops the core runtime stack during cleanup.
@@ -337,7 +347,7 @@ func DeployRemote(ctx context.Context, runner Runner, cfg ssh.Config) error {
 	if res, err := runner.Exec(xrayCtx, cfg, withRemoteTimeout(deployXrayValidateTimeout, xrayTestCmd)); err != nil {
 		err = WithXrayOutput(err, res)
 		if isXraySelfSNICertificatePermissionError(err.Error()) {
-			return fmt.Errorf("validate xray config in container on %s: %w; hint: restore the self-SNI certificate permissions (root:%d, directory 0750, private key 0640) with `xraykeeper server certificate <server> --replace` or, for a certificate from Ansible, with the security playbook and xraykeeper_camouflage_enabled=true, then retry init or deploy", cfg.Host, err, XrayRuntimeGID)
+			return fmt.Errorf("validate xray config in container on %s: %w; hint: restore the self-SNI certificate permissions (root:%d, directory 0750, private key 0640) with `xraykeeper server certificate <server> --replace`, or with the program that got the certificate, then retry init or deploy", cfg.Host, err, XrayRuntimeGID)
 		}
 		if isXrayGeodataPermissionError(err.Error()) {
 			return fmt.Errorf("validate xray config in container on %s: %w; hint: check geodata read permissions for the Xray runtime user", cfg.Host, err)

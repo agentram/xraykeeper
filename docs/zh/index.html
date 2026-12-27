@@ -535,7 +535,7 @@
         <div class="wrap">
           <h2>日常运维</h2>
           <dl class="duties">
-            <div><dt><b class="lamp" aria-hidden="true"></b>主机准备</dt><dd>Ansible playbook 用于准备 Debian 或 Ubuntu：Docker、仅限密钥的 SSH、ufw、fail2ban、系统自动安全更新、日志限制。默认不自动重启。<a href="https://github.com/agentram/xraykeeper/blob/main/README.ansible.md">Ansible 指南</a></dd></div>
+            <div><dt><b class="lamp" aria-hidden="true"></b>主机防护</dt><dd>一条命令先显示计划，再配置 Debian 或 Ubuntu：仅限密钥的 SSH、防火墙、自动安全更新、交换文件。如果用你的密钥重新登录不成功，服务器会自动撤销对登录和防火墙的更改。<a href="doc.html?doc=first-server.md#protect-the-server">保护服务器</a></dd></div>
             <div><dt><b class="lamp" aria-hidden="true"></b>配额</dt><dd>默认每个用户在每台服务器上任意 30 天内 300 GB，可改为其他数值。超限用户会被代理程序阻止。到了到期日，访问会自动关闭。</dd></div>
             <div><dt><b class="lamp" aria-hidden="true"></b>检查</dt><dd><code>user probe</code> 通过用户的访问发送 HTTPS 请求，方式与客户端相同，并比较服务器的各种配置：是否可用、延迟、速度。自动检查会从你的电脑定期重复。<a href="doc.html?doc=probes.md">流量探测</a></dd></div>
             <div><dt><b class="lamp" aria-hidden="true"></b>监控</dt><dd>Prometheus、Grafana 和 Alertmanager，告警发送到 Telegram。可选安装，不对公网开放，并针对 1 GB 内存的主机做了调整。<a href="doc.html?doc=monitoring.md">监控指南</a></dd></div>
@@ -571,7 +571,7 @@
               <li><strong>一个域名</strong>，指向这台服务器。还没有域名？初次试用时可以用服务器的 IP 地址代替。</li>
               <li><strong>一台电脑</strong>，&#8203;系统为 macOS、Linux 或 Windows。</li>
             </ul>
-            <p>请先用 <code>ssh</code> 连接一次服务器并核对主机密钥：XrayKeeper 会拒绝未知的服务器。用于生产环境时，请用 <a href="https://github.com/agentram/xraykeeper/blob/main/README.ansible.md">Ansible playbook</a> 准备主机。</p>
+            <p>请先用 <code>ssh</code> 连接一次服务器并核对主机密钥：XrayKeeper 会拒绝未知的服务器。然后用 <code>xraykeeper server protect</code> <a href="doc.html?doc=first-server.md#protect-the-server">保护服务器</a>。</p>
             <p class="actions downloads" data-download="core" hidden></p>
           </div>
           <ol class="commands">

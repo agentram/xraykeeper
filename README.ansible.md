@@ -1,5 +1,8 @@
 # Host setup with Ansible
 
+> **These playbooks go away in 2.6.0.** What they set on a server stays there and keeps working, and the 2.5 releases
+> keep the playbooks. For a new server you do not need them: `xraykeeper server protect` [does it with one command](docs/first-server.md#protect-the-server).
+
 Use these playbooks to prepare and harden a production host before you install XrayKeeper on it. They are optional: `xraykeeper server init` can install Docker on a clean host by itself.
 
 You need Ansible on your computer and SSH access to the host.
@@ -19,7 +22,8 @@ This split also applies to `proxy` hosts used for HA. A proxy host is prepared b
 ## Safety defaults
 
 - Root SSH is allowed by default.
-- SSH remains on port `22` in the recommended flow.
+- SSH remains on port `22`. The security role stops before it changes anything when `sshd` listens on another port, because its firewall would lock you out.
+- An existing `.env` or `xray/config.json` in the deploy folder is never overwritten, also not by `xraykeeper_base_bundle_src`, which only adds files that are missing.
 - Firewall automation is enabled by default for clean xraykeeper-only hosts.
 - Unattended upgrades install security updates only by default.
 - Normal Ubuntu updates, Docker updates, and reboots remain manual maintenance tasks.
@@ -71,7 +75,7 @@ xraykeeper_swapfile_swappiness: 10
 xraykeeper_journald_system_max_use: "200M"
 xraykeeper_journald_runtime_max_use: "100M"
 
-# Optional host-level Tor exit blocking for Xray 443 only (default off).
+# Tor exit blocking (default off). It does not cover the ports of the VPN, see below.
 xraykeeper_block_tor_exit_nodes: false
 
 # Optional unattended security updates. Keep downtime-producing reboots under
@@ -108,14 +112,7 @@ ANSIBLE_CONFIG=ansible.cfg ansible-playbook -i inventories/production/hosts.yml 
 ANSIBLE_CONFIG=ansible.cfg ansible-playbook -i inventories/production/hosts.yml playbooks/security.yml --limit <host>
 ```
 
-Optional Tor exit-node blocking profile (host layer, fail-open, daily refresh):
-
-```yaml
-xraykeeper_block_tor_exit_nodes: true
-xraykeeper_tor_exit_block_port: 443
-xraykeeper_tor_exit_list_url: "https://check.torproject.org/torbulkexitlist"
-xraykeeper_tor_update_schedule: "daily"
-```
+Do not turn on `xraykeeper_block_tor_exit_nodes`: it [does not block anything on the ports of the VPN](docs/security.md#blocking-of-tor-exits-with-ansible).
 
 Validation commands:
 

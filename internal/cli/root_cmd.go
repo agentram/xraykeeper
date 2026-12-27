@@ -331,14 +331,7 @@ func wrapCommands(command *cobra.Command, a *App) {
 				cmd.Annotations = map[string]string{}
 			}
 			cmd.Annotations[startedAnnotation] = "yes"
-			// Deferred first, so it runs last: an interrupt during the cleanup below
-			// still removes the copies.
-			defer a.stopSignalCleanup()
-			defer a.closeOwnedMux()
-			defer a.removeTempDir()
-			// Cobra skips the post-run hook when RunE fails, and a dry-run store is a
-			// copy of the workspace that must not outlive the command.
-			defer a.closeOwnedStore()
+			defer a.cleanUp()
 			err := original(cmd, args)
 			if err != nil && a.dryRun && local.IsReadOnlyError(err) {
 				return fmt.Errorf("%s changes local state and has no --dry-run preview; the workspace database was not changed, run it without --dry-run to apply it: %w", cmd.CommandPath(), err)
@@ -349,6 +342,18 @@ func wrapCommands(command *cobra.Command, a *App) {
 	for _, child := range command.Commands() {
 		wrapCommands(child, a)
 	}
+}
+
+// cleanUp releases what a top-level command opened.
+func (a *App) cleanUp() {
+	// Deferred first, so it runs last: an interrupt during the cleanup below
+	// still removes the copies.
+	defer a.stopSignalCleanup()
+	defer a.closeOwnedMux()
+	defer a.removeTempDir()
+	// Cobra skips the post-run hook when RunE fails, and a dry-run store is a
+	// copy of the workspace that must not outlive the command.
+	defer a.closeOwnedStore()
 }
 
 // closeOwnedMux stops the SSH connections a top-level command opened.

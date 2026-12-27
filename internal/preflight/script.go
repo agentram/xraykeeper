@@ -41,7 +41,19 @@ func Script(ports []Port) string {
 	return strings.Replace(script, "@TABLES@", strings.Join(tables, "\n"), 1)
 }
 
-const script = `LC_ALL=C; export LC_ALL
+// DockerSource defines has_docker_source: whether apt can take Docker from a source that is there already. The
+// installation uses it, too, and needs no packages from Docker itself then.
+const DockerSource = `has_docker_source() {
+  for file in /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+    if grep -Eqs '^[^#]*download\.docker\.com' "$file"; then return 0; fi
+  done
+  # A mirror has another address.
+  # Without its cache files the check changes nothing.
+  apt-cache -o Dir::Cache::pkgcache= -o Dir::Cache::srcpkgcache= policy docker-ce 2>/dev/null | grep -Eq '^ *Candidate: [0-9]'
+}
+`
+
+const script = DockerSource + `LC_ALL=C; export LC_ALL
 PATH="$PATH:/usr/local/sbin:/usr/sbin:/sbin"; export PATH
 has() { command -v "$1" >/dev/null 2>&1; }
 echo "TIME=$(date +%s)"
@@ -59,7 +71,7 @@ echo "KERNEL=$(uname -s)"
 echo "MACHINE=$(uname -m)"
 for f in /etc/os-release /usr/lib/os-release; do
   if [ -r "$f" ]; then
-    (. "$f"; echo "OS_ID=${ID-}"; echo "OS_VERSION=${VERSION_ID-}"; echo "OS_NAME=${PRETTY_NAME-}")
+    (. "$f"; echo "OS_ID=${ID-}"; echo "OS_VERSION=${VERSION_ID-}"; echo "OS_NAME=${PRETTY_NAME-}"; echo "OS_CODENAME=${VERSION_CODENAME-}")
     break
   fi
 done
@@ -80,6 +92,16 @@ if has docker; then
   if as_root docker compose version </dev/null >/dev/null 2>&1; then echo COMPOSE=1; fi
   root=$(as_root $limit docker info --format '{{.DockerRootDir}}' </dev/null 2>/dev/null) && [ -n "$root" ] && { echo DAEMON=1; data=$root; }
   as_root $limit docker ps -a --format 'CONTAINER={{.Names}}|{{.Label "com.docker.compose.project"}}|{{.Ports}}' </dev/null 2>/dev/null
+elif has_docker_source && has apt-get; then
+  echo DOCKER_SOURCE=1
+elif has curl; then
+  # Does Docker publish packages for this release? Only 403 and 404 mean no.
+  for f in /etc/os-release /usr/lib/os-release; do
+    [ -r "$f" ] || continue
+    release=$(. "$f"; case "${ID-}" in (debian|ubuntu) echo "$ID/dists/${VERSION_CODENAME-}" ;; esac)
+    if [ -n "$release" ]; then echo "DOCKER_PACKAGES=$(curl -s -o /dev/null --max-time 10 -w '%{http_code}' "https://download.docker.com/linux/$release/Release" </dev/null 2>/dev/null)"; fi
+    break
+  done
 fi
 for dir in "$data" /opt; do
   while [ ! -d "$dir" ]; do dir=${dir%/*}; dir=${dir:-/}; done

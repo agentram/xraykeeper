@@ -303,13 +303,7 @@ func (a *App) checkComposeState(runner *ssh.Runner, cfg ssh.Config, srv model.Se
 	for _, st := range states {
 		byService[st.Service] = st
 	}
-	required := []string{"xray", "xraykeeper-agent"}
-	if srv.IsTransportProfileEnabled(model.TransportProfileTLSSelfSNIWeb) {
-		required = append(required, "xraykeeper-web")
-	}
-	if srv.IsProxy() {
-		required = append(required, "haproxy")
-	}
+	required := requiredServices(srv)
 	details := make([]string, 0, len(states))
 	status := doctor.StatusPass
 	message := "required compose services are running"

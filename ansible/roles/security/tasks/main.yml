@@ -1,4 +1,7 @@
 ---
+- name: Refuse a server whose SSH listens on another port
+  ansible.builtin.include_tasks: ssh-port.yml
+
 - name: Build effective SSH and firewall port sets
   ansible.builtin.set_fact:
     security_ssh_effective_ports: [22]

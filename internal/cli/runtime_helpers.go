@@ -207,6 +207,7 @@ func (a *App) deployServer(srv model.Server, bootstrap bool) (err error) {
 		}
 	}
 	// These may wait for the server; the deploy is recorded already.
+	a.openPorts(srv, firewallPorts(srv))
 	if a.haApply && srv.IsProxy() {
 		// The operation shrinks the routes after it verifies the entry: a detached backend
 		// stays routed, and keeps its pool service user, while the entry may still use it.

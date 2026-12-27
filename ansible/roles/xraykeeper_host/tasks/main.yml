@@ -16,10 +16,12 @@
     - path: "{{ xraykeeper_deploy_root }}/agent"
       mode: "0750"
 
+# `xraykeeper deploy` writes the real .env and config.json. Never put the scaffold over them.
 - name: Deploy base .env scaffold
   ansible.builtin.template:
     src: env.j2
     dest: "{{ xraykeeper_deploy_root }}/.env"
+    force: false
     owner: "{{ ansible_user }}"
     group: "{{ ansible_user }}"
     mode: "0640"
@@ -28,6 +30,7 @@
   ansible.builtin.template:
     src: xray-config.placeholder.json.j2
     dest: "{{ xraykeeper_xray_config_path }}"
+    force: false
     owner: "{{ ansible_user }}"
     group: "{{ ansible_user }}"
     mode: "0640"
@@ -44,6 +47,7 @@
   ansible.builtin.copy:
     src: "{{ xraykeeper_base_bundle_src }}/"
     dest: "{{ xraykeeper_deploy_root }}/"
+    force: false
     owner: "{{ ansible_user }}"
     group: "{{ ansible_user }}"
     mode: preserve

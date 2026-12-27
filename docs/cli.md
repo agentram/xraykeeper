@@ -63,6 +63,7 @@ The SSH calls of one command share one connection per server through OpenSSH con
 | Save such a setting for the next deploys | `./xraykeeper server set-settings <server> <NAME>=<value>` |
 | Backup runtime | `./xraykeeper server backup <server>` |
 | Remove the images of earlier versions | `./xraykeeper server free-space <server>` ([guide](upgrades.md#disk-space)) |
+| Protect the server: SSH logins, firewall, updates, swap | `./xraykeeper server protect <server>` ([guide](first-server.md#protect-the-server)) |
 | Verify and update SSH settings | `./xraykeeper server set-ssh <server> --ssh-user <user> --ssh-identity <path>` |
 | List backups and their reasons | `./xraykeeper server backup list <server>` |
 | Restore runtime | `./xraykeeper server restore <server> --remote-path /opt/xraykeeper-backups/<archive>.tgz` |
@@ -78,7 +79,7 @@ The SSH calls of one command share one connection per server through OpenSSH con
 
 ## Server lifecycle
 
-`setup` runs the commands below one after another and asks for what it needs. It confirms the host key first, uses an SSH key that works or installs a new one with the password you type once, replaces the default REALITY target if the server cannot reach it, and tests the first person's access. Run it again after an interruption: it skips what is done. [Your first server](first-server.md) shows its flags and the separate steps.
+`setup` runs the commands below one after another and asks for what it needs. It confirms the host key first, uses an SSH key that works or installs a new one with the password you type once, replaces the default REALITY target if the server cannot reach it, tests the first person's access, and offers to [protect the server](first-server.md#protect-the-server) (`--protect yes` or `no` answers that). Run it again after an interruption: it skips what is done. [Your first server](first-server.md) shows its flags and the separate steps.
 
 Register a normal VPN host:
 
@@ -116,7 +117,7 @@ First deploy:
 | Check | `WARN` | `FAIL` |
 | --- | --- | --- |
 | Administrator rights | | neither `root` nor passwordless `sudo` |
-| Operating system | not Debian 12+ or Ubuntu 22.04+ | no `apt-get` to install Docker with, or not Linux |
+| Operating system | not Debian 12+ or Ubuntu 22.04+ | Docker is missing and has no packages for the system, or not Linux |
 | Processor | | not x86-64 or ARM64, or not the type set in `XRAYKEEPER_AGENT_GOARCH` |
 | Free memory with swap | under 400 MiB | under 150 MiB |
 | Free disk space | under 3 GiB | under 1 GiB, or 500 MiB if Docker is installed |
@@ -124,6 +125,8 @@ First deploy:
 | System programs | | `flock`, `sha256sum` or `tar` is missing, or `curl` where Docker is installed |
 | Port 443, the ports of the enabled profiles and the local agent port | | used by another program |
 | Clock | differs from this computer by more than 90 seconds | by more than an hour |
+
+`server init` installs Docker from [Docker's package source](https://docs.docker.com/engine/install/): the key goes to `/etc/apt/keyrings/docker.asc`, the source to `/etc/apt/sources.list.d/docker.list`. A Docker or a source for it that is there already stays as it is. Docker is set to start with the server.
 
 On a server that already runs XrayKeeper its own ports count as free, and the limits for memory and disk space are lower.
 
@@ -133,6 +136,16 @@ Normal deploy after config/user/runtime changes:
 ./xraykeeper deploy <server>
 ./xraykeeper doctor <server>
 ```
+
+`doctor` also tells which protection of the server is missing. These lines are never `FAIL`, so they change neither the exit status nor an update, and the check changes nothing on the server. What it cannot read, for example without administrator rights, is `SKIP` with "not known". [`server protect`](first-server.md#protect-the-server) changes the first four.
+
+| Check | `WARN` |
+| --- | --- |
+| SSH logins | a password alone is enough to log in, by the configuration that `sshd` uses. Exceptions in `Match` blocks are not checked |
+| Firewall | neither `ufw` nor another firewall closes the ports that nobody opened. The firewall of the provider cannot be seen from the server |
+| Security updates | they do not install themselves |
+| Swap | none, with less than 1.5 GB of memory |
+| Tracked connections | the table is 70% full or more; when it is full, new connections fail |
 
 Inspect logs:
 
@@ -210,7 +223,7 @@ If the domain is the old address itself, `--move-domain` is required and every u
 ./xraykeeper server certificate <server>
 ```
 
-The TLS profile, Hysteria2 and subscriptions from a server need a certificate for the domain of the server. The command gets it from Let's Encrypt, and the server renews it. Port `80/tcp` must be open. Run it again at any time: it changes nothing while the certificate is good. A certificate from Ansible stays as it is. See [certificate](transports.md#certificate).
+The TLS profile, Hysteria2 and subscriptions from a server need a certificate for the domain of the server. The command gets it from Let's Encrypt, and the server renews it. Port `80/tcp` must be open. Run it again at any time: it changes nothing while the certificate is good. A certificate from another program stays as it is. See [certificate](transports.md#certificate).
 
 ### Serve subscriptions from a server
 

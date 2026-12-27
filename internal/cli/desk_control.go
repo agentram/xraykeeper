@@ -552,6 +552,11 @@ func (d *deskControl) Prepare(ctx context.Context, request operations.Request) (
 			access = changePlan{notes: change.notes}.preview()
 		}
 	}
+	if request.Action == protectAction && d.interactive {
+		// Only the server knows the exact plan: the command line shows it before its question, and a
+		// job without the value "yes" returns it.
+		access = protectionNote()
+	}
 	destructive := definition.Destructive
 	if request.Action == "server.delivery" {
 		// Only --disable removes the subscription files; enabling delivery keeps them.
@@ -653,7 +658,7 @@ func (d *deskControl) Backup(ctx context.Context, p operations.Plan, target oper
 		// A saved change of users has its workspace archive already; see BeforeApply.
 		return nil
 	}
-	if !p.Mutation || p.Action == "server.backup" || p.Action == "server.free-space" || strings.HasPrefix(p.Action, "subscription.") || strings.HasPrefix(p.Action, "observe.") {
+	if !p.Mutation || p.Action == "server.backup" || p.Action == "server.free-space" || p.Action == protectAction || strings.HasPrefix(p.Action, "subscription.") || strings.HasPrefix(p.Action, "observe.") {
 		return nil
 	}
 	if p.Action == "server.restore" {
@@ -1195,7 +1200,7 @@ func remoteMutation(action string) bool {
 		return true
 	}
 	switch action {
-	case "server.ha-apply", "deploy", "update.apply", "restart", "server.init", "server.restore", "server.cleanup", "server.backup", "server.free-space", "server.monitor.up", "server.monitor.down", "server.monitor.telegram-setup", "server.certificate", "user.debug.start", "user.debug.stop":
+	case "server.ha-apply", "deploy", "update.apply", "restart", "server.init", "server.restore", "server.cleanup", "server.backup", "server.free-space", protectAction, "server.monitor.up", "server.monitor.down", "server.monitor.telegram-setup", "server.certificate", "user.debug.start", "user.debug.stop":
 		return true
 	}
 	return false

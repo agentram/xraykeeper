@@ -157,7 +157,7 @@ If users lose access after the update, return Xray to its previous version as de
 
 ### The host itself
 
-Ubuntu security updates install themselves when the host was prepared with Ansible. Two things
+Security updates install themselves after [`server protect`](first-server.md#protect-the-server). Two things
 stay manual, because both interrupt connections:
 
 - a restart, when `xraykeeper update` or `xraykeeper doctor` says that the host waits for one;

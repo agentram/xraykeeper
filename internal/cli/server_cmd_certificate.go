@@ -23,6 +23,7 @@ import (
 	"xraykeeper/internal/deploy"
 	"xraykeeper/internal/doctor"
 	"xraykeeper/internal/model"
+	"xraykeeper/internal/protect"
 	"xraykeeper/internal/ssh"
 )
 
@@ -52,7 +53,7 @@ Hysteria2 and subscriptions need one.
 
 The certificate comes from Let's Encrypt, which connects to port 80 of the server to check the domain.
 The server renews it by itself while one of these profiles is on. The private key never leaves the server.
-A certificate that XrayKeeper did not get, for example from Ansible, stays as it is.`,
+A certificate that XrayKeeper did not get stays as it is.`,
 		Example: "  xraykeeper server certificate main\n  xraykeeper server certificate main --accept-terms",
 		Args:    cobra.ExactArgs(1),
 	}
@@ -277,6 +278,7 @@ func (a *App) serverCertificate(srv model.Server, options certificateOptions) er
 	if err := a.checkCertificateDomain(srv, plan.domain, options.ignoreDNS); err != nil {
 		return err
 	}
+	a.openPorts(srv, []protect.Port{certificatePort})
 	result, err := a.issueCertificate(srv, plan, options)
 	if err != nil {
 		return err
@@ -289,7 +291,7 @@ func (a *App) serverCertificate(srv model.Server, options certificateOptions) er
 		fmt.Fprintf(out, "terms that you accepted: %s\n", result.Terms)
 	}
 	if plan.foreign {
-		fmt.Fprintf(out, "The old files stay on the server with the ending .previous. If certbot got the old certificate, end its renewal too, or it comes back:\n  sudo certbot delete --cert-name %s   (on the server)\nWith Ansible, also remove xraykeeper_camouflage_enabled from the inventory.\n", plan.domain)
+		fmt.Fprintf(out, "The old files stay on the server with the ending .previous. If certbot got the old certificate, end its renewal too, or it comes back:\n  sudo certbot delete --cert-name %s   (on the server)\n", plan.domain)
 	}
 	a.printCertificateNext(srv, plan, true)
 	return nil
@@ -437,7 +439,7 @@ func judgeCertificate(srv model.Server, domain string, facts certificateFacts, n
 	managed := facts.managed()
 	again := fmt.Sprintf("Run `xraykeeper server certificate %s`.", srv.Name)
 	if !managed {
-		again = fmt.Sprintf("Renew it where it comes from: for Ansible run the security playbook again and look at `sudo certbot renew --dry-run` on the server. Or let XrayKeeper take over with `xraykeeper server certificate %s --replace`.", srv.Name)
+		again = fmt.Sprintf("Renew it where it comes from: with certbot, look at `sudo certbot renew --dry-run` on the server. Or let XrayKeeper take over with `xraykeeper server certificate %s --replace`.", srv.Name)
 	}
 	check := doctor.Check{Name: certificateCheckName, Status: doctor.StatusPass, Details: []string{fmt.Sprintf("renewed_by_xraykeeper=%t", managed)}}
 	bad := func(status doctor.Status, message, hint string) doctor.Check {

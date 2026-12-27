@@ -374,7 +374,7 @@ func RenderBundle(in Input) (*Bundle, error) {
 	}
 	// config.json carries the REALITY private key and every client UUID, so it must stay
 	// owner-only rather than world-readable like the other rendered runtime files.
-	if err := os.WriteFile(filepath.Join(tmpDir, "xray", "config.json"), configRaw, 0o600); err != nil {
+	if err := writeBundleFile(tmpDir, "xray/config.json", configRaw); err != nil {
 		return nil, err
 	}
 	composeTpl, err := AssetFS.ReadFile("templates/docker-compose.yml.tmpl")
@@ -406,7 +406,7 @@ func RenderBundle(in Input) (*Bundle, error) {
 			composeTpl = watchCertificate(composeTpl)
 		}
 	}
-	if err := os.WriteFile(filepath.Join(tmpDir, "docker-compose.yml"), composeTpl, 0o644); err != nil {
+	if err := writeBundleFile(tmpDir, "docker-compose.yml", composeTpl); err != nil {
 		return nil, err
 	}
 	if usesTLSSelfSNIProfile(in.Server.NormalizedEnabledProfiles()) {
@@ -425,7 +425,7 @@ func RenderBundle(in Input) (*Bundle, error) {
 				}
 			}
 		}
-		if err := os.WriteFile(filepath.Join(tmpDir, "web", "nginx.conf"), nginxCfg, webConfigMode(nginxCfg)); err != nil {
+		if err := writeBundleFile(tmpDir, "web/nginx.conf", nginxCfg); err != nil {
 			return nil, err
 		}
 	}
@@ -433,7 +433,7 @@ func RenderBundle(in Input) (*Bundle, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := os.WriteFile(filepath.Join(tmpDir, "docker-compose.monitoring.yml"), monitoringComposeTpl, 0o644); err != nil {
+	if err := writeBundleFile(tmpDir, "docker-compose.monitoring.yml", monitoringComposeTpl); err != nil {
 		return nil, err
 	}
 	// The server decides whether it is used, because the token can be only there; see botDockerScript.
@@ -441,10 +441,10 @@ func RenderBundle(in Input) (*Bundle, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := os.WriteFile(filepath.Join(tmpDir, telegramAdminCompose), telegramAdminTpl, 0o644); err != nil {
+	if err := writeBundleFile(tmpDir, telegramAdminCompose, telegramAdminTpl); err != nil {
 		return nil, err
 	}
-	if err := os.WriteFile(filepath.Join(tmpDir, ".env"), []byte(env), 0o600); err != nil {
+	if err := writeBundleFile(tmpDir, ".env", []byte(env)); err != nil {
 		return nil, err
 	}
 	linkConfig := fmt.Sprintf("{\n  \"address\": %q,\n  \"server_name\": %q,\n  \"public_key\": %q,\n  \"short_id\": %q\n}\n",
@@ -453,41 +453,40 @@ func RenderBundle(in Input) (*Bundle, error) {
 		in.TelegramLinkPublicKey,
 		in.TelegramLinkShortID,
 	)
-	if err := os.WriteFile(filepath.Join(tmpDir, "monitoring", "telegram-bot", "link-config.json"), []byte(linkConfig), 0o600); err != nil {
+	if err := writeBundleFile(tmpDir, "monitoring/telegram-bot/link-config.json", []byte(linkConfig)); err != nil {
 		return nil, err
 	}
 	if in.Server.IsProxy() {
 		haproxyCfg := renderHAProxyConfig(in.BackendServers)
-		if err := os.WriteFile(filepath.Join(tmpDir, "haproxy", "haproxy.cfg"), []byte(haproxyCfg), 0o644); err != nil {
+		if err := writeBundleFile(tmpDir, "haproxy/haproxy.cfg", []byte(haproxyCfg)); err != nil {
 			return nil, err
 		}
-		if err := copyFile(in.ProxyGeoSitePath, filepath.Join(tmpDir, "geodata", "geosite.dat"), 0o644); err != nil {
+		if err := copyBundleFile(in.ProxyGeoSitePath, tmpDir, "geodata/geosite.dat"); err != nil {
 			return nil, err
 		}
-		if err := copyFile(in.ProxyGeoIPPath, filepath.Join(tmpDir, "geodata", "geoip.dat"), 0o644); err != nil {
+		if err := copyBundleFile(in.ProxyGeoIPPath, tmpDir, "geodata/geoip.dat"); err != nil {
 			return nil, err
 		}
 	}
 	for _, f := range []struct {
 		asset string
 		dst   string
-		mode  os.FileMode
 	}{
-		{asset: monitoringPrometheusAsset(in.Server), dst: "monitoring/prometheus/prometheus.yml", mode: 0o644},
-		{asset: monitoringAlertsAsset(in.Server), dst: "monitoring/prometheus/rules/xraykeeper-alerts.yml", mode: 0o644},
-		{asset: "templates/grafana-datasource.yml", dst: "monitoring/grafana/provisioning/datasources/prometheus.yml", mode: 0o644},
-		{asset: "templates/grafana-dashboards.yml", dst: "monitoring/grafana/provisioning/dashboards/dashboards.yml", mode: 0o644},
-		{asset: "templates/grafana-dashboard-host.json", dst: "monitoring/grafana/dashboards/xraykeeper-host.json", mode: 0o644},
-		{asset: "templates/grafana-dashboard-containers.json", dst: "monitoring/grafana/dashboards/xraykeeper-containers.json", mode: 0o644},
-		{asset: "templates/grafana-dashboard-agent.json", dst: "monitoring/grafana/dashboards/xraykeeper-agent.json", mode: 0o644},
-		{asset: "templates/grafana-dashboard-users.json", dst: "monitoring/grafana/dashboards/xraykeeper-users.json", mode: 0o644},
-		{asset: "templates/grafana-dashboard-proxy.json", dst: "monitoring/grafana/dashboards/xraykeeper-proxy.json", mode: 0o644},
+		{asset: monitoringPrometheusAsset(in.Server), dst: "monitoring/prometheus/prometheus.yml"},
+		{asset: monitoringAlertsAsset(in.Server), dst: "monitoring/prometheus/rules/xraykeeper-alerts.yml"},
+		{asset: "templates/grafana-datasource.yml", dst: "monitoring/grafana/provisioning/datasources/prometheus.yml"},
+		{asset: "templates/grafana-dashboards.yml", dst: "monitoring/grafana/provisioning/dashboards/dashboards.yml"},
+		{asset: "templates/grafana-dashboard-host.json", dst: "monitoring/grafana/dashboards/xraykeeper-host.json"},
+		{asset: "templates/grafana-dashboard-containers.json", dst: "monitoring/grafana/dashboards/xraykeeper-containers.json"},
+		{asset: "templates/grafana-dashboard-agent.json", dst: "monitoring/grafana/dashboards/xraykeeper-agent.json"},
+		{asset: "templates/grafana-dashboard-users.json", dst: "monitoring/grafana/dashboards/xraykeeper-users.json"},
+		{asset: "templates/grafana-dashboard-proxy.json", dst: "monitoring/grafana/dashboards/xraykeeper-proxy.json"},
 	} {
 		raw, err := AssetFS.ReadFile(f.asset)
 		if err != nil {
 			return nil, err
 		}
-		if err := os.WriteFile(filepath.Join(tmpDir, f.dst), raw, f.mode); err != nil {
+		if err := writeBundleFile(tmpDir, f.dst, raw); err != nil {
 			return nil, err
 		}
 	}
@@ -495,7 +494,7 @@ func RenderBundle(in Input) (*Bundle, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := os.WriteFile(filepath.Join(tmpDir, "monitoring/alertmanager/alertmanager.yml"), alertmanagerTpl, 0o644); err != nil {
+	if err := writeBundleFile(tmpDir, "monitoring/alertmanager/alertmanager.yml", alertmanagerTpl); err != nil {
 		return nil, err
 	}
 	// An empty file keeps the token that the server has.
@@ -503,34 +502,34 @@ func RenderBundle(in Input) (*Bundle, error) {
 		if token = strings.TrimSpace(token); token != "" {
 			token += "\n"
 		}
-		if err := os.WriteFile(filepath.Join(tmpDir, "monitoring/secrets", name), []byte(token), 0o600); err != nil {
+		if err := writeBundleFile(tmpDir, "monitoring/secrets/"+name, []byte(token)); err != nil {
 			return nil, err
 		}
 	}
-	if err := os.WriteFile(filepath.Join(tmpDir, "monitoring/secrets/README.txt"), []byte("Put Telegram bot token in telegram_bot_token before enabling monitoring alerts.\nOptional: put admin token in telegram_admin_token to enable Telegram restart/heal actions.\n"), 0o644); err != nil {
+	if err := writeBundleFile(tmpDir, "monitoring/secrets/README.txt", []byte("Put Telegram bot token in telegram_bot_token before enabling monitoring alerts.\nOptional: put admin token in telegram_admin_token to enable Telegram restart/heal actions.\n")); err != nil {
 		return nil, err
 	}
 	if src := strings.TrimSpace(in.TelegramClientsPDFSource); src != "" {
 		if st, err := os.Stat(src); err == nil && !st.IsDir() {
-			if err := copyFile(src, filepath.Join(tmpDir, "monitoring", "telegram-bot", "assets", "clients.pdf"), 0o644); err != nil {
+			if err := copyBundleFile(src, tmpDir, "monitoring/telegram-bot/assets/clients.pdf"); err != nil {
 				return nil, err
 			}
 		}
 	}
 	if src := strings.TrimSpace(in.TelegramClientsRUPDFSource); src != "" {
 		if st, err := os.Stat(src); err == nil && !st.IsDir() {
-			if err := copyFile(src, filepath.Join(tmpDir, "monitoring", "telegram-bot", "assets", "clients-ru.pdf"), 0o644); err != nil {
+			if err := copyBundleFile(src, tmpDir, "monitoring/telegram-bot/assets/clients-ru.pdf"); err != nil {
 				return nil, err
 			}
 		}
 	}
 	if in.AgentBinaryPath != "" {
-		if err := copyFile(in.AgentBinaryPath, filepath.Join(tmpDir, "agent", "xraykeeper-agent"), 0o755); err != nil {
+		if err := copyBundleFile(in.AgentBinaryPath, tmpDir, "agent/xraykeeper-agent"); err != nil {
 			return nil, err
 		}
 	}
 	if in.TelegramBotBinaryPath != "" {
-		if err := copyFile(in.TelegramBotBinaryPath, filepath.Join(tmpDir, "monitoring", "telegram-bot", "xraykeeper-telegram-bot"), 0o755); err != nil {
+		if err := copyBundleFile(in.TelegramBotBinaryPath, tmpDir, "monitoring/telegram-bot/xraykeeper-telegram-bot"); err != nil {
 			return nil, err
 		}
 	}
@@ -595,8 +594,9 @@ func CleanupBundle(b *Bundle) {
 	_ = os.RemoveAll(b.Dir)
 }
 
-// createTarGz prepares create tar gz files and filesystem state.
-func createTarGz(tarPath, srcDir, goos string) error {
+// createTarGz packs the bundle. The modes come from bundleMode and not from the files: their modes follow
+// the umask of this computer, and Windows keeps none.
+func createTarGz(tarPath, srcDir string) error {
 	f, err := os.Create(tarPath)
 	if err != nil {
 		return err
@@ -622,21 +622,19 @@ func createTarGz(tarPath, srcDir, goos string) error {
 			return err
 		}
 		hdr.Name = filepath.ToSlash(rel)
-		if goos == "windows" {
-			hdr.Mode = int64(bundleMode(hdr.Name, info.IsDir()))
-			if hdr.Name == "web/nginx.conf" {
-				conf, err := os.ReadFile(path)
-				if err != nil {
-					return err
-				}
-				hdr.Mode = int64(webConfigMode(conf))
+		if info.IsDir() {
+			hdr.Mode = int64(bundleDirMode(hdr.Name))
+			return tw.WriteHeader(hdr)
+		}
+		var content []byte
+		if hdr.Name == webConfigName {
+			if content, err = os.ReadFile(path); err != nil {
+				return err
 			}
 		}
+		hdr.Mode = int64(bundleMode(hdr.Name, content))
 		if err := tw.WriteHeader(hdr); err != nil {
 			return err
-		}
-		if info.IsDir() {
-			return nil
 		}
 		file, err := os.Open(path)
 		if err != nil {
@@ -648,50 +646,53 @@ func createTarGz(tarPath, srcDir, goos string) error {
 	})
 }
 
-// webConfigMode hides the secret path of XHTTP + TLS from other accounts of the server. nginx reads its
-// configuration as root.
-func webConfigMode(conf []byte) os.FileMode {
-	if bytes.Contains(conf, []byte("grpc_pass")) {
-		return 0o600
+const webConfigName = "web/nginx.conf"
+
+// bundleDirMode is the mode of a folder of the bundle on the server.
+func bundleDirMode(name string) os.FileMode {
+	if name == "delivery" || strings.HasPrefix(name, "delivery/") {
+		return 0o700
 	}
-	return 0o644
+	return 0o755
 }
 
-// bundleMode is the mode of a bundle entry on the server. Windows keeps no Unix modes, so an
-// archive made there takes them from here; elsewhere the files themselves have the same modes.
-func bundleMode(name string, dir bool) os.FileMode {
-	switch {
-	case dir && (name == "delivery" || strings.HasPrefix(name, "delivery/")):
-		return 0o700
-	case dir:
-		return 0o755
-	}
+// bundleMode is the mode of a file of the bundle on the server. The services run as other users there, so
+// everything without a secret is readable for all. Only the configuration of the web server needs its
+// content for the answer.
+func bundleMode(name string, content []byte) os.FileMode {
 	switch name {
 	case "agent/xraykeeper-agent", "monitoring/telegram-bot/xraykeeper-telegram-bot":
 		return 0o755
 	case ".env", "xray/config.json", "monitoring/telegram-bot/link-config.json",
 		"monitoring/secrets/telegram_bot_token", "monitoring/secrets/telegram_admin_token":
 		return 0o600
+	case webConfigName:
+		// The path of XHTTP + TLS is secret for other accounts of the server. nginx reads its
+		// configuration as root.
+		if bytes.Contains(content, []byte("grpc_pass")) {
+			return 0o600
+		}
 	}
 	return 0o644
 }
 
-// copyFile copies src to dst with the given file mode.
-func copyFile(src, dst string, mode os.FileMode) error {
+func writeBundleFile(dir, name string, content []byte) error {
+	return os.WriteFile(filepath.Join(dir, filepath.FromSlash(name)), content, bundleMode(name, content))
+}
+
+func copyBundleFile(src, dir, name string) error {
 	in, err := os.Open(src)
 	if err != nil {
 		return err
 	}
 	defer in.Close()
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
+	out, err := os.OpenFile(filepath.Join(dir, filepath.FromSlash(name)), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, bundleMode(name, nil))
 	if err != nil {
 		return err
 	}
 	defer out.Close()
-	if _, err := io.Copy(out, in); err != nil {
-		return err
-	}
-	return nil
+	_, err = io.Copy(out, in)
+	return err
 }
 
 // firstShortID returns the first non-empty short id entry.

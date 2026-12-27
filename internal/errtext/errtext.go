@@ -61,7 +61,12 @@ var texts = map[string]Text{
 	"CERTIFICATE_AUTHORITY_UNREACHABLE": {"the certificate authority did not answer the server", "Check that the server can open outgoing HTTPS connections, and run the command again later."},
 	"CERTIFICATE_REFUSED":               {"the authority refused the certificate", "Read its answer above. Another authority can be named with `--directory`."},
 	"CERTIFICATE_FAILED":                {"the certificate could not be saved on the server", "Check the free disk space on the server, then run the command again."},
-	"CERTIFICATE_NOT_MANAGED":           {"XrayKeeper did not get the certificate of this server", "Renew it where it comes from, for example with the Ansible security playbook. To let XrayKeeper take over, stop the old renewal (`sudo certbot delete` on the server) and add `--replace`."},
+	"CERTIFICATE_NOT_MANAGED":           {"XrayKeeper did not get the certificate of this server", "Renew it where it comes from, for example with certbot on the server. To let XrayKeeper take over, stop the old renewal (`sudo certbot delete` on the server) and add `--replace`."},
+
+	"PROTECT_CONFIRM_REQUIRED": {"nobody confirmed the plan", "Read the plan, then run the command again with `--yes`."},
+	"PROTECT_FAILED":           {"a part of the protection could not be changed", "The message says why. Run the command again after you fix it; `--skip` leaves a part out."},
+	"PROTECT_RUNNING":          {"a change of the protection of this server is not finished", "Wait until the server takes it back by itself, at most 5 minutes, and run the command again."},
+	"PROTECT_REVERTED":         {"the change of the protection did not pass its check, so it does not stay", "The message says why. Check the server with `xraykeeper doctor <server>` and run the command again; `--skip` leaves a part out."},
 
 	"SERVER_NOT_FOUND":          {"this workspace has no such server", "See the names: `xraykeeper server list`."},
 	"USER_NOT_FOUND":            {"this server has no such user", "See the names: `xraykeeper user list --server <server>`."},
