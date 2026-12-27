@@ -129,7 +129,7 @@ const settingScript = `set -e
 umask 022
 # One change at a time, also from two computers. The folder itself is the lock, so no file stays.
 if command -v flock >/dev/null 2>&1; then
-  exec 8</run
+  exec 8</run/
   if ! flock -w 120 8; then echo "another change of this server is running" >&2; exit 1; fi
 fi
 saved=$(mktemp -d /run/xraykeeper.XXXXXX)

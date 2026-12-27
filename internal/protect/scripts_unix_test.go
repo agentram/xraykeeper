@@ -23,7 +23,8 @@ var stubs = map[string]string{
 	"id": `echo 0`,
 	// A real lock on the file that the shell opened: it belongs to the shell and stays after perl ends.
 	"flock": `wait=2; if [ "$1" = -n ]; then wait=6; fi
-exec perl -e 'open(my $f, ">&=", 9) or exit 2; flock($f, $ARGV[0]) or exit 1' "$wait"`,
+for fd; do :; done
+exec perl -e 'open(my $f, ">&=", $ARGV[1]) or exit 2; flock($f, $ARGV[0]) or exit 1' "$wait" "$fd"`,
 	"sync":  `:`,
 	"sleep": `echo "$1" >>"$R/slept"`,
 	"date":  `cat "$R/since"`,
