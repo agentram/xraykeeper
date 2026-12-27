@@ -124,7 +124,7 @@ func (f Facts) conntrack(check *doctor.Check) {
 	}
 	message := fmt.Sprintf("%d%% of the table is used (%d of %d)", table.Percent(), table.Count, table.Limit)
 	if table.Percent() >= ConntrackWarnPercent {
-		if f.Root && f.conntrackSetting().State == Planned {
+		if f.Root && f.Systemd && f.conntrackSetting().State == Planned {
 			warn(check, message+"; when it is full, new connections fail", hint)
 			return
 		}
@@ -141,6 +141,10 @@ func (f Facts) settings(check *doctor.Check) {
 		return
 	}
 	step := NewPlan(f, Options{}).Step(PartSystem)
+	if !f.Systemd {
+		check.Message = step.Text // it stays skipped
+		return
+	}
 	var missing []string
 	unknown := len(step.Settings) == 0
 	for _, setting := range step.Settings {

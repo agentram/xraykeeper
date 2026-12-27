@@ -93,7 +93,7 @@ if has docker; then
       echo DOCKER_ARGS_READ=1
       printf '%s\n' "$args" | sed -n -e 's/^--\(live-restore\)$/DOCKER_ARG=\1/p' -e 's/^--\(live-restore\)=.*/DOCKER_ARG=\1/p' -e 's/^--\(config-file\)$/DOCKER_ARG=\1/p' -e 's/^--\(config-file\)=.*/DOCKER_ARG=\1/p'
     fi
-    if since=$(loaded_at docker.service) && changed=$(as_root stat -c %Z ` + dockerFile + `) && [ "$changed" -gt "$since" ]; then
+    if since=$(loaded_at docker.service) && changed=$(as_root stat -L -c %Z ` + dockerFile + `) && [ "$changed" -gt "$since" ]; then
       echo DOCKER_JSON_NEWER=1
     fi
   fi
@@ -127,6 +127,11 @@ done
 // a step fails, the files are as before, and then back runs. The copies are in memory, because one can have a password.
 const settingScript = `set -e
 umask 022
+# One change at a time, also from two computers. The folder itself is the lock, so no file stays.
+if command -v flock >/dev/null 2>&1; then
+  exec 8</run
+  if ! flock -w 120 8; then echo "another change of this server is running" >&2; exit 1; fi
+fi
 saved=$(mktemp -d /run/xraykeeper.XXXXXX)
 finish() {
   code=$?
@@ -155,6 +160,12 @@ change() {
     if [ -e "$file" ]; then cp -p "$file" "$saved/"; fi
     files="$files $file"
   done
+}
+# put replaces a file by its input in one step: on a full disk the old one stays whole.
+put() {
+  if [ -e "$1" ]; then cp -p "$1" "$1.new"; fi # its owner and rights
+  cat >"$1.new"
+  mv -f "$1.new" "$1"
 }
 trap finish EXIT
 trap 'exit 1' HUP INT TERM PIPE
@@ -198,8 +209,8 @@ if [ "$size" != 0 ] || [ "$keep_size" = true ]; then lines="%s = %d
 "; fi
 if [ "$time" != 0 ] || [ "$keep_time" = true ]; then lines="${lines}%s = %d
 "; fi
-if [ -n "$lines" ]; then printf '%%s\n%%s' "$head" "$lines" >"$f"; fi
-if [ "$module" = true ]; then printf '%%s\n' "$head" nf_conntrack >"$m"; fi
+if [ -n "$lines" ]; then printf '%%s\n%%s' "$head" "$lines" | put "$f"; fi
+if [ "$module" = true ]; then printf '%%s\n' "$head" nf_conntrack | put "$m"; fi
 for new in "$size" "$their_size"; do
   if [ "$new" != 0 ]; then
     old_max=$was_max
@@ -221,7 +232,7 @@ var panicScript = settingScript + `now=/proc/sys/kernel/panic
 old=""
 back() { if [ -n "$old" ]; then echo "$old" >"$now"; fi; }
 change ` + panicFile + `
-printf '%s\n' "$head" "` + panicKey + ` = ` + strconv.Itoa(restartAfter) + `" >` + panicFile + `
+printf '%s\n' "$head" "` + panicKey + ` = ` + strconv.Itoa(restartAfter) + `" | put ` + panicFile + `
 old=$(cat "$now")
 echo ` + strconv.Itoa(restartAfter) + ` >"$now"
 if [ "$(cat "$now")" != ` + strconv.Itoa(restartAfter) + ` ]; then echo "the kernel did not take the value" >&2; exit 1; fi`
@@ -229,7 +240,7 @@ if [ "$(cat "$now")" != ` + strconv.Itoa(restartAfter) + ` ]; then echo "the ker
 // journald deletes what is above the limit when it starts.
 const journalScript = settingScript + `back() { systemctl restart systemd-journald.service; }
 change ` + journalFile + `
-printf '%s\n' "$head" "[Journal]" "SystemMaxUse=200M" >` + journalFile + `
+printf '%s\n' "$head" "[Journal]" "SystemMaxUse=200M" | put ` + journalFile + `
 systemctl restart systemd-journald.service
 if ! systemctl is-active --quiet systemd-journald.service; then echo "the journal did not start again" >&2; exit 1; fi`
 
@@ -240,15 +251,22 @@ is_on() { [ "$(docker info --format '{{.LiveRestoreEnabled}}' 2>/dev/null)" = tr
 # A reload changes only what the file names, so a file without the line leaves the setting on. A file that turns
 # it off does the rest, and then the old one comes back.
 back() {
-  if [ -z "$moved" ]; then return; fi
-  if [ -e "$f" ]; then cp -p "$f" "$saved/old"; fi
-  sed 's/"live-restore": true/"live-restore": false/' "$saved/on" >"$f"
+  if [ -z "$moved" ] || ! is_on; then return; fi
+  # The old file waits beside the other one, so its way back needs no room. Without room nothing is done: Docker
+  # keeps the setting until it starts again.
+  was=""
+  if [ -e "$f" ]; then
+    was="$f.before"
+    if ! cp -p "$f" "$was"; then rm -f "$was"; return; fi
+  fi
+  if ! sed 's/"live-restore": true/"live-restore": false/' "$saved/on" >"$f.new"; then rm -f "$f.new" "$was"; return; fi
+  mv -f "$f.new" "$f"
   systemctl reload docker.service
   for try in 1 2 3 4 5; do
     sleep 1 # Docker reads the file only after the reload returned
     if ! is_on; then break; fi
   done
-  if [ -e "$saved/old" ]; then cat "$saved/old" >"$f"; else rm -f "$f"; fi
+  if [ -n "$was" ]; then mv -f "$was" "$f"; else rm -f "$f"; fi
   systemctl reload docker.service
 }
 mkdir -p /etc/docker
@@ -319,8 +337,7 @@ func jailScript(f Facts, install bool) string {
 	if !install {
 		script += `back() { fail2ban-client reload; }
 change "$f"
-sed "s/^ignoreip = .*/& $operator/" "$f" >"$f.new"
-mv -f "$f.new" "$f"
+sed "s/^ignoreip = .*/& $operator/" "$f" | put "$f"
 fail2ban-client reload >/dev/null
 `
 	} else {
@@ -331,7 +348,7 @@ fail2ban-client reload >/dev/null
 		slices.Sort(ports)
 		script += `back() { apt_get purge -y fail2ban >/dev/null 2>&1; }
 change "$f"
-printf '%s\n' "$head" "# The addresses in ignoreip are never blocked." "[sshd]" "enabled = true" "port = ` + strings.Join(ports, ",") + `" "backend = systemd" "banaction = iptables-multiport" "ignoreip = 127.0.0.1/8 ::1 $operator" >"$f"
+printf '%s\n' "$head" "# The addresses in ignoreip are never blocked." "[sshd]" "enabled = true" "port = ` + strings.Join(ports, ",") + `" "backend = systemd" "banaction = iptables-multiport" "ignoreip = 127.0.0.1/8 ::1 $operator" | put "$f"
 apt_get update
 apt_get install -y --no-remove fail2ban python3-systemd iptables
 systemctl enable --quiet --now fail2ban.service

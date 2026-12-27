@@ -27,7 +27,7 @@ exec perl -e 'open(my $f, ">&=", 9) or exit 2; flock($f, $ARGV[0]) or exit 1' "$
 	"sync":  `:`,
 	"sleep": `echo "$1" >>"$R/slept"`,
 	"date":  `cat "$R/since"`,
-	"stat":  `if [ "$3" = "$(cat "$R/newer" 2>/dev/null)" ]; then echo 200; else echo 50; fi`,
+	"stat":  `for file; do :; done; if [ "$file" = "$(cat "$R/newer" 2>/dev/null)" ]; then echo 200; else echo 50; fi`,
 	"systemctl": `case "$*" in
 "is-active --quiet ssh.service") ;;
 "is-active --quiet ` + undoUnit + `.timer") [ -e "$R/timer" ] ;;
