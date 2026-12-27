@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 
@@ -121,8 +120,9 @@ func buildExtractCommand() string {
 	// .env is left owned by that account at 0600 so deploy/doctor/CLI steps that read it as the SSH
 	// user (config validation, the agent-token lookup) work for non-root deployers; root still reads
 	// it via sudo for `docker compose`. config.json instead targets the xray runtime group because
-	// only the xray container needs to read it.
-	return fmt.Sprintf("set -e; sudo rm -rf %[1]s; sudo install -d -m 755 -o \"$USER\" -g \"$(id -gn)\" %[1]s; tar --no-same-owner -xzf \"$%[2]s\" -C %[1]s; if [ -f %[1]s/.env ]; then chmod 600 %[1]s/.env; fi; if [ -f %[1]s/xray/config.json ]; then sudo chown 0:%[3]d %[1]s/xray/config.json; sudo chmod 640 %[1]s/xray/config.json; fi", RemoteStageDir, ssh.UploadVar, XrayRuntimeGID)
+	// only the xray container needs to read it. -p keeps the modes of the archive for an account with a
+	// strict umask; root keeps them anyway.
+	return fmt.Sprintf("set -e; sudo rm -rf %[1]s; sudo install -d -m 755 -o \"$USER\" -g \"$(id -gn)\" %[1]s; tar --no-same-owner -p -xzf \"$%[2]s\" -C %[1]s; if [ -f %[1]s/.env ]; then chmod 600 %[1]s/.env; fi; if [ -f %[1]s/xray/config.json ]; then sudo chown 0:%[3]d %[1]s/xray/config.json; sudo chmod 640 %[1]s/xray/config.json; fi", RemoteStageDir, ssh.UploadVar, XrayRuntimeGID)
 }
 
 func shellQuote(v string) string {
@@ -143,7 +143,7 @@ func withRemoteTimeout(timeout time.Duration, cmd string) string {
 func UploadBundle(ctx context.Context, runner Runner, cfg ssh.Config, bundleDir string) error {
 	tarPath := filepath.Join(os.TempDir(), fmt.Sprintf("xraykeeper-%d.tar.gz", time.Now().UnixNano()))
 	defer os.Remove(tarPath)
-	if err := createTarGz(tarPath, bundleDir, runtime.GOOS); err != nil {
+	if err := createTarGz(tarPath, bundleDir); err != nil {
 		return fmt.Errorf("create bundle archive: %w", err)
 	}
 	uploadCtx, cancel := ssh.TimeoutCtx(ctx, uploadCopyTimeout+uploadExtractTimeout)

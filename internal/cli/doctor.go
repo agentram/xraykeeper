@@ -170,7 +170,9 @@ func (a *App) runDoctor(serverName string, opts doctorOptions) (doctor.Report, e
 	for _, check := range checks {
 		groups = append(groups, func() []doctor.Check { return []doctor.Check{check()} })
 	}
-	groups = append(groups, func() []doctor.Check { return a.checkProtection(runner, cfg) })
+	groups = append(groups,
+		func() []doctor.Check { return a.checkContainers(runner, cfg, *srv) },
+		func() []doctor.Check { return a.checkProtection(runner, cfg) })
 	for _, check := range slices.Concat(runReadOnly(a.ctx, groups)...) {
 		report.Add(check)
 	}

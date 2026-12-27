@@ -1056,7 +1056,7 @@ func TestUploadBundleCopiesAndExtracts(t *testing.T) {
 	if len(r.uploads) != 1 {
 		t.Fatalf("expected one upload, got %d", len(r.uploads))
 	}
-	if len(r.execCmds) != 1 || !strings.Contains(r.execCmds[0], "tar --no-same-owner -xzf") {
+	if len(r.execCmds) != 1 || !strings.Contains(r.execCmds[0], "tar --no-same-owner -p -xzf") {
 		t.Fatalf("expected extract command, got %#v", r.execCmds)
 	}
 	if !strings.Contains(r.execCmds[0], "sudo rm -rf /opt/xraykeeper/.incoming") ||

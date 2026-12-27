@@ -61,7 +61,7 @@ func TestRenderBundleHysteria2WithoutTheWebPage(t *testing.T) {
 func TestWebServiceSortsXHTTPByPath(t *testing.T) {
 	t.Parallel()
 
-	var mode, windows os.FileMode // of the file on disk and in an archive that is made on Windows
+	var mode, sent os.FileMode // of the file on disk and in the archive
 	render := func(profiles string) string {
 		t.Helper()
 		bundle, err := RenderBundle(Input{
@@ -82,12 +82,12 @@ func TestWebServiceSortsXHTTPByPath(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		mode, windows = info.Mode().Perm(), archivedMode(t, bundle.Dir, "web/nginx.conf")
+		mode, sent = info.Mode().Perm(), archivedMode(t, bundle.Dir, "web/nginx.conf")
 		return string(raw)
 	}
 	conf := render("tls,xhttp-tls")
-	if mode != 0o600 || windows != 0o600 {
-		t.Errorf("other accounts can read the secret path: %v, %v", mode, windows)
+	if mode != 0o600 || sent != 0o600 {
+		t.Errorf("other accounts can read the secret path: %v, %v", mode, sent)
 	}
 	for _, want := range []string{"listen 8081 proxy_protocol;", "http2 on;", "location ^~ " + xraycfg.XHTTPPath(model.TransportProfileXHTTPTLS, "key") + "/ {", "set $xray xray:8444;",
 		"X-Forwarded-For $proxy_protocol_addr;", "location @delivery {", "location / {"} {
@@ -98,16 +98,16 @@ func TestWebServiceSortsXHTTPByPath(t *testing.T) {
 	if conf = render("tls"); strings.Contains(conf, "8081") || strings.Contains(conf, "http2") || strings.Contains(conf, "grpc") {
 		t.Errorf("the page changed while XHTTP is off:\n%s", conf)
 	}
-	if mode != 0o644 || windows != 0o644 {
-		t.Errorf("the mode changed while XHTTP is off: %v, %v", mode, windows)
+	if mode != 0o644 || sent != 0o644 {
+		t.Errorf("the mode changed while XHTTP is off: %v, %v", mode, sent)
 	}
 }
 
-// archivedMode is the mode of a file in an archive of the bundle that is made on Windows.
+// archivedMode is the mode of a file in an archive of the bundle.
 func archivedMode(t *testing.T, dir, name string) os.FileMode {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "bundle.tgz")
-	if err := createTarGz(path, dir, "windows"); err != nil {
+	if err := createTarGz(path, dir); err != nil {
 		t.Fatal(err)
 	}
 	file, err := os.Open(path)

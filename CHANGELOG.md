@@ -28,6 +28,11 @@ Monitoring:
 - Monitoring brings the writer of the metric of tracked connections, which only the playbooks installed before. The
   alert `XrayKeeperConntrackMetricsMissing` no longer stays on for servers without Ansible. The next deploy of a
   server with monitoring installs it, and `server cleanup` removes it (#204).
+- Monitoring works after a deploy from a computer with a strict `umask`. Before, Prometheus, Alertmanager and Grafana
+  could not read their files and restarted without end, so no alert came. The next deploy repairs such a server (#206).
+- `doctor` names every container that is down or keeps restarting, also those of monitoring. `deploy` and
+  `update apply` look at the monitoring again after 30 seconds and say when it does not stay up. That alone does not
+  return the server to the version before (#206).
 
 Protection of a server:
 

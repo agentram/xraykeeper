@@ -74,6 +74,7 @@ func (a *App) checkedDeploy(srv model.Server, bootstrap bool) error {
 		if before.works {
 			a.removeOldImages(srv)
 		}
+		a.watchMonitoring(srv)
 		return nil
 	}
 	return a.returnToBackup("deploy", srv, point, err, nil)
