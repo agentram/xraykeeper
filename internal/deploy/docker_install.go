@@ -1,19 +1,14 @@
 package deploy
 
+import "xraykeeper/internal/preflight"
+
 // installDockerScript installs Docker from its signed package source when the server has none, adds
 // the compose plugin when only that is missing, and lets Docker start with the server. A Docker or a
 // package source that is there already stays as it is. The key and the source have the paths of
 // Docker's own instructions, so that a second source for the same packages cannot appear.
 const installDockerScript = `set -e
 apt_get() { sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 "$@"; }
-has_docker_source() {
-  for file in /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
-    if grep -Eqs '^[^#]*download\.docker\.com' "$file"; then return 0; fi
-  done
-  # A mirror has another address.
-  apt-cache policy docker-ce 2>/dev/null | grep -Eq '^ *Candidate: [0-9]'
-}
-no_docker_packages() {
+` + preflight.DockerSource + `no_docker_packages() {
   echo "Docker has no packages for $system. $1 Install Docker Engine with its compose plugin yourself, or use Debian 12 or newer or Ubuntu 22.04 or newer." >&2
   exit 1
 }
