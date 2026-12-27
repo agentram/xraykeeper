@@ -230,7 +230,7 @@
   "Run": "Выполнить",
   "Pick a command below or type one. Type help for the list.": "Выберите команду ниже или введите свою. Список покажет help.",
   "Protect the server": "Защита сервера",
-  "Host setup with Ansible": "Подготовка сервера с Ansible",
+  "Servers prepared with Ansible": "Серверы, подготовленные через Ansible",
   "Command guide": "Справочник команд",
   "Copy of the workspace": "Копия рабочей папки",
   "Upgrades, backup and recovery": "Обновление, копии и восстановление",

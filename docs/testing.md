@@ -52,7 +52,7 @@ The test changes that many users on two fake servers. The commands go through a 
 ## CI expectations
 
 - Before merge, `ci.yml` runs build, vet, unit tests with coverage, lint, config checks,
-  the fast end-to-end checks and the Ansible checks. Nothing reruns after merge.
+  and the fast end-to-end checks. Nothing reruns after merge.
 - `release-candidate.yml` runs the Docker matrix (file permissions, private addresses, client core
   compatibility, HA failover) once per release candidate: add the `release-candidate` label to the pull
   request or start it by hand. It records evidence for the tested tree.

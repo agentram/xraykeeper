@@ -419,9 +419,9 @@ func TestDeployAddsRenewalOnlyForManagedCertificates(t *testing.T) {
 		return string(raw)
 	}
 	const service = "container_name: " + deploy.CertificateContainer
-	ansible := compose(model.TransportProfileTLSSelfSNIWeb)
-	if strings.Contains(ansible, service) {
-		t.Error("a certificate from Ansible gets the renewal service")
+	certbot := compose(model.TransportProfileTLSSelfSNIWeb)
+	if strings.Contains(certbot, service) {
+		t.Error("a certificate of certbot gets the renewal service")
 	}
 	s.manage(t, certificate.LetsEncrypt)
 	managed := compose(model.TransportProfileTLSSelfSNIWeb)
@@ -475,8 +475,8 @@ func TestJudgeCertificate(t *testing.T) {
 		"damaged":       {certificateFacts{chain: []byte("x")}, doctor.StatusFail, "damaged", "--replace"},
 		"other domain":  {certificateFacts{chain: testChain("other.example.com", -day, 89*day)}, doctor.StatusFail, "not for example.com", "--replace"},
 		"ended":         {certificateFacts{chain: ended, settings: managedAs(ended), renewer: "running"}, doctor.StatusFail, "ended on", "server certificate main"},
-		"Ansible":       {certificateFacts{chain: fresh}, doctor.StatusPass, "79 more days", ""},
-		"Ansible, old":  {certificateFacts{chain: old}, doctor.StatusWarn, "ends in 14 days", "certbot renew --dry-run"},
+		"certbot":       {certificateFacts{chain: fresh}, doctor.StatusPass, "79 more days", ""},
+		"certbot, old":  {certificateFacts{chain: old}, doctor.StatusWarn, "ends in 14 days", "certbot renew --dry-run"},
 		"managed":       {certificateFacts{chain: fresh, settings: managed, renewer: "running", served: leaf(fresh)}, doctor.StatusPass, "79 more days", ""},
 		"managed, old":  {certificateFacts{chain: old, settings: managedAs(old), renewer: "running", status: failed}, doctor.StatusWarn, "the last renewal failed", "server certificate main"},
 		"failed once":   {certificateFacts{chain: fresh, settings: managed, renewer: "running", status: failed}, doctor.StatusWarn, "tries again", "server certificate main"},

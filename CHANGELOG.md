@@ -16,6 +16,11 @@ Monitoring without Prometheus:
 - `setup` turns the monitoring on for a new server. On a present server nothing changes until `monitor on` (#208).
 - A server has either this monitoring or the one with Prometheus and Grafana, not both (#208).
 
+Ansible:
+
+- The playbooks are gone; `server init` and `server protect` prepare a server. Nothing changes on servers that were
+  prepared with them. A new page says what stays there, what to change, and where the last playbooks are (#205).
+
 ## 2.5.0
 
 The Ansible playbooks **go away in 2.6.0**. What they set on a server stays and keeps working. A new server does not

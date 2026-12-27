@@ -24,7 +24,6 @@ body:
         - Agent
         - Telegram bot
         - Monitoring / Grafana / Prometheus
-        - Ansible
         - CI / Release workflow
         - Documentation
         - Other

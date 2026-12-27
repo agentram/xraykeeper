@@ -19,7 +19,6 @@ flowchart LR
   subgraph local["Operator's computer"]
     cli["xraykeeper CLI<br/>cmd/xraykeeper"]
     db[("SQLite<br/>~/.xraykeeper/xraykeeper.db")]
-    ansible["Ansible<br/>optional host setup"]
   end
   subgraph host["VPN host: Docker Compose in /opt/xraykeeper"]
     xray["Xray<br/>443/tcp"]
@@ -29,7 +28,6 @@ flowchart LR
   clients["Clients"]
   cli --- db
   cli -->|"SSH: render, upload, apply"| host
-  ansible -->|"packages, firewall, SSH"| host
   agent -->|"users, quotas, statistics"| xray
   monitoring -->|metrics| agent
   clients -->|VLESS| xray
@@ -39,7 +37,6 @@ An optional entry server adds HAProxy in front of several VPN hosts. See [high a
 
 ## Responsibility split
 
-- `ansible/`: host bootstrap and security baseline
 - `cmd/xraykeeper` + `internal/cli`: runtime lifecycle and operator workflows
 - `cmd/xraykeeper-agent`: runtime API and metrics collector, subscription delivery, certificate renewal
 - `cmd/xraykeeper-telegram-bot`: monitoring and operator audit interface
@@ -57,7 +54,6 @@ internal/xraycfg, xrayapi, haproxy, ha                              Xray and HAP
 internal/model, store, stats, subscription                          users, state, quotas, subscriptions
 internal/machine, operations, deskmonitor                           protocol and background work for Desk
 internal/probe, observation, integrations                           connection checks
-ansible/                                                            optional host setup
 docs/                                                               documentation and the project site
 tests/                                                              end-to-end and CI checks
 ```
@@ -106,10 +102,6 @@ Security-sensitive defaults:
 ./scripts/repo_hygiene_check.sh
 ./scripts/validate_github_templates.sh
 go test ./...
-
-cd ansible
-ANSIBLE_CONFIG=ansible.cfg ansible-playbook -i inventories/example/hosts.yml playbooks/bootstrap.yml --syntax-check
-ANSIBLE_CONFIG=ansible.cfg ansible-playbook -i inventories/example/hosts.yml playbooks/security.yml --syntax-check
 ```
 
 ## Embedded runtime files

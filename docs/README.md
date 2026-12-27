@@ -8,7 +8,6 @@ New here? Follow the [quick start](../README.md#quick-start). It goes from a cle
 
 - [Your first server](first-server.md): choose a server and a profile, step by step, verify the download, move to another computer, uninstall
 - [Protect the server](first-server.md#protect-the-server): SSH logins, firewall and updates with one command
-- [Host setup with Ansible](../README.ansible.md): goes away in 2.6.0
 - [Command guide](cli.md): servers, users, statistics and diagnostics
 - [Connection profiles](transports.md): when to add a second one, client support
 
@@ -28,6 +27,7 @@ New here? Follow the [quick start](../README.md#quick-start). It goes from a cle
 - [Automatic observation](observation.md): scheduled checks from your computer
 - [Scripts](scripts.md): JSON output and exit status of every command
 - [Security model](security.md): what is open, what is stored, what is blocked
+- [Servers prepared with Ansible](ansible.md): what stays and what to change
 
 ## For developers
 
