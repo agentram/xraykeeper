@@ -115,12 +115,15 @@ func TestDeskTurnsTheMonitoringOnAndOff(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 
-	// Neither a token nor several servers get into a plan, and the messages stay with the terminal.
+	// Neither a token nor several servers get into a plan, and the bot and the rights of the phone stay with the terminal.
 	for _, request := range []operations.Request{
 		{Action: "monitor.on", Arguments: []string{"main"}, Values: map[string]string{"token-file": "x"}},
 		{Action: "monitor.on", Arguments: []string{"main", f.entry.Name}},
 		{Action: "monitor.off", Values: map[string]string{"all": "true"}},
 		{Action: "monitor.token", Arguments: []string{"main"}},
+		{Action: "monitor.on", Arguments: []string{"main"}, Values: map[string]string{"remote": "true"}},
+		{Action: "monitor.on", Arguments: []string{"main"}, Values: map[string]string{"links": "true"}},
+		{Action: "monitor.mute", Values: map[string]string{"all": "true", "for": "2h"}},
 	} {
 		if _, _, err := deskAction(t, f, request); !errors.Is(err, operations.ErrInvalid) {
 			t.Errorf("%+v: %v", request, err)
@@ -130,5 +133,41 @@ func TestDeskTurnsTheMonitoringOnAndOff(t *testing.T) {
 	i := slices.IndexFunc(control.Catalog(), func(a operations.Action) bool { return a.ID == "monitor.on" })
 	if i < 0 || len(control.Catalog()[i].Fields) != 0 {
 		t.Fatalf("catalog %d", i)
+	}
+}
+
+func TestDeskTestsAndSilencesTheMessages(t *testing.T) {
+	f, look := monitorFixture(t)
+	var sent []string
+	previous := f.exec
+	f.exec = func(server, cmd string) (string, bool) {
+		if strings.Contains(cmd, monitor.MuteFile) && !strings.Contains(cmd, "INSTALLED=") {
+			sent = append(sent, cmd)
+		}
+		return previous(server, cmd)
+	}
+	do := func(action string, values map[string]string) error {
+		t.Helper()
+		_, _, err := deskAction(t, f, operations.Request{Action: action, Arguments: []string{"main"}, Values: values})
+		return err
+	}
+	if err := do("monitor.mute", map[string]string{"for": "2h"}); errtext.Code(err) != codeMonitorOff || len(sent) != 0 {
+		t.Fatalf("%v, sent %q", err, sent)
+	}
+	if err := do("monitor.on", nil); err != nil {
+		t.Fatal(err)
+	}
+	*look = monitorState(t, time.Now())
+	if err := do("monitor.test", nil); errtext.Code(err) != codeMonitorNoBot {
+		t.Fatal(err)
+	}
+	if err := errors.Join(do("monitor.mute", map[string]string{"for": "2h"}), do("monitor.mute", map[string]string{"end": "true"})); err != nil {
+		t.Fatal(err)
+	}
+	if len(sent) != 2 || !strings.Contains(sent[0], "+7200 seconds") || !strings.Contains(sent[1], "rm -f") {
+		t.Fatalf("sent %q", sent)
+	}
+	if err := do("monitor.mute", map[string]string{"for": "8d"}); err == nil || len(sent) != 2 {
+		t.Fatalf("%v, sent %q", err, sent)
 	}
 }

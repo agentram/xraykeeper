@@ -38,7 +38,7 @@ var deskTitles = map[string]string{
 	"server.backend.attach": "Add backend", "server.backend.detach": "Remove backend", "server.backend.list": "Backend pool",
 	"server.monitor.up": "Enable server monitoring", "server.monitor.down": "Stop server monitoring", "server.monitor.status": "Monitoring status", "server.monitor.telegram-setup": "Set up Telegram alerts",
 	"deploy": "Apply server configuration", "restart": "Restart services", "update": "Check for updates", "update.apply": "Update servers", "doctor": "Find connection problems", "config.render": "Preview server configuration", "config.validate": "Validate configuration", "stats": "Traffic totals", "stats.user": "Daily traffic", "stats.sync": "Refresh traffic",
-	"monitor.status": "Problems found by servers", "monitor.on": "Turn on monitoring", "monitor.off": "Turn off monitoring", "logs": "Logs of all servers",
+	"monitor.status": "Problems found by servers", "monitor.on": "Turn on monitoring", "monitor.off": "Turn off monitoring", "monitor.test": "Send a test message", "monitor.mute": "Keep messages back", "logs": "Logs of all servers",
 	"observe.status": "Check history", "observe.run": "Start continuous checks", "observe.install": "Install diagnostic tool", "observe.tool-set": "Choose diagnostic tool", "observe.policy.add": "Add custom checks", "observe.policy.pause": "Pause custom checks", "observe.policy.rm": "Remove custom checks", "observe.once": "Run custom checks", "observe.diagnose": "Run advanced diagnostics", "version": "Application version",
 }
 
@@ -57,16 +57,15 @@ func secretField(name string) bool {
 // terminalOnly reports commands that are not operations of the Desk. A copy of the workspace needs a
 // password, which must not get into a plan, and an import replaces the workspace under the worker. An
 // adopted server is reviewed before it is saved, and a plan has no place for what the server answered.
-// The commands of `monitor` that send messages or change the bot need the token or a chat, which must not get into
-// a plan either. `user extend` and `user quota-period` start the operations for several people themselves.
+// The command that changes the bot of `monitor` needs its token, which must not get into a plan either. `user extend` and `user quota-period` start the operations for several people themselves.
 func terminalOnly(cmd *cobra.Command) bool {
 	return cmd.Name() == "machine" || cmd.Name() == "adopt" || cmd.Name() == "setup" || cmd.Name() == "links" || cmd.Name() == "extend" || cmd.Name() == "quota-period" && cmd.Parent().Name() == "user" || cmd.HasParent() && cmd.Parent().Name() == "workspace" ||
-		cmd.HasParent() && cmd.Parent().Name() == "monitor" && cmd.Parent().Parent() == cmd.Root() && !slices.Contains([]string{"status", "on", "off"}, cmd.Name())
+		cmd.HasParent() && cmd.Parent().Name() == "monitor" && cmd.Parent().Parent() == cmd.Root() && !slices.Contains([]string{"status", "on", "off", "test", "mute"}, cmd.Name())
 }
 
 // deskOnly are operations of the Desk that a terminal does without one: there they ask for a bot, take several
 // servers and lock one after another.
-var deskOnly = map[string]bool{"monitor.on": true, "monitor.off": true}
+var deskOnly = map[string]bool{"monitor.on": true, "monitor.off": true, "monitor.test": true, "monitor.mute": true}
 
 // commandCatalog is also checked against the complete Cobra command tree.
 func commandCatalog(root *cobra.Command) []operations.Action {

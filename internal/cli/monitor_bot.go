@@ -376,6 +376,7 @@ func (a *App) monitorTestCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&all, "all", false, "Every server in use")
+	markFlag(cmd, "all", terminalFlag)
 	return cmd
 }
 
@@ -417,6 +418,7 @@ of the time is sent then; one that began and ended in between is not.`,
 		},
 	}
 	cmd.Flags().BoolVar(&all, "all", false, "Every server in use")
+	markFlag(cmd, "all", terminalFlag)
 	cmd.Flags().StringVar(&long, "for", "", "How long, for example 30m, 2h or 3d; 7 days at most")
 	cmd.Flags().BoolVar(&end, "end", false, "End the silence now")
 	return cmd
