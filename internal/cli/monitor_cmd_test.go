@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -46,7 +47,7 @@ func monitorState(t *testing.T, saved time.Time, problems ...monitor.Problem) st
 	if err != nil {
 		t.Fatal(err)
 	}
-	return "SYSTEMD=1\nDEPLOYED=1\nSERVICE=active\nTIMER=active\nINSTALLED=older\nOLD=\nSTATE=" + string(raw) + "\n"
+	return "SYSTEMD=1\nDEPLOYED=1\nSERVICE=active\nTIMER=active\nINSTALLED=older\nOLD=\nSTATE=" + base64.StdEncoding.EncodeToString(raw) + "\n"
 }
 
 func TestMonitorOnKeepsItsLimitsAndOffForgetsThem(t *testing.T) {

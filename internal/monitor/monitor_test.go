@@ -288,6 +288,36 @@ func TestWatcherReadsTheSystem(t *testing.T) {
 	}
 }
 
+// A service that starts again while the timer is broken must not say that all is well.
+func TestRestartKeepsTheProblemOfOldFacts(t *testing.T) {
+	run := t.TempDir()
+	limits, _ := NewLimits(nil)
+	now := start
+	w := Watcher{Engine: Engine{Limits: limits, State: State{Problems: []Problem{{ID: "facts", Level: Warning, Started: start.Add(-time.Hour)}}}}, Logger: slog.New(slog.DiscardHandler),
+		FactsPath: filepath.Join(run, "facts.json"), StatePath: []string{filepath.Join(run, "state.json")}, Proc: run, Disks: []string{run}, Now: func() time.Time { return now }}
+	if err := WriteFacts(w.FactsPath, Facts{At: start.Add(-time.Hour), Installed: true}); err != nil {
+		t.Fatal(err)
+	}
+	for range 4 {
+		now = now.Add(Every)
+		w.Round(context.Background())
+	}
+	if !slices.Contains(w.Engine.Open(), "facts") {
+		t.Fatal("the problem ended although the timer still writes nothing")
+	}
+}
+
+func TestBackendsEndWithoutHAProxy(t *testing.T) {
+	s := newServer(t, nil)
+	s.in.Facts.Containers = append(s.in.Facts.Containers, Container{Service: "haproxy"})
+	s.in.Facts.Backends = &Backends{All: 2}
+	s.want(3, "3m0s started backends critical")
+	s.in.Facts.Backends = nil // the agent did not say
+	s.want(3)
+	s.in.Facts.Containers = s.in.Facts.Containers[:2]
+	s.want(2, "8m0s ended backends critical")
+}
+
 func TestCollect(t *testing.T) {
 	dir, proc := t.TempDir(), t.TempDir()
 	const token = "secret-token"
@@ -321,16 +351,18 @@ func TestCollect(t *testing.T) {
 	inspect := func(status string, restarts int, started time.Time) map[string]any {
 		return map[string]any{"RestartCount": restarts, "State": map[string]any{"Status": status, "StartedAt": started}}
 	}
+	agentRuns := "running"
 	docker := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		entry := func(id string) map[string]any {
 			return map[string]any{"Id": id, "Labels": map[string]string{"com.docker.compose.service": id}}
 		}
 		answers := map[string]any{
-			"/containers/json":           []any{entry("xray"), entry("haproxy"), entry("grafana")},
-			"/containers/xray/json":      inspect("running", 4, start.Add(-10*time.Second)),
-			"/containers/haproxy/json":   inspect("running", 4, start.Add(-time.Hour)),
-			"/containers/grafana/json":   inspect("exited", 0, start),
-			"/containers/forbidden/json": nil,
+			"/containers/json":                  []any{entry("xray"), entry("haproxy"), entry("grafana"), entry("xraykeeper-agent")},
+			"/containers/xray/json":             inspect("running", 4, start.Add(-10*time.Second)),
+			"/containers/haproxy/json":          inspect("running", 4, start.Add(-time.Hour)),
+			"/containers/grafana/json":          inspect("exited", 0, start),
+			"/containers/xraykeeper-agent/json": inspect(agentRuns, 0, start.Add(-time.Hour)),
+			"/containers/forbidden/json":        nil,
 		}
 		_ = json.NewEncoder(w).Encode(answers[r.URL.Path])
 	}), ReadHeaderTimeout: time.Second}
@@ -338,7 +370,7 @@ func TestCollect(t *testing.T) {
 	defer docker.Close()
 	for name, text := range map[string]string{
 		filepath.Join(dir, ".env"):                                  "XRAYKEEPER_AGENT_HOST_PORT=" + port + "\nXRAYKEEPER_AGENT_TOKEN=" + token + "\n",
-		filepath.Join(dir, "docker-compose.yml"):                    "services:\n  xray:\n    image: x\n    ports:\n  # note\n  haproxy:\n    image: x\n  xraykeeper-agent:\n    image: x\nvolumes:\n  data:\n",
+		filepath.Join(dir, "docker-compose.yml"):                    "services:\n  xray:\n    image: x\n    ports:\n  # note\n  haproxy:\n    image: x\n  xraykeeper-agent:\n    image: x\n  xraykeeper-web:\n    image: x\nvolumes:\n  data:\n",
 		filepath.Join(dir, "xray/config.json"):                      `{"inbounds":[{"tag":"api"},{"streamSettings":{"realitySettings":{"target":"example.com:443","privateKey":"key"}}}]}`,
 		filepath.Join(proc, "sys/net/netfilter/nf_conntrack_count"): "7\n",
 		filepath.Join(proc, "sys/net/netfilter/nf_conntrack_max"):   "100\n",
@@ -353,11 +385,16 @@ func TestCollect(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := `{"at":"2027-01-10T12:00:00Z","installed":true,"docker_works":true,` +
-		`"containers":[{"service":"haproxy"},{"service":"xray","problem":"keeps restarting"},{"service":"xraykeeper-agent","problem":"is missing"}],` +
+		`"containers":[{"service":"haproxy"},{"service":"xray","problem":"keeps restarting"},{"service":"xraykeeper-agent"},{"service":"xraykeeper-web","problem":"is missing"}],` +
 		`"agent":{"answers":true,"xray_answers":true},"traffic":{"allowance_bytes":1000000000000,"used_bytes":500000000000},` +
 		`"backends":{"usable":1,"all":3},"connections":{"count":7,"limit":100},"target":"example.com:443"}`
 	if string(raw) != want {
 		t.Fatalf("facts\n%s\nwant\n%s", raw, want)
+	}
+	// While the agent is stopped, another program could listen on its port and must not get the token.
+	agentRuns = "exited"
+	if facts := collector.Collect(context.Background()); facts.Agent == nil || facts.Agent.Answers || facts.Traffic != nil || facts.Backends != nil {
+		t.Fatalf("a program on the port of a stopped agent was asked: %+v", facts)
 	}
 	collector.Dir = filepath.Join(dir, "gone")
 	if facts := collector.Collect(context.Background()); facts.Installed || facts.Agent != nil {

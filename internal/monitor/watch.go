@@ -80,6 +80,7 @@ func (w *Watcher) readFacts(now time.Time) {
 	if w.facts == nil {
 		// Facts from before the start of this service can be old already.
 		if age := now.Sub(facts.At); age >= w.Engine.Limits.Time("facts") {
+			w.factsSeen = now.Add(-age)
 			return
 		}
 	}
