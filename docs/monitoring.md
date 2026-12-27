@@ -127,19 +127,30 @@ matters. If it is gone, a new one comes within an hour, or at once with `monitor
 - What a person stopped stays stopped. Nothing is restarted during a deploy, an update, a return to a backup or an
   installation of packages.
 - `xraykeeper-agent` has to work for the links; the restarts work without it.
+- When the settings of this computer and of the server differ, the bot sends no plain link and asks for a deploy.
 - The link is the subscription when this computer knows its address and the server delivers it. Otherwise it is the plain
   link, and the message says so. Copying the subscriptions to the server renews the addresses there.
 
 **What you risk.** Whoever has your open Telegram can press the buttons: lock the phone and turn on two-step verification
-in Telegram. Somebody with only the token of the bot cannot give orders, because every server signs its buttons with a key
-of its own, but can read what is pressed and write as the bot.
+in Telegram. Somebody with only the token of the bot cannot press or make buttons, because every server signs them with a
+key of its own, but can read what is pressed and write as the bot.
 
 **What Telegram sees.** With `--links`, the names of the people and the links that you ask for pass through Telegram, which
-can read messages of bots. The message with a link is deleted after 10 minutes; what the phone or Telegram kept
-is not. The link itself goes on working. `xraykeeper user new-link` ends one that got into wrong hands.
+can read messages of bots. The message with a link is deleted after 10 minutes, and before the bot is changed or the
+monitoring is removed. When Telegram cannot be reached at that moment, the command says that a link stays. What the phone or
+Telegram kept is not deleted. The link itself goes on working. `xraykeeper user new-link` ends one that got into wrong hands.
 
-**When the phone or the token is lost:** get a new token from @BotFather, turn the buttons off with
-`monitor on --all --no-remote`, connect the new bot with `monitor token --all`, and turn them on again.
+**When the phone is lost:** end its session in Telegram on another device (Settings, Devices), then turn the buttons off
+with `monitor on --all --no-remote`. The bot and its token stay good.
+
+**When the token got into wrong hands:** get a new one from @BotFather, which ends the old one, turn the buttons off with
+`monitor on --all --no-remote`, connect the bot with `monitor token --all`, and turn them on again. Until then press
+nothing that you did not ask for: somebody with the token can put the real "Yes" button of a server below another text.
+
+**With two computers** that manage the same servers, `monitor on` and `monitor off` count as a change like a deploy: the
+other computer stops until it has the present workspace. A deploy never turns on buttons that are off on the server.
+
+`monitor status` says when presses do not arrive, for example because another program uses the bot.
 
 The buttons need a server that runs and reaches Telegram. When it does not, the web panel of your provider restarts it from
 the phone too.
