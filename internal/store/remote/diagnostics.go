@@ -435,6 +435,27 @@ func (s *Store) ListConnectionMetricSnapshots(ctx context.Context, since time.Ti
 	return out, nil
 }
 
+// SourceNetworks counts for each email the networks of the last 24 hours, in one query for all of them.
+func (s *Store) SourceNetworks(ctx context.Context, now time.Time) (map[string]int, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT email, COUNT(DISTINCT source_bucket) FROM connection_source_hourly WHERE window_start >= ? GROUP BY email
+	`, now.UTC().Add(-24*time.Hour).Truncate(time.Hour).Format(time.RFC3339))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]int{}
+	for rows.Next() {
+		var email string
+		var count int
+		if err := rows.Scan(&email, &count); err != nil {
+			return nil, err
+		}
+		out[email] = count
+	}
+	return out, rows.Err()
+}
+
 // UserTrafficBetween returns per-user traffic aggregated from hourly rows for [since, until).
 func (s *Store) UserTrafficBetween(ctx context.Context, email string, since time.Time, until time.Time) (model.UserTraffic, error) {
 	var out model.UserTraffic
