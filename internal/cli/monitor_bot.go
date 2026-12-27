@@ -414,7 +414,13 @@ is only for these servers, and --shared takes them back to the bot for all. Mess
 				return nil
 			}
 			var bot *local.MonitorBot
-			if !shared {
+			if shared {
+				if all, err := a.monitorBot(local.MonitorSettings{}); err != nil {
+					return err
+				} else if all == nil {
+					return &detailedError{code: codeMonitorNoBot, detail: errors.New("there is no bot for all servers, so nothing was changed; connect one with `xraykeeper monitor token --all`")}
+				}
+			} else {
 				if options.tokenFile == "" && !canAsk() {
 					return usagef("add --token-file: nobody can type the token here, because this is not a terminal")
 				}
@@ -437,9 +443,6 @@ is only for these servers, and --shared takes them back to the bot for all. Mess
 					}
 				})
 				if err != nil {
-					return err
-				}
-				if err := a.needMonitor(srv, true); err != nil { // --shared without a bot for all
 					return err
 				}
 				return a.testMonitor(srv)

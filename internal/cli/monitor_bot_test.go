@@ -135,6 +135,20 @@ func TestMonitorOnConnectsTheBotOnce(t *testing.T) {
 	if shared, own := bots(t, f, f.main.ID); shared.Token != botToken || own == nil || own.Token != otherToken {
 		t.Fatalf("%+v %+v", shared, own)
 	}
+	// Without a bot for all servers, --shared would leave this one without messages.
+	both, _ := f.app.store.MonitorSettings(t.Context(), local.AllServers)
+	if err := f.app.saveSharedBot(nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.run(t, "monitor", "token", "main", "--shared"); errtext.Code(err) != codeMonitorNoBot {
+		t.Fatalf("err = %v", err)
+	}
+	if _, own := bots(t, f, f.main.ID); own == nil {
+		t.Fatal("the bot of the server is gone")
+	}
+	if err := f.app.saveSharedBot(both.Bot); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := f.run(t, "monitor", "token", "main", "--shared"); err != nil {
 		t.Fatal(err)
 	}

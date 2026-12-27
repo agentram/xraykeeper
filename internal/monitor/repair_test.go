@@ -292,6 +292,14 @@ func TestRepairsBecomeEventsOnce(t *testing.T) {
 	if got := texts(first, second, third); len(got) != 1 || !strings.HasSuffix(got[0], "That was 3 times in 6 h, so it waits now before it tries again") {
 		t.Fatalf("%q", got)
 	}
+	running := Repair{At: start.Add(-time.Minute), Service: serviceHAProxy, Result: Repairing}
+	if got := texts(running); len(got) != 0 {
+		t.Fatalf("a restart that goes on is a failure: %q", got)
+	}
+	running.At = start.Add(-repairAtMost)
+	if got := texts(running); len(got) != 1 || !strings.Contains(got[0], "the restart failed") {
+		t.Fatalf("a restart without an end: %q", got)
+	}
 	left := Repair{At: start, Service: serviceDocker, Result: LeftAlone, Reason: ReasonStopped}
 	texts(left)
 	left.At = start.Add(repairGap)

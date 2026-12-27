@@ -208,6 +208,8 @@ func (e *Engine) judge(now time.Time, r Result) *Event {
 // Repairs takes what root wrote and returns what is new in it.
 func (e *Engine) Repairs(now time.Time, repairs []Repair) []Event {
 	var events []Event
+	// Its end comes in a moment. One that has no end after the time of its unit did not work.
+	repairs = slices.DeleteFunc(slices.Clone(repairs), func(r Repair) bool { return r.Result == Repairing && now.Sub(r.At) < repairAtMost })
 	for _, repair := range repairs {
 		known := slices.ContainsFunc(e.State.Repairs, func(r Repair) bool {
 			// Being left alone is written again and again; its reason is the news.

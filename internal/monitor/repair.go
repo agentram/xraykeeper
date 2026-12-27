@@ -33,6 +33,7 @@ const (
 	repairGap      = 10 * time.Minute
 	repairsKept    = 24 * time.Hour
 	requestAge     = 2 * time.Minute
+	repairAtMost   = 4 * time.Minute // a minute more than its unit has, see internal/deploy
 	savedLogLines  = 2000
 	savedLogBytes  = 1 << 20
 	savedLogTimes  = 10
@@ -46,7 +47,9 @@ const (
 const (
 	Repaired     = "repaired"
 	RepairFailed = "failed"
-	LeftAlone    = "left"
+	// Repairing is written before the restart, so that it counts also when the server crashes in it.
+	Repairing = "running"
+	LeftAlone = "left"
 
 	ReasonStopped = "stopped" // a person stopped it or turned it off
 	ReasonNoRoom  = "disk"
@@ -77,7 +80,7 @@ func (r Repair) Text(times int) string {
 		return name + " is not started again, because the disk is full"
 	case r.Result == LeftAlone:
 		return name + " runs but does not answer; the server does not restart it, because that can end all connections"
-	case r.Result == RepairFailed:
+	case r.Result == RepairFailed || r.Result == Repairing:
 		text = name + " did not answer, and the restart failed"
 	case r.LogSaved:
 		text += " and kept the last lines of its log"
@@ -198,7 +201,7 @@ func (r Repairer) Run(ctx context.Context) error {
 		}
 		// It counts before it happens, so a crash cannot get around the limits.
 		before := repairs
-		repairs = append(slices.Clone(before), Repair{At: r.Now().UTC(), Service: service, Result: RepairFailed})
+		repairs = append(slices.Clone(before), Repair{At: r.Now().UTC(), Service: service, Result: Repairing})
 		if err := writeJSON(r.RepairsPath, repairs, 0o640); err != nil {
 			return errors.Join(failed, err)
 		}

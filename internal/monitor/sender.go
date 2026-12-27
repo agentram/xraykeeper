@@ -100,10 +100,16 @@ func (s *Sender) collect(state *State, events []Event, now time.Time) {
 			s.add(state, Note{Text: s.withNext(p.Text, p)})
 		}
 	}
-	if text := state.People.String(); text != "" && !muted && now.Sub(state.PeopleTold) >= remindEvery {
+	if text := state.People.String(); text != "" && !muted && due(state.PeopleTold, now) {
 		state.PeopleTold = now.UTC()
 		s.add(state, Note{Text: s.withNext(text, Problem{Next: "xraykeeper user list --server <server>"}), Silent: true})
 	}
+}
+
+// due reports whether something that people heard at a time can be said again. A time in the future comes from a
+// clock that was wrong, and would keep the server silent until then.
+func due(told, now time.Time) bool {
+	return now.Sub(told) >= remindEvery || told.After(now.Add(Every))
 }
 
 func (s *Sender) add(state *State, note Note) {
@@ -154,7 +160,7 @@ func (s *Sender) message(state *State, now time.Time) (text string, silent bool,
 		return true
 	}
 	remind := slices.ContainsFunc(state.Problems, func(p Problem) bool {
-		return !p.Told.IsZero() && !p.Hidden && now.Sub(p.Told) >= remindEvery
+		return !p.Told.IsZero() && !p.Hidden && due(p.Told, now)
 	})
 	var ids []string
 	for _, p := range state.Problems {
@@ -225,6 +231,8 @@ func (s *Sender) send(ctx context.Context, state *State, now time.Time) {
 		d.FailingSince, d.Reason = now.UTC(), SendNoWay
 	case !date.IsZero() && d.Reason == SendNoWay:
 		d.FailingSince, d.Reason = time.Time{}, ""
+	case !date.IsZero() && d.Reason == SendOtherError && due(d.FailingSince, now):
+		d.FailingSince, d.Reason = time.Time{}, "" // it was about one text, and that one is gone
 	}
 }
 
@@ -246,14 +254,16 @@ func (s *Sender) failed(d *Delivery, now time.Time, err error) {
 // SendReason sorts the error of a message.
 func SendReason(err error) string {
 	var refused *TelegramError
+	if !errors.As(err, &refused) || refused.Code >= http.StatusInternalServerError {
+		return SendNoWay // it can be over in a minute
+	}
+	text := strings.ToLower(refused.Text)
 	switch {
-	case !errors.As(err, &refused):
-		return SendNoWay
 	case refused.Code == http.StatusUnauthorized || refused.Code == http.StatusNotFound:
 		return SendBadToken
 	case refused.Code == http.StatusTooManyRequests:
 		return SendTooMany
-	case refused.Code == http.StatusForbidden || refused.Code == http.StatusBadRequest && strings.Contains(refused.Text, "chat"):
+	case refused.Code == http.StatusForbidden || refused.Code == http.StatusBadRequest && (strings.Contains(text, "chat") || strings.Contains(text, "peer_id")):
 		return SendBadChat
 	}
 	return SendOtherError

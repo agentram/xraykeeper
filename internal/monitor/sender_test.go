@@ -208,6 +208,9 @@ func TestTelegramSaysNo(t *testing.T) {
 		`{"ok":false,"error_code":403,"description":"Forbidden: bot was blocked by the user"}`:    SendBadChat,
 		`{"ok":false,"error_code":400,"description":"Bad Request: chat not found"}`:               SendBadChat,
 		`{"ok":false,"error_code":400,"description":"Bad Request: something about this message"}`: SendOtherError,
+		`{"ok":false,"error_code":400,"description":"Bad Request: PEER_ID_INVALID"}`:              SendBadChat,
+		`{"ok":false,"error_code":400,"description":"Bad Request: CHAT_WRITE_FORBIDDEN"}`:         SendBadChat,
+		`{"ok":false,"error_code":502,"description":"Bad Gateway"}`:                               SendNoWay,
 		`<html>the page of a hotel</html>`:                                                        SendNoWay,
 	} {
 		s.telegram.refuse = refuse
@@ -215,6 +218,32 @@ func TestTelegramSaysNo(t *testing.T) {
 			t.Errorf("%s: %+v", refuse, got)
 		}
 	}
+}
+
+func TestMessageWaitsWhileTelegramIsBroken(t *testing.T) {
+	s := newWatched(t)
+	s.telegram.refuse = `{"ok":false,"error_code":500,"description":"Internal Server Error"}`
+	s.facts.Agent.XrayAnswers = false
+	s.rounds(10)
+	s.telegram.refuse = ""
+	s.rounds(15)
+	s.want("main: Xray does not answer. Next: xraykeeper server logs main --service xray")
+}
+
+// The clock was a month ahead when people heard about the problem, and is right again after a restart.
+func TestReminderAfterAWrongClock(t *testing.T) {
+	s := newWatched(t)
+	s.facts.Agent.XrayAnswers = false
+	s.rounds(4)
+	s.telegram.got = nil
+	s.w.Engine.State.Problems[0].Told = s.now.Add(30 * 24 * time.Hour)
+	s.rounds(1)
+	if len(s.telegram.got) != 1 || !strings.Contains(s.telegram.got[0], "still open") {
+		t.Fatalf("%q", s.telegram.got)
+	}
+	s.telegram.got = nil
+	s.rounds(60)
+	s.want()
 }
 
 // The state goes to memory when the disk is full, and what waits goes out with the new token.
