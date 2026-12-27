@@ -106,7 +106,7 @@ func exitStatus(err error) int {
 		"IDENTITY_CONFLICT", "USER_ASSIGNMENT_CONFLICT", "PERSON_WITHOUT_SERVER", "GROUP_EXISTS", "GROUP_SERVER_IS_BACKEND", "USER_NOT_IN_GROUP", "NO_ENABLED_SERVERS",
 		"DELIVERY_UNAVAILABLE", "DELIVERY_HELD", "DELIVERY_HOST_ACTIVE", "HA_BACKENDS_REQUIRED", "HA_BACKENDS_INCOMPATIBLE",
 		codeMonitorOldStack, codeMonitorNoSystemd, codeMonitorNotDeployed, codeMonitorOn, linkNotSaved,
-		codeMonitorOff, codeMonitorTokenInvalid, codeMonitorBotInUse, codeMonitorNoTelegram, codeMonitorNoChat, codeMonitorNoBot:
+		codeMonitorOff, codeMonitorTokenInvalid, codeMonitorBotInUse, codeMonitorNoTelegram, codeMonitorNoChat, codeMonitorNoBot, codeMonitorButtonsOn, codeMonitorNotPrivate:
 		return exitConflict
 	default:
 		if strings.HasPrefix(code, "SSH_") {

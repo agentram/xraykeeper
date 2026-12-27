@@ -1,10 +1,13 @@
 package cli
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -18,6 +21,7 @@ import (
 	"xraykeeper/internal/monitor"
 	"xraykeeper/internal/ssh"
 	"xraykeeper/internal/store/local"
+	"xraykeeper/internal/subscription"
 )
 
 const (
@@ -50,6 +54,7 @@ Telegram bot it sends a message when a problem begins and when it is over.`,
 
 func (a *App) monitorOnCmd() *cobra.Command {
 	var all, repair, noRepair bool
+	var buttons buttonOptions
 	var set []string
 	var heartbeat string
 	var bot botOptions
@@ -63,6 +68,9 @@ without a token the server only looks. The bot is for all servers.
 
 The server also restarts a service of XrayKeeper that runs but does not answer, three times in six hours at
 most. It never restarts itself. --no-repair turns that off, --repair turns it on again.
+
+--remote puts buttons into your chat with the bot that restart the VPN or the server. With --links they also send
+the link of a person, so names and links pass through Telegram. Both are off by default.
 
 Running it again repairs the monitoring and keeps its settings. --set changes a limit, for example --set disk=20
 or --set xray-for=5m; --set disk=default takes the change back. The limits are:
@@ -93,9 +101,13 @@ or --set xray-for=5m; --set disk=default takes the change back. The limits are:
 			if beat && heartbeat != "" && len(servers) > 1 {
 				return usagef("every server needs an address of its own for the signs of life; turn them on one after another")
 			}
+			if err := buttons.check(); err != nil {
+				return err
+			}
 			plain := len(set) == 0 && !repair && !noRepair && !beat
-			return a.monitorOnServers(servers, bot, plain, func(settings *local.MonitorSettings) {
+			return a.monitorOnServers(servers, bot, plain, buttons, func(settings *local.MonitorSettings) {
 				changeLimits(settings, changes)
+				buttons.change(settings)
 				if repair || noRepair {
 					settings.NoRepair = noRepair
 				}
@@ -111,8 +123,34 @@ or --set xray-for=5m; --set disk=default takes the change back. The limits are:
 	cmd.MarkFlagsMutuallyExclusive("repair", "no-repair")
 	cmd.Flags().StringVar(&heartbeat, "heartbeat", "", "Address (https) that gets a sign of life every 5 minutes while Xray answers; none turns it off")
 	bot.register(cmd)
+	buttons.register(cmd)
 	cmd.Flags().StringArrayVar(&set, "set", nil, "Change a limit: <limit>=<value>; can be repeated")
 	return cmd
+}
+
+// buttonOptions are the flags about orders from the chat.
+type buttonOptions struct{ remote, noRemote, links, noLinks bool }
+
+func (o *buttonOptions) register(cmd *cobra.Command) {
+	cmd.Flags().BoolVar(&o.remote, "remote", false, "Buttons in the chat that restart the VPN or the server")
+	cmd.Flags().BoolVar(&o.noRemote, "no-remote", false, "No buttons in the chat (the default), after --remote")
+	cmd.Flags().BoolVar(&o.links, "links", false, "With --remote: a button that sends the link and QR code of a person")
+	cmd.Flags().BoolVar(&o.noLinks, "no-links", false, "No links through the chat (the default), after --links")
+}
+
+func (o buttonOptions) check() error {
+	switch {
+	case o.remote && o.noRemote, o.links && o.noLinks:
+		return usagef("a button cannot be turned on and off at once")
+	case o.links && !o.remote:
+		return usagef("--links needs --remote")
+	}
+	return nil
+}
+
+func (o buttonOptions) change(settings *local.MonitorSettings) {
+	settings.Remote = (settings.Remote || o.remote) && !o.noRemote
+	settings.Links = settings.Remote && (settings.Links || o.links) && !o.noLinks
 }
 
 func (a *App) monitorOffCmd() *cobra.Command {
@@ -290,7 +328,7 @@ func changeLimits(settings *local.MonitorSettings, changes map[string]string) {
 
 // monitorOnServers asks for the bot when there is none, and installs the monitoring. Without a way to Telegram the
 // servers still look and repair, and the command fails.
-func (a *App) monitorOnServers(servers []model.Server, options botOptions, plain bool, change func(*local.MonitorSettings)) error {
+func (a *App) monitorOnServers(servers []model.Server, options botOptions, plain bool, buttons buttonOptions, change func(*local.MonitorSettings)) error {
 	shared, err := a.store.MonitorSettings(a.ctx, local.AllServers)
 	if err != nil {
 		return err
@@ -340,6 +378,14 @@ func (a *App) monitorOnServers(servers []model.Server, options botOptions, plain
 			}
 		}
 	}
+	if noMessages != nil && buttons.remote { // the rest is worth having
+		given := change
+		change = func(settings *local.MonitorSettings) { given(settings); settings.Remote, settings.Links = false, false }
+	}
+	if noMessages == nil && !a.dryRun && options.tokenFile == "" && buttons == (buttonOptions{}) && a.wantsButtons(servers, first, connected) {
+		given := change
+		change = func(settings *local.MonitorSettings) { given(settings); settings.Remote = true }
+	}
 	err = a.eachServer(servers, func(srv model.Server) error {
 		if err := a.monitorOn(srv, change); err != nil || a.dryRun || !first[srv.ID] && !connected {
 			return err
@@ -356,6 +402,22 @@ func (a *App) monitorOnServers(servers []model.Server, options botOptions, plain
 		return partialError{&detailedError{code: errtext.Code(noMessages), detail: fmt.Errorf("the monitoring is on, but without messages: %w; try `xraykeeper monitor token --all` later", noMessages)}}
 	}
 	return err
+}
+
+// wantsButtons offers the buttons once: when the bot is new, or the monitoring of a server is.
+func (a *App) wantsButtons(servers []model.Server, first map[int64]bool, connected bool) bool {
+	if !canAsk() {
+		return false
+	}
+	asked := false
+	for _, srv := range servers {
+		settings, err := a.store.MonitorSettings(a.ctx, srv.ID)
+		if err != nil || a.needButtonChat(srv, settings) != nil {
+			return false
+		}
+		asked = asked || !settings.Remote && (connected || first[srv.ID])
+	}
+	return asked && askYes(a.output(), "Buttons in the chat can restart the VPN or the whole server when you have only your phone. Whoever can open\nyour Telegram can press them too. Turn them on?")
 }
 
 // askHeartbeat asks once for the address of the signs of life.
@@ -418,6 +480,11 @@ func (a *App) monitorOn(srv model.Server, change func(*local.MonitorSettings)) e
 	if _, err := monitor.NewLimits(settings.Limits); err != nil {
 		return usageError{err}
 	}
+	if settings.Remote {
+		if err := a.needButtonChat(srv, settings); err != nil {
+			return err
+		}
+	}
 	if a.dryRun {
 		fmt.Fprintf(a.output(), "%s: would install or renew the monitoring. Nothing was changed.\n", srv.Name)
 		return nil
@@ -442,6 +509,9 @@ func (a *App) monitorOn(srv model.Server, change func(*local.MonitorSettings)) e
 		return err
 	}
 	fmt.Fprintf(a.output(), "%s: the monitoring is on. See the problems with `xraykeeper monitor status %s`.\n", srv.Name, srv.Name)
+	if settings.Remote && !look.Remote {
+		fmt.Fprintf(a.output(), "%s: the message with the buttons comes into the chat within a minute.\n", srv.Name)
+	}
 	return nil
 }
 
@@ -481,7 +551,7 @@ func (a *App) installMonitor(srv model.Server, settings local.MonitorSettings, l
 	if err != nil {
 		return err
 	}
-	config, token := monitor.Config{Label: monitorLabel(srv), Set: settings.Limits, NoRepair: settings.NoRepair, Heartbeat: settings.Heartbeat}, ""
+	config, token := monitor.Config{Label: monitorLabel(srv), Set: settings.Limits, NoRepair: settings.NoRepair, Heartbeat: settings.Heartbeat, Remote: settings.Remote, Links: settings.Links}, ""
 	bot, err := a.monitorBot(settings)
 	if err != nil {
 		return err
@@ -491,15 +561,94 @@ func (a *App) installMonitor(srv model.Server, settings local.MonitorSettings, l
 	} else if look.State != nil && look.State.Messages != nil {
 		return &detailedError{code: codeMonitorNoBot, detail: fmt.Errorf("%[1]s sends messages with a Telegram bot that this computer does not know, and would send no more, so nothing was changed. Give the token of the bot with `xraykeeper monitor on %[1]s --token-file <file>`; for a server without messages run `xraykeeper monitor off %[1]s` first", srv.Name)}
 	}
-	pkg, err := deploy.PackMonitor(program, config, token)
+	pkg, err := deploy.PackMonitor(program, config, token, srv)
 	if err != nil {
 		return err
 	}
 	defer pkg.Remove()
-	if look.Runs && look.Repairs != settings.NoRepair && look.Mark == pkg.Mark {
-		return nil
+	if !look.Runs || look.Repairs == settings.NoRepair || look.Remote != settings.Remote || look.Links != settings.Links || look.Mark != pkg.Mark {
+		if err := deploy.InstallMonitor(a.ctx, a.newRunner("monitor.on"), sshFromServer(srv), pkg); err != nil {
+			return err
+		}
 	}
-	return deploy.InstallMonitor(a.ctx, a.newRunner("monitor.on"), sshFromServer(srv), pkg)
+	a.sendAddresses(srv, settings)
+	return nil
+}
+
+// sendAddresses gives a server with the button for links the present addresses of the subscriptions of its people.
+// Without them the bot sends the plain link and says so, so a problem is only named.
+func (a *App) sendAddresses(srv model.Server, settings local.MonitorSettings) {
+	if a.dryRun || !settings.On || !settings.Links {
+		return
+	}
+	err := func() error {
+		if delivers, err := a.store.SubscriptionDelivery(a.ctx, srv.ID); err != nil || !delivers {
+			return err
+		}
+		addresses, err := a.subscriptionAddresses(srv)
+		if err != nil {
+			return err
+		}
+		dir, err := os.MkdirTemp("", "xraykeeper-addresses-")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(dir)
+		raw, err := json.Marshal(addresses)
+		if err != nil {
+			return err
+		}
+		file := filepath.Join(dir, "addresses.json")
+		if err := os.WriteFile(file, raw, 0o600); err != nil {
+			return err
+		}
+		return deploy.SendAddresses(a.ctx, a.newRunner("monitor.addresses"), sshFromServer(srv), file)
+	}()
+	if err != nil {
+		a.warn(srv.Name, "warning: the button for links does not have the present addresses of subscriptions: %v. Try `xraykeeper monitor on %s`", err, srv.Name)
+	}
+}
+
+// subscriptionAddresses returns the addresses for the people of one server. An empty one is not known here.
+func (a *App) subscriptionAddresses(srv model.Server) (map[string]string, error) {
+	out := map[string]string{}
+	store, err := subscription.Open(a.managedBundleDir())
+	if errors.Is(err, os.ErrNotExist) {
+		return out, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer store.Close()
+	bundles, err := store.Managed()
+	if err != nil {
+		return nil, err
+	}
+	users, err := a.store.ListUsers(a.ctx, srv.ID)
+	if err != nil {
+		return nil, err
+	}
+	for _, user := range users {
+		for _, bundle := range bundles {
+			if bundle.Disabled || !bundle.BelongsTo(user.Username, user.UUID) {
+				continue
+			}
+			key := monitor.PersonKey(user.UUID)
+			token, err := a.store.SubscriptionToken(a.ctx, bundle.ID)
+			if err != nil {
+				return nil, err
+			}
+			if !bundle.TokenFits(token) {
+				out[key] = ""
+				continue
+			}
+			if out[key], err = subscription.URL("https://"+strings.TrimSpace(srv.Domain), bundle.ID, token); err != nil {
+				return nil, err
+			}
+			break
+		}
+	}
+	return out, nil
 }
 
 // monitorLabel names the server in messages, which leave the server: an address or a domain does not.
@@ -552,6 +701,9 @@ type monitorStatus struct {
 	// Repairs says whether the server restarts a service that hangs, and Repaired what it did in the last day.
 	Repairs  bool            `json:"repairs"`
 	Repaired []monitorRepair `json:"repaired,omitempty"`
+	// Remote says whether buttons in the chat restart the VPN and the server, and Links whether they send links.
+	Remote bool `json:"remote"`
+	Links  bool `json:"links"`
 	// People are numbers: blocked by the traffic limit, and with an access that ends within two days.
 	People   *monitor.People `json:"people,omitempty"`
 	Messages monitorMessages `json:"messages"`
@@ -630,7 +782,7 @@ func (row *monitorStatus) fill(name string, look deploy.MonitorLook, on bool) {
 	default:
 		row.State = "works"
 	}
-	row.Repairs = look.Repairs
+	row.Repairs, row.Remote, row.Links = look.Repairs, look.Remote, look.Links
 	if look.State == nil {
 		return
 	}
@@ -704,6 +856,13 @@ func (row monitorStatus) text() string {
 	}
 	if !row.Repairs {
 		fmt.Fprintf(&b, "  A service that hangs is not restarted; `xraykeeper monitor on %s --repair` changes that.\n", row.Server)
+	}
+	if row.Remote {
+		what := "restart the VPN and the server"
+		if row.Links {
+			what += " and send links of people"
+		}
+		fmt.Fprintf(&b, "  Buttons in the chat %s; `xraykeeper monitor on %s --no-remote` turns them off.\n", what, row.Server)
 	}
 	const minute = "2006-01-02 15:04 UTC"
 	switch m := row.Messages; {

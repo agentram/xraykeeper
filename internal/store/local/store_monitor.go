@@ -23,6 +23,9 @@ type MonitorSettings struct {
 	Bot *MonitorBot `json:"bot,omitempty"`
 	// Heartbeat is the address that gets the signs of life of the server.
 	Heartbeat string `json:"heartbeat,omitempty"`
+	// Remote lets buttons in the chat restart the VPN and the server, and Links also send the link of a person.
+	Remote bool `json:"remote,omitempty"`
+	Links  bool `json:"links,omitempty"`
 }
 
 // AllServers is the row with the bot for all servers.

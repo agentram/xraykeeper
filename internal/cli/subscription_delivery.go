@@ -380,6 +380,9 @@ func (a *App) pushConfirmedDelivery() error {
 		if err := a.pushDeliveryArchive(host.Server, archive); err != nil {
 			return fmt.Errorf("copy subscriptions to %s: %w", host.Name, err)
 		}
+		if settings, err := a.store.MonitorSettings(a.ctx, host.ID); err == nil {
+			a.sendAddresses(host.Server, settings)
+		}
 		return nil
 	}
 	for _, host := range reachable {

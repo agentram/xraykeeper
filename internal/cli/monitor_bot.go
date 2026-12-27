@@ -30,6 +30,8 @@ const (
 	codeMonitorNoChat       = "MONITOR_NO_CHAT"
 	codeMonitorNoBot        = "MONITOR_NO_BOT"
 	codeMonitorTestFailed   = "MONITOR_TEST_FAILED"
+	codeMonitorButtonsOn    = "MONITOR_BUTTONS_ON"
+	codeMonitorNotPrivate   = "MONITOR_CHAT_NOT_PRIVATE"
 )
 
 var (
@@ -58,8 +60,14 @@ var askTelegramFrom = func(a *App, srv model.Server, config string) (string, err
 func (a *App) telegram(srv model.Server, token, method string, wait int, result any) error {
 	config := fmt.Sprintf("silent\nconnect-timeout = 5\nmax-time = %d\nurl = \"https://%s/bot%s/%s\"\n", wait+10, monitor.TelegramHost, token, method)
 	if method == "getUpdates" {
-		// No offset and no list of kinds: either would change what another program gets.
-		config += fmt.Sprintf("data = \"timeout=%d\"\n", wait)
+		// No offset: it would take messages away from another program. A list of kinds would change what that one
+		// gets, so only the search for the chat has one, after nobody else was found. Telegram keeps the list, and
+		// a bot that had buttons before gives no messages without it.
+		kinds := ""
+		if result != nil {
+			kinds = "&allowed_updates=%5B%22message%22%5D"
+		}
+		config += fmt.Sprintf("data = \"timeout=%d%s\"\n", wait, kinds)
 	}
 	out, err := askTelegramFrom(a, srv, config)
 	if err == nil {
@@ -202,6 +210,9 @@ func (a *App) connectBot(servers []model.Server, options botOptions, question st
 		if token == "" && options.tokenFile == "" {
 			return nil, nil
 		}
+		if err := a.refuseBotWithButtons(token); err != nil {
+			return nil, err
+		}
 		name, srv := "", model.Server{}
 		err := monitor.CheckToken(token)
 		if err != nil {
@@ -226,6 +237,48 @@ func (a *App) connectBot(servers []model.Server, options botOptions, question st
 		}
 		return bot, nil
 	}
+}
+
+// refuseBotWithButtons stops before the bot is asked for messages while servers ask it for presses: Telegram would
+// give only one of both.
+func (a *App) refuseBotWithButtons(token string) error {
+	servers, err := a.store.ListServers(a.ctx)
+	if err != nil {
+		return err
+	}
+	for _, srv := range servers {
+		settings, err := a.store.MonitorSettings(a.ctx, srv.ID)
+		if err != nil {
+			return err
+		}
+		if !settings.On || !settings.Remote {
+			continue
+		}
+		if bot, err := a.monitorBot(settings); err != nil {
+			return err
+		} else if bot != nil && bot.Token == token {
+			return &detailedError{code: codeMonitorButtonsOn, detail: errors.New("servers get orders through this bot already, so it cannot be connected again; turn the buttons off first with `xraykeeper monitor on --all --no-remote`")}
+		}
+	}
+	return nil
+}
+
+// needButtonChat refuses buttons without a bot, and in a chat that is not one person.
+func (a *App) needButtonChat(srv model.Server, settings local.MonitorSettings) error {
+	bot, err := a.monitorBot(settings)
+	switch {
+	case err != nil:
+		return err
+	case bot == nil:
+		return &detailedError{code: codeMonitorNoBot, detail: fmt.Errorf("buttons need a Telegram bot; connect one with `xraykeeper monitor token --all`, then run `xraykeeper monitor on %s --remote`", srv.Name)}
+	case !monitor.PrivateChat(bot.ChatID):
+		return notPrivate(srv)
+	}
+	return nil
+}
+
+func notPrivate(srv model.Server) error {
+	return &detailedError{code: codeMonitorNotPrivate, detail: fmt.Errorf("buttons work only in the chat of one person with the bot, not in a group; connect such a chat with `xraykeeper monitor token --all`, or turn the buttons off with `xraykeeper monitor on %s --no-remote`", srv.Name)}
 }
 
 func readTokenFile(path string) (string, error) {
@@ -429,6 +482,14 @@ is only for these servers, and --shared takes them back to the bot for all. Mess
 				}
 				if bot == nil {
 					return errors.New("no token; nothing was changed")
+				}
+				for _, srv := range servers {
+					// Before the bot is saved: --all is for these servers too.
+					if settings, err := a.store.MonitorSettings(a.ctx, srv.ID); err != nil {
+						return err
+					} else if settings.Remote && !monitor.PrivateChat(bot.ChatID) {
+						return notPrivate(srv)
+					}
 				}
 			}
 			if all {
