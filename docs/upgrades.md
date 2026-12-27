@@ -162,6 +162,8 @@ stay manual, because both interrupt connections:
 
 - a restart, when `xraykeeper update` or `xraykeeper doctor` says that the host waits for one;
 - Docker packages: `sudo apt-get install --only-upgrade docker-ce docker-ce-cli containerd.io docker-compose-plugin`.
+  With `live-restore`, which `server protect` turns on, containers go on during a patch release of Docker. A larger
+  step can still restart them.
 
 ## Move from OVPN 1.x
 
