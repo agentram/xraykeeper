@@ -3,6 +3,9 @@ package deploy
 import (
 	"bytes"
 	"context"
+	"crypto/ecdh"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -10,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -116,6 +120,15 @@ func (s *systemdServer) monitorPackage(config monitor.Config) MonitorPackage {
 	return s.monitorPackageWith(config, "")
 }
 
+// monitorTestKeys are a private and a public key of REALITY for this run.
+var monitorTestKeys = sync.OnceValue(func() [2]string {
+	key, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		panic(err)
+	}
+	return [2]string{base64.RawURLEncoding.EncodeToString(key.Bytes()), base64.RawURLEncoding.EncodeToString(key.PublicKey().Bytes())}
+})
+
 func (s *systemdServer) monitorPackageWith(config monitor.Config, token string) MonitorPackage {
 	s.t.Helper()
 	program := filepath.Join(s.t.TempDir(), "xraykeeper-monitor")
@@ -124,7 +137,7 @@ func (s *systemdServer) monitorPackageWith(config monitor.Config, token string) 
 	if out, err := build.CombinedOutput(); err != nil {
 		s.t.Fatalf("build: %v: %s", err, out)
 	}
-	pkg, err := PackMonitor(program, config, token, model.Server{Name: "main", Host: "192.0.2.10", RealityPublicKey: "key", RealityShortIDs: "01", RealityServerName: "example.com", RealityPrivateKey: "never"})
+	pkg, err := PackMonitor(program, config, token, model.Server{Name: "main", Host: "192.0.2.10", RealityPublicKey: monitorTestKeys()[1], RealityShortIDs: "01", RealityServerName: "example.com", RealityPrivateKey: "never"})
 	if err != nil {
 		s.t.Fatal(err)
 	}
@@ -169,7 +182,7 @@ systemd-run --quiet --unit six sh -c 'python3 /root/tls.py 6 > /root/six'`)
 		pkg := s.monitorPackage(monitor.Config{Label: "main"})
 		install := func() {
 			t.Helper()
-			if err := InstallMonitor(t.Context(), s, ssh.Config{}, pkg); err != nil {
+			if _, err := InstallMonitor(t.Context(), s, ssh.Config{}, pkg); err != nil {
 				t.Fatal(err)
 			}
 			if look := s.look(); !look.Runs || look.Mark != pkg.Mark || look.State == nil || look.Now.Sub(look.State.Saved) > time.Minute {
@@ -195,7 +208,7 @@ systemctl daemon-reload; systemctl start port; sleep 3`)
 		// The bot: Telegram is closed here, and the service, status and the test message have to say so.
 		s.sh("ip route add blackhole " + monitor.TelegramSpareIP + "; echo 127.0.0.1 " + monitor.TelegramHost + " >> /etc/hosts; systemctl restart systemd-resolved")
 		with := s.monitorPackageWith(monitor.Config{Label: "main", ChatID: "42"}, "12345678:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
-		if err := InstallMonitor(t.Context(), s, ssh.Config{}, with); err != nil {
+		if _, err := InstallMonitor(t.Context(), s, ssh.Config{}, with); err != nil {
 			t.Fatal(err)
 		}
 		if out := s.sh("stat -c '%a %U %G' " + monitor.TokenFile); out != "640 root "+monitorUser+"\n" {
@@ -219,7 +232,7 @@ systemctl daemon-reload; systemctl start port; sleep 3`)
 		s.sh("systemctl stop " + factsTimer + " " + monitorService + "; userdel " + monitorUser + "; rm -rf " + monitorDir)
 		install()
 		for range 2 {
-			if err := RemoveMonitor(t.Context(), s, ssh.Config{}); err != nil {
+			if _, err := RemoveMonitor(t.Context(), s, ssh.Config{}); err != nil {
 				t.Fatal(err)
 			}
 			if look := s.look(); look.Installed() {
@@ -279,13 +292,13 @@ func (s *systemdServer) repairs() []monitor.Repair {
 func TestServerRepairsItself(t *testing.T) {
 	eachSystemd(t, func(t *testing.T, s *systemdServer) {
 		s.startStack()
-		if err := InstallMonitor(t.Context(), s, ssh.Config{}, s.monitorPackage(monitor.Config{Label: "main"})); err != nil {
+		if _, err := InstallMonitor(t.Context(), s, ssh.Config{}, s.monitorPackage(monitor.Config{Label: "main"})); err != nil {
 			t.Fatal(err)
 		}
 		if look := s.look(); !look.Repairs {
 			t.Fatalf("%+v", look)
 		}
-		const idle = "test ! -e " + monitor.RequestFile + " && ! systemctl is-active --quiet " + repairService
+		const idle = "test ! -e " + monitor.RequestFile + " && test \"$(systemctl show -p ActiveState --value " + repairService + ")\" = inactive" // is-active says no while it works
 		time.Sleep(3*time.Minute + 5*time.Second) // a container that just started is left alone
 
 		xray, agent := s.started("xraykeeper-xray"), s.started("xraykeeper-agent")
@@ -356,7 +369,7 @@ systemctl kill -s KILL docker.service; sleep 1; systemctl is-failed docker.servi
 		}
 		s.sh("! systemctl is-active --quiet docker.service")
 
-		if err := InstallMonitor(t.Context(), s, ssh.Config{}, s.monitorPackage(monitor.Config{Label: "main", NoRepair: true})); err != nil {
+		if _, err := InstallMonitor(t.Context(), s, ssh.Config{}, s.monitorPackage(monitor.Config{Label: "main", NoRepair: true})); err != nil {
 			t.Fatal(err)
 		}
 		if look := s.look(); look.Repairs || !look.Runs {

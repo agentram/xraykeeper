@@ -44,8 +44,9 @@ var repairUnits = []string{repairService, repairPath}
 // orderUnits are on a server only while the buttons in the chat are allowed.
 var orderUnits = []string{orderService, orderPath}
 
-// monitorInstallTimeout is for the script after the upload: it starts two units and waits for the first round.
-const monitorInstallTimeout = 90 * time.Second
+// monitorInstallTimeout is for the script after the upload: it cleans the chat, starts
+// two units and waits for the first round.
+const monitorInstallTimeout = 2 * time.Minute
 
 // The hardening that both units share.
 const monitorSandbox = `NoNewPrivileges=yes
@@ -118,7 +119,7 @@ Description=Restart a service of XrayKeeper that hangs
 [Service]
 Type=oneshot
 ExecStart=` + monitorProgram + ` repair
-TimeoutStartSec=3min
+TimeoutStartSec=5min
 Group=` + monitorUser + `
 StateDirectory=` + filepath.Base(monitor.LogsDir) + `
 StateDirectoryMode=0700
@@ -182,7 +183,7 @@ IPAddressAllow=localhost
 `)
 
 // orderUnit has one more right than the repair: the folder of the orders belongs to the service. The time is for
-// two containers.
+// two containers that restart and are started once more.
 func orderUnit(access string) string {
 	return `[Unit]
 Description=Do what somebody ordered in the chat of the XrayKeeper monitor
@@ -190,7 +191,7 @@ Description=Do what somebody ordered in the chat of the XrayKeeper monitor
 [Service]
 Type=oneshot
 ExecStart=` + monitorProgram + ` order
-TimeoutStartSec=4min
+TimeoutStartSec=5min
 Group=` + monitorUser + `
 StateDirectory=` + filepath.Base(monitor.RootDir) + ` ` + filepath.Base(monitor.LogsDir) + `
 StateDirectoryMode=0700
@@ -269,6 +270,14 @@ func monitorFingerprint(files map[string]string) string {
 	return hex.EncodeToString(sum.Sum(nil))
 }
 
+// leaveChat cleans the chat with the present program, token and chat. Telegram is perhaps out of reach.
+const leaveChat = "timeout 20 runuser -u " + monitorUser + " -- " + monitorProgram + " leave 2>/dev/null || true"
+
+// linkLeft reports whether leaveChat found a link and could not delete it.
+func linkLeft(output string) bool {
+	return strings.Contains(output, monitor.LinkInChat) && !strings.Contains(output, monitor.ChatClean)
+}
+
 // installMonitorScript runs as root with the archive as its first argument. The new program must start before
 // it replaces the present one, and the service has to finish a round before the installation counts.
 const installMonitorScript = `set -eu
@@ -288,6 +297,12 @@ install -m 0755 -o root -g root "$tmp/xraykeeper-monitor" ` + monitorProgram + `
 ` + monitorProgram + `.new version >/dev/null
 install -d -m 0750 -o root -g ` + monitorUser + ` ` + monitor.ConfigDir + `
 rm -f ` + monitorMark + `
+# Another bot cannot delete what this one left in the chat, for example a link. A new token is still the same bot.
+chat() { cut -d: -f1 "$1" 2>/dev/null; grep -o '"chat_id":"[^"]*"' "$2"; }
+if [ -e ` + monitor.TokenFile + ` ] && [ "$(chat "$tmp/token" "$tmp/config.json")" != "$(chat ` + monitor.TokenFile + ` ` + monitor.ConfigFile + `)" ]; then
+  systemctl stop ` + monitorService + ` 2>/dev/null || true
+  ` + leaveChat + `
+fi
 mv -f ` + monitorProgram + `.new ` + monitorProgram + `
 install -m 0640 -o root -g ` + monitorUser + ` "$tmp/config.json" ` + monitor.ConfigFile + `
 if [ -e "$tmp/token" ]; then
@@ -349,15 +364,17 @@ if [ -e "$tmp/` + orderPath + `" ]; then
 fi
 install -m 0644 -o root -g root "$tmp/installed" ` + monitorMark
 
-// InstallMonitor installs or renews the monitor. Running it again repairs a half of an installation.
-func InstallMonitor(ctx context.Context, runner Runner, cfg ssh.Config, pkg MonitorPackage) error {
+// InstallMonitor installs or renews the monitor. Running it again repairs a half of an installation. linkInChat says
+// that the bot before this one left a link in its chat.
+func InstallMonitor(ctx context.Context, runner Runner, cfg ssh.Config, pkg MonitorPackage) (linkInChat bool, err error) {
 	ctx, cancel := ssh.TimeoutCtx(ctx, uploadCopyTimeout+monitorInstallTimeout)
 	defer cancel()
 	script := "sudo sh -c " + shellQuote(installMonitorScript) + ` sh "$` + ssh.UploadVar + `"`
-	if _, err := runner.ExecFile(ctx, cfg, pkg.Archive, withRemoteTimeout(monitorInstallTimeout, script)); err != nil {
-		return fmt.Errorf("install the monitor on %s: %w", cfg.Host, err)
+	res, err := runner.ExecFile(ctx, cfg, pkg.Archive, withRemoteTimeout(monitorInstallTimeout, script))
+	if err != nil {
+		return false, fmt.Errorf("install the monitor on %s: %w", cfg.Host, err)
 	}
-	return nil
+	return linkLeft(res.Stdout), nil
 }
 
 // monitorUnitNames lists all units in the order in which they stop: first what starts others.
@@ -371,8 +388,8 @@ if [ -d /run/systemd/system ]; then
     systemctl stop $unit 2>/dev/null || true
   done
 fi
-# What is left in the chat, for example a link, while the token is still here. Telegram is perhaps out of reach.
-if [ -e ` + monitor.TokenFile + ` ]; then timeout 20 runuser -u ` + monitorUser + ` -- ` + monitorProgram + ` leave 2>/dev/null || true; fi
+# What is left in the chat, for example a link, while the token is still here.
+if [ -e ` + monitor.TokenFile + ` ]; then ` + leaveChat + `; fi
 for unit in ` + monitorUnitNames + `; do rm -f ` + unitDir + `/$unit; done
 if [ -d /run/systemd/system ]; then
   systemctl daemon-reload || true
@@ -385,20 +402,22 @@ for left in ` + monitorDir + ` ` + monitor.ConfigDir + ` ` + monitor.StateDir + 
   if [ -e "$left" ]; then echo "$left is still there" >&2; exit 1; fi
 done`
 
-// RemoveMonitor takes the monitor off the server.
-func RemoveMonitor(ctx context.Context, runner Runner, cfg ssh.Config) error {
+// RemoveMonitor takes the monitor off the server. linkInChat says that a link stays in the chat.
+func RemoveMonitor(ctx context.Context, runner Runner, cfg ssh.Config) (linkInChat bool, err error) {
 	ctx, cancel := ssh.TimeoutCtx(ctx, monitorInstallTimeout)
 	defer cancel()
-	if _, err := runner.Exec(ctx, cfg, withRemoteTimeout(monitorInstallTimeout, "sudo sh -c "+shellQuote(removeMonitorScript))); err != nil {
-		return fmt.Errorf("remove the monitor from %s: %w", cfg.Host, err)
+	res, err := runner.Exec(ctx, cfg, withRemoteTimeout(monitorInstallTimeout, "sudo sh -c "+shellQuote(removeMonitorScript)))
+	if err != nil {
+		return false, fmt.Errorf("remove the monitor from %s: %w", cfg.Host, err)
 	}
-	return nil
+	return linkLeft(res.Stdout), nil
 }
 
 // LookAtMonitorCommand prints what is on the server; see ParseMonitorLook. It changes nothing. The state is a
 // file of the service, so it is read with the rights of the service and cannot add lines to the answer.
 func LookAtMonitorCommand() string {
 	script := `if [ -d /run/systemd/system ]; then echo SYSTEMD=1; echo "SERVICE=$(systemctl is-active ` + monitorService + `)"; echo "TIMER=$(systemctl is-active ` + factsTimer + `)"; echo "REPAIR=$(systemctl is-active ` + repairPath + `)"; echo "ORDERS=$(systemctl is-active ` + orderPath + `)"; fi
+if [ -e ` + monitor.KeyFile + ` ]; then echo BUTTONS=1; fi
 if [ -e ` + monitor.ServerFile + ` ]; then echo LINKS=1; fi
 if [ -d ` + RemoteDir + ` ]; then echo DEPLOYED=1; fi
 echo "INSTALLED=$(cat ` + monitorMark + ` 2>/dev/null)"
@@ -409,6 +428,9 @@ echo "STATE=$({ read_state ` + monitor.StateCopy + ` || read_state ` + monitor.S
 echo END=1`
 	return "sudo -n sh -c " + shellQuote(script)
 }
+
+// RemoveAddressesCommand takes the addresses of subscriptions away from the button for links.
+const RemoveAddressesCommand = "sudo rm -f " + monitor.AddressesFile
 
 // SendAddresses gives a server the present addresses of the subscriptions of its people. Only root can read them.
 func SendAddresses(ctx context.Context, runner Runner, cfg ssh.Config, file string) error {
@@ -445,6 +467,7 @@ type MonitorLook struct {
 	Repairs  bool // it restarts a service that hangs
 	Remote   bool // buttons in the chat can restart the VPN and the server
 	Links    bool // and send the link of a person
+	Buttons  bool // they are turned on, also when they do not work at the moment
 	Mark     string
 	// OldStack are the containers of `server monitor up`.
 	OldStack []string
@@ -469,7 +492,7 @@ func ParseMonitorLook(output string) (MonitorLook, error) {
 	}
 	look := MonitorLook{Systemd: values["SYSTEMD"] == "1", Deployed: values["DEPLOYED"] == "1", Mark: values["INSTALLED"],
 		Repairs: values["REPAIR"] == "active",
-		Remote:  values["ORDERS"] == "active", Links: values["LINKS"] == "1",
+		Remote:  values["ORDERS"] == "active", Links: values["LINKS"] == "1", Buttons: values["BUTTONS"] == "1",
 		Runs:     values["SERVICE"] == "active" && values["TIMER"] == "active",
 		OldStack: strings.Fields(values["OLD"]), Now: time.Unix(seconds, 0).UTC()}
 	var state monitor.State

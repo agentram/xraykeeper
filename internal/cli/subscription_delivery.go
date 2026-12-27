@@ -380,7 +380,9 @@ func (a *App) pushConfirmedDelivery() error {
 		if err := a.pushDeliveryArchive(host.Server, archive); err != nil {
 			return fmt.Errorf("copy subscriptions to %s: %w", host.Name, err)
 		}
-		if settings, err := a.store.MonitorSettings(a.ctx, host.ID); err == nil {
+		if settings, err := a.store.MonitorSettings(a.ctx, host.ID); err != nil {
+			a.warn(host.Name, "warning: the button for links perhaps does not have the present addresses of subscriptions: %v", err)
+		} else {
 			a.sendAddresses(host.Server, settings)
 		}
 		return nil
@@ -473,7 +475,7 @@ sudo find "$d" -mindepth 1 -maxdepth 1 -type f -name '*.claim' -size -513c -exec
 
 // deliveryWipeScript removes served files but keeps the directories the service holds open.
 func deliveryWipeScript() string {
-	return fmt.Sprintf(`set -e
+	return deploy.RemoveAddressesCommand + "\n" + fmt.Sprintf(`set -e
 d=%s
 sudo test -d "$d" || exit 0
 sudo find "$d/bundles" "$d/invites" -mindepth 1 -maxdepth 1 -type f -delete 2>/dev/null || true

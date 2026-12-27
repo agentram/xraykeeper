@@ -511,6 +511,10 @@ func (a *App) monitorOn(srv model.Server, change func(*local.MonitorSettings)) e
 	}
 	defer release()
 	defer a.useContext(lease)()
+	// Another computer could have turned the buttons off.
+	if err := a.refuseOutdated(srv); err != nil {
+		return err
+	}
 	look, err := a.lookAtMonitor(srv)
 	if err != nil {
 		return err
@@ -518,7 +522,7 @@ func (a *App) monitorOn(srv model.Server, change func(*local.MonitorSettings)) e
 	if err := monitorRefuses(srv, look); err != nil {
 		return err
 	}
-	if err := a.installMonitor(srv, settings, look); err != nil {
+	if err := a.installMonitor(srv, settings, look, a.markChange); err != nil {
 		return err
 	}
 	if err := a.store.SaveMonitorSettings(a.ctx, srv.ID, settings); err != nil {
@@ -542,14 +546,28 @@ func (a *App) monitorOff(srv model.Server) error {
 	}
 	defer release()
 	defer a.useContext(lease)()
-	if err := deploy.RemoveMonitor(a.ctx, a.newRunner("monitor.off"), sshFromServer(srv)); err != nil {
+	if err := a.refuseOutdated(srv); err != nil {
 		return err
 	}
+	if err := a.markChange(srv); err != nil {
+		return err
+	}
+	linkInChat, err := deploy.RemoveMonitor(a.ctx, a.newRunner("monitor.off"), sshFromServer(srv))
+	if err != nil {
+		return err
+	}
+	a.warnLinkInChat(srv, linkInChat)
 	if err := a.store.ClearMonitorSettings(a.ctx, srv.ID); err != nil {
 		return err
 	}
 	fmt.Fprintf(a.output(), "%s: the monitoring is removed\n", srv.Name)
 	return nil
+}
+
+func (a *App) warnLinkInChat(srv model.Server, linkInChat bool) {
+	if linkInChat {
+		a.warn(srv.Name, "warning: the bot of %s sent the link of a person in the last minutes and could not delete it. Delete that message in the chat", srv.Name)
+	}
 }
 
 // lookAtMonitor asks the server what it has. It changes nothing.
@@ -561,8 +579,9 @@ func (a *App) lookAtMonitor(srv model.Server) (deploy.MonitorLook, error) {
 	return deploy.ParseMonitorLook(res.Stdout)
 }
 
-// installMonitor copies the program and its configuration, unless the server has exactly these already.
-func (a *App) installMonitor(srv model.Server, settings local.MonitorSettings, look deploy.MonitorLook) error {
+// installMonitor copies the program and its configuration, unless the server has exactly these already. record
+// notes the change on the server first; nil when a deploy did.
+func (a *App) installMonitor(srv model.Server, settings local.MonitorSettings, look deploy.MonitorLook, record func(model.Server) error) error {
 	program, err := a.ensureMonitorBinary(srv)
 	if err != nil {
 		return err
@@ -583,9 +602,16 @@ func (a *App) installMonitor(srv model.Server, settings local.MonitorSettings, l
 	}
 	defer pkg.Remove()
 	if !look.Runs || look.Repairs == settings.NoRepair || look.Remote != settings.Remote || look.Links != settings.Links || look.Mark != pkg.Mark {
-		if err := deploy.InstallMonitor(a.ctx, a.newRunner("monitor.on"), sshFromServer(srv), pkg); err != nil {
+		if record != nil {
+			if err := record(srv); err != nil {
+				return err
+			}
+		}
+		linkInChat, err := deploy.InstallMonitor(a.ctx, a.newRunner("monitor.on"), sshFromServer(srv), pkg)
+		if err != nil {
 			return err
 		}
+		a.warnLinkInChat(srv, linkInChat)
 	}
 	a.sendAddresses(srv, settings)
 	return nil
@@ -598,7 +624,12 @@ func (a *App) sendAddresses(srv model.Server, settings local.MonitorSettings) {
 		return
 	}
 	err := func() error {
-		if delivers, err := a.store.SubscriptionDelivery(a.ctx, srv.ID); err != nil || !delivers {
+		delivers, err := a.store.SubscriptionDelivery(a.ctx, srv.ID)
+		if err != nil {
+			return err
+		}
+		if !delivers { // any more
+			_, err := a.execRemote(a.newRunner("monitor.addresses"), sshFromServer(srv), 30*time.Second, deploy.RemoveAddressesCommand)
 			return err
 		}
 		addresses, err := a.subscriptionAddresses(srv)
@@ -690,7 +721,16 @@ func (a *App) renewMonitor(srv model.Server) {
 	}
 	look, err := a.lookAtMonitor(srv)
 	if err == nil {
-		err = a.installMonitor(srv, settings, look)
+		// What another computer turned off stays off. Without any monitoring there, for example on a new
+		// installation, all of it comes back.
+		if remote, links := settings.Remote, settings.Links; look.Mark != "" {
+			settings.Remote = settings.Remote && look.Buttons
+			settings.Links = settings.Links && settings.Remote && look.Links
+			if settings.Remote != remote || settings.Links != links {
+				a.warn(srv.Name, "warning: buttons in the chat are off on %s although this computer has them on, so they stay off. `xraykeeper monitor on %s --remote`, or with --links too, turns them on; --no-remote ends this message", srv.Name, srv.Name)
+			}
+		}
+		err = a.installMonitor(srv, settings, look, nil)
 	}
 	if err != nil {
 		a.warn(srv.Name, "warning: the monitoring was not renewed: %v. The VPN works; try `xraykeeper monitor on %s`", err, srv.Name)
@@ -720,6 +760,8 @@ type monitorStatus struct {
 	// Remote says whether buttons in the chat restart the VPN and the server, and Links whether they send links.
 	Remote bool `json:"remote"`
 	Links  bool `json:"links"`
+	// ButtonsProblem is why presses do not reach the server: messages or webhook.
+	ButtonsProblem string `json:"buttons_problem,omitempty"`
 	// People are numbers: blocked by the traffic limit, and with an access that ends within two days.
 	People   *monitor.People `json:"people,omitempty"`
 	Messages monitorMessages `json:"messages"`
@@ -808,6 +850,9 @@ func (row *monitorStatus) fill(name string, look deploy.MonitorLook, on bool) {
 		return
 	}
 	row.People = look.State.People
+	if phone := look.State.Phone; look.Remote && phone != nil && monitor.PressesText(phone.Problem) != "" {
+		row.ButtonsProblem = phone.Problem
+	}
 	if d := look.State.Messages; d != nil {
 		m := &row.Messages
 		m.State, m.LastSent, m.FailingSince, m.MutedUntil, m.Reason = "works", timeOrNil(d.LastSent), timeOrNil(d.FailingSince), timeOrNil(d.MutedUntil), printableLine(d.Reason)
@@ -884,6 +929,9 @@ func (row monitorStatus) text() string {
 			what += " and send links of people"
 		}
 		fmt.Fprintf(&b, "  Buttons in the chat %s; `xraykeeper monitor on %s --no-remote` turns them off.\n", what, row.Server)
+		if why := monitor.PressesText(row.ButtonsProblem); why != "" {
+			fmt.Fprintf(&b, "  %s\n", why)
+		}
 	}
 	const minute = "2006-01-02 15:04 UTC"
 	switch m := row.Messages; {

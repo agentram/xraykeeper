@@ -32,10 +32,11 @@ class Bot(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         raw = self.rfile.read(int(self.headers["Content-Length"])); method = self.path.rsplit("/", 1)[1]
         chat, result = load("chat", []), True
-        if method == "sendPhoto":
+        if method in ("sendPhoto", "editMessageMedia"):
             form = email.parser.BytesParser().parsebytes(b"Content-Type: " + self.headers["Content-Type"].encode() + b"\n\n" + raw)
             ask = {p.get_param("name", header="content-disposition"): p.get_payload(decode=True) for p in form.get_payload()}
-            ask = {"text": ask["caption"].decode(), "picture": len(ask["photo"])}
+            text = json.loads(ask["media"])["caption"] if "media" in ask else ask["caption"].decode()
+            ask = {"text": text, "picture": len(ask["photo"]), "message_id": int(ask.get("message_id", 0))}
         else: ask = json.loads(raw)
         find = [m for m in chat if m["message_id"] == ask.get("message_id")]
         if method == "getUpdates":
@@ -47,7 +48,7 @@ class Bot(http.server.BaseHTTPRequestHandler):
             result = [q for q in queue if time.time() - q["at"] < 150]
         elif method.startswith("send"):
             ask["message_id"] = result = int(time.time() * 1000); chat.append(ask); result = {"message_id": result}
-        elif method == "editMessageText":
+        elif method.startswith("edit"):
             if not find: return self.answer({"ok": False, "error_code": 400, "description": "Bad Request: message to edit not found"})
             find[0].update(ask)
         elif method == "deleteMessage": chat = [m for m in chat if m not in find]
@@ -107,6 +108,7 @@ func TestButtonsOnServersWithSystemd(t *testing.T) {
 		s.sh(`mkdir -p /root/bot /srv/agent/users && cd /root/bot
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj /CN=` + monitor.TelegramHost + ` -addext subjectAltName=DNS:` + monitor.TelegramHost + ` -days 2 -keyout key.pem -out cert.pem 2>/dev/null
 cp cert.pem /usr/local/share/ca-certificates/bot.crt && update-ca-certificates >/dev/null 2>&1
+echo '{"inbounds":[{"tag":"vless-reality","listen":"0.0.0.0","port":443,"streamSettings":{"realitySettings":{"serverNames":["example.com"],"shortIds":["01"],"privateKey":"` + monitorTestKeys()[0] + `"}}}]}' > /opt/xraykeeper/xray/config.json
 echo '{"users":[{"username":"anna","uuid":"00000000-0000-4000-8000-000000000001","effective_enabled":true}]}' > /srv/agent/users/status
 docker stop -t 1 xraykeeper-xray >/dev/null; docker rm xraykeeper-xray >/dev/null
 docker run -d --name xraykeeper-xray --restart unless-stopped --label com.docker.compose.project=xraykeeper --label com.docker.compose.service=xray --label com.docker.compose.oneoff=False -p 8443:80 xraykeeper-test-nginx nginx -g 'daemon off; master_process off;' >/dev/null
@@ -127,12 +129,12 @@ printf '[Service]\nBindReadOnlyPaths=/run/boot_id:/proc/sys/kernel/random/boot_i
 		if _, err := s.try([]byte(falseTelegramProgram), "cat > /root/bot/bot.py && systemctl daemon-reload && systemctl enable --quiet --now bot.service"); err != nil {
 			t.Fatal(err)
 		}
-		const token = "12345678:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+		token := "12345678:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 		install := func(config monitor.Config) {
 			t.Helper()
 			config.Label, config.ChatID = "main", "42"
-			if err := InstallMonitor(t.Context(), s, ssh.Config{}, s.monitorPackageWith(config, token)); err != nil {
-				t.Fatal(err)
+			if left, err := InstallMonitor(t.Context(), s, ssh.Config{}, s.monitorPackageWith(config, token)); err != nil || left {
+				t.Fatalf("a link stays: %t, %v", left, err)
 			}
 		}
 		install(monitor.Config{Remote: true, Links: true})
@@ -213,11 +215,14 @@ printf '[Service]\nBindReadOnlyPaths=/run/boot_id:/proc/sys/kernel/random/boot_i
 		s.said("The server was restarted at")
 		t.Log(s.chat()[0].Text)
 		// The press is still in the queue. Without its memory the service orders again, and root refuses.
+		// Only that press: an older one would come first and keep the service busy.
+		s.sh("cd /root/bot && python3 -c 'import json; q = json.load(open(\"queue\"))[-1:]; json.dump(q, open(\"queue\", \"w\"))'")
 		s.sh("grep -q callback_query /root/bot/queue && systemctl stop " + monitorService + " && rm -f " + monitor.StateFile + " " + monitor.StateCopy + " && systemctl start " + monitorService)
 		time.Sleep(40 * time.Second)
 		if n := strings.Count(s.sh("cat "+monitor.DoneFile), monitor.OrderRestartServer); n != 1 {
 			t.Fatalf("%d restarts are noted", n)
 		}
+		s.sh("journalctl -b -u " + orderService + " -o cat --no-pager | grep -q 'do=restart-server result=again'")
 		t.Log(s.sh("systemctl show -p MemoryPeak,MemoryCurrent " + monitorService + "; systemctl show -p MemoryPeak " + orderService + "; systemd-analyze security --no-pager " + orderService + " | tail -1"))
 
 		install(monitor.Config{})
@@ -227,12 +232,28 @@ printf '[Service]\nBindReadOnlyPaths=/run/boot_id:/proc/sys/kernel/random/boot_i
 		s.sh("test ! -e " + unitDir + "/" + orderPath + " && test ! -e " + unitDir + "/" + orderService + " && test ! -e " + monitor.KeyFile + " && test ! -e " + monitor.ServerFile + " && test ! -e " + monitor.AddressesFile)
 		s.wait("the buttons are gone", 90*time.Second, "grep -q 'turned off' /root/bot/chat")
 
+		// Another bot cannot delete the link that this one sent a moment ago, so this one does it first.
+		s.sh("rm /root/bot/chat")
+		install(monitor.Config{Remote: true, Links: true})
+		s.said("main: ")
+		s.press("Links")
+		s.said("whose link?")
+		s.press("anna")
+		s.said("The link was sent.")
+		token = "87654321:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+		install(monitor.Config{Remote: true, Links: true})
+		s.sh("! grep -q vless /root/bot/chat")
+
+		// A version before the buttons is there: its program does not know what to clean.
+		s.sh("printf '#!/bin/sh\nexit 2\n' > " + monitorProgram + ".old && chmod 755 " + monitorProgram + ".old && mv " + monitorProgram + ".old " + monitorProgram +
+			" && systemctl disable --now --quiet " + orderPath + " && rm -r " + unitDir + "/" + orderPath + " " + unitDir + "/" + orderService + " " + monitor.RootDir + " " + monitor.KeyFile)
+		token = "12345678:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 		install(monitor.Config{Remote: true})
 		if look := s.look(); !look.Remote || look.Links {
 			t.Fatalf("%+v", look)
 		}
 		s.sh("rm -r " + unitDir + "/" + monitorService + ".d")
-		if err := RemoveMonitor(t.Context(), s, ssh.Config{}); err != nil {
+		if _, err := RemoveMonitor(t.Context(), s, ssh.Config{}); err != nil {
 			t.Fatal(err)
 		}
 		if left := s.sh("find / -xdev -name '*xraykeeper-monitor*' 2>/dev/null; ls -d /run/xraykeeper-monitor* 2>/dev/null || true"); left != "" {

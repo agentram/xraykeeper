@@ -466,7 +466,7 @@ func MonitoringStatusRemote(ctx context.Context, runner Runner, cfg ssh.Config) 
 // CleanupRemote tears down the runtime (and optionally monitoring, volumes, and backups) per opts.
 func CleanupRemote(ctx context.Context, runner Runner, cfg ssh.Config, opts CleanupOptions) error {
 	// First, or it reports the services that stop below.
-	if err := RemoveMonitor(ctx, runner, cfg); err != nil {
+	if _, err := RemoveMonitor(ctx, runner, cfg); err != nil {
 		return err
 	}
 	if opts.IncludeMonitoring {
