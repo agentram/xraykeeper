@@ -54,7 +54,7 @@ status*) if [ -e "$R/active" ]; then echo "Status: active"; else echo "Status: i
 "--force disable") fails disable; rm -f "$R/active"; echo ACCEPT >"$R/forward" ;;
 reload) fails ufw-reload ;;
 esac`,
-	"iptables":  `case "$1" in -S) echo "-P FORWARD $(cat "$R/forward")" ;; -P) echo "$3" >"$R/forward" ;; esac`,
+	"iptables":  `[ "$1" != -w ] || shift 2; case "$1" in -S) echo "-P FORWARD $(cat "$R/forward")" ;; -P) echo "$3" >"$R/forward" ;; esac`,
 	"ip6tables": `:`,
 }
 

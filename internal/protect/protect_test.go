@@ -108,6 +108,7 @@ func TestChecks(t *testing.T) {
 		want  string // SSH, firewall, updates, swap, tracked connections
 	}{
 		"bare server":           {parse(t, bare), "warn warn warn warn pass"},
+		"keys only, not loaded": {parse(t, prepared, "ROOT=1", "ROOT=1\nSSH_NEWER=/etc/ssh/sshd_config"), "warn pass pass pass pass"},
 		"prepared with Ansible": {parse(t, prepared), "pass pass pass pass pass"},
 
 		"passwords off":              {parse(t, bare, "passwordauthentication yes", "passwordauthentication no"), "pass warn warn warn pass"},
@@ -155,6 +156,9 @@ func TestFacts(t *testing.T) {
 	facts := parse(t, bare, "SSHD=listenaddress 0.0.0.0:22", "SSHD=listenaddress 0.0.0.0:2222\nSSH_SOCKET=Listen=0.0.0.0:2200 (Stream)", "192.0.2.1 22", "192.0.2.1 2022")
 	if !slices.Equal(facts.SSH.Ports, []int{22, 2200, 2222}) || facts.SSH.SessionPort != 2022 || facts.SSH.RootLogin != "without-password" {
 		t.Errorf("SSH: %+v", facts.SSH)
+	}
+	if len(facts.SSH.ConfigPorts) != 0 {
+		t.Errorf("with a socket unit the ports in the settings of sshd are not in use: %v", facts.SSH.ConfigPorts)
 	}
 	want := []Listener{{"tcp", "*", 22, "sshd"}, {"udp", "127.0.0.53", 53, "systemd-resolve"}, {"tcp", "0.0.0.0", 443, "docker-proxy"}, {"tcp", "::", 443, "docker-proxy"}}
 	if !facts.ListenersKnown || !slices.Equal(facts.Listeners, want) {

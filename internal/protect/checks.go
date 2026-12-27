@@ -62,6 +62,10 @@ func (f Facts) ssh(check *doctor.Check) {
 		warn(check, "a password is enough to log in, so anybody can try passwords", hint)
 		return
 	}
+	if len(f.SSH.NotLoaded) > 0 {
+		warn(check, "the settings turn passwords off, but sshd did not read them since they changed", loadSettings)
+		return
+	}
 	message := "a password is not enough to log in"
 	if note := f.SSH.matchNote(); note != "" {
 		message += "; but " + note

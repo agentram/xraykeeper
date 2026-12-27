@@ -274,17 +274,18 @@ func TestSetupProtectsTheServerOnce(t *testing.T) {
 		changed       int
 		want          string
 	}{
-		"enter means yes":   {"\n", "", protectedHost{passwords: true}, 1, "The server is protected."},
-		"what was done":     {"\n", "", protectedHost{passwords: true}, 1, "[done] Firewall"},
-		"no":                {"n\n", "", protectedHost{passwords: true}, 0, "xraykeeper server protect main"},
-		"end of the input":  {"x", "", protectedHost{passwords: true}, 0, "Nothing was changed."},
-		"flag":              {"", "yes", protectedHost{passwords: true}, 1, "The server is protected."},
-		"flag no":           {"", "no", protectedHost{passwords: true}, 0, "Left out."},
-		"nobody can answer": {"", "", protectedHost{passwords: true}, 0, "Left out."},
-		"protected already": {"", "yes", protectedHost{firewall: true, rules: []string{"ufw allow 22/tcp", "ufw allow 443/tcp"}}, 0, protectNothing},
-		"the change fails":  {"y\n", "", protectedHost{passwords: true, keyFails: "after"}, 1, "The VPN works without it."},
-		"the check fails":   {"y\n", "", protectedHost{unfinished: "running"}, 0, "The check did not work"},
-		"a part stays":      {"y\n", "", protectedHost{passwords: true, notLoaded: true}, 1, "[stays as it is] SSH logins"},
+		"enter means yes":           {"\n", "", protectedHost{passwords: true}, 1, "The server is protected."},
+		"what was done":             {"\n", "", protectedHost{passwords: true}, 1, "[done] Firewall"},
+		"no":                        {"n\n", "", protectedHost{passwords: true}, 0, "xraykeeper server protect main"},
+		"end of the input":          {"x", "", protectedHost{passwords: true}, 0, "Nothing was changed."},
+		"flag":                      {"", "yes", protectedHost{passwords: true}, 1, "The server is protected."},
+		"flag no":                   {"", "no", protectedHost{passwords: true}, 0, "Left out."},
+		"nobody can answer":         {"", "", protectedHost{passwords: true}, 0, "Left out."},
+		"an earlier change is left": {"", "yes", protectedHost{firewall: true, unfinished: "left", rules: []string{"ufw allow 22/tcp", "ufw allow 443/tcp"}}, 0, "--yes"},
+		"protected already":         {"", "yes", protectedHost{firewall: true, rules: []string{"ufw allow 22/tcp", "ufw allow 443/tcp"}}, 0, protectNothing},
+		"the change fails":          {"y\n", "", protectedHost{passwords: true, keyFails: "after"}, 1, "The VPN works without it."},
+		"the check fails":           {"y\n", "", protectedHost{unfinished: "running"}, 0, "The check did not work"},
+		"a part stays":              {"y\n", "", protectedHost{passwords: true, notLoaded: true}, 1, "[stays as it is] SSH logins"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			host := test.host

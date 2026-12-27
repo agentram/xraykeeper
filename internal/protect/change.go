@@ -89,7 +89,7 @@ back_off() {
   ufw --force disable || return 1
   for tables in iptables ip6tables; do
     policy=$(cat "$d/$tables" 2>/dev/null)
-    if [ -n "$policy" ]; then "$tables" -P FORWARD "$policy"; fi
+    if [ -n "$policy" ]; then "$tables" -w 10 -P FORWARD "$policy"; fi
   done
   return 0
 }

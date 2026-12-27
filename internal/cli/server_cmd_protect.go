@@ -520,13 +520,17 @@ func printProtection(out io.Writer, server string, plan protect.Plan) {
 	if plan.Guarded() {
 		fmt.Fprintf(out, "The server takes the change of the SSH logins and of the firewall back by itself after %d minutes, unless a new connection with your key works before.\n", int(protectUndoAfter.Minutes()))
 	}
-	if !plan.Changes() && !slices.ContainsFunc(plan.Steps, func(s protect.Step) bool { return s.State == protect.Done || s.State == protect.Failed }) {
+	acted := slices.ContainsFunc(plan.Steps, func(s protect.Step) bool { return s.State == protect.Done || s.State == protect.Failed })
+	switch {
+	case !acted && plan.Unfinished():
+		// The note above tells what happens to the earlier change.
+	case !acted && !plan.Changes():
 		text := protectNothing
 		if slices.ContainsFunc(plan.Steps, func(s protect.Step) bool { return s.State == protect.Kept }) {
 			text += "; the parts that stay as they are need you"
 		}
 		fmt.Fprintln(out, text)
-	} else if protectionComplete(plan) {
+	case protectionComplete(plan):
 		fmt.Fprintln(out, protectDone)
 	}
 }

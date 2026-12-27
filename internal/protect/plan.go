@@ -206,6 +206,10 @@ func (p *Plan) sshNotLoaded() (Step, bool) {
 	return Step{}, false
 }
 
+// Unfinished reports whether an earlier change waits to be confirmed or taken back, so that a run is needed
+// even when every part is in force.
+func (p Plan) Unfinished() bool { return p.facts.Unfinished != "" }
+
 // matchNote tells about passwords that stay on for some logins.
 func (s SSH) matchNote() string {
 	if len(s.PasswordMatches) == 0 {

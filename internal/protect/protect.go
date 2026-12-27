@@ -56,7 +56,7 @@ type SSH struct {
 	PasswordLogin bool
 	// RootLogin is the value of PermitRootLogin, for example "without-password".
 	RootLogin string
-	// ConfigPorts are the ports in the settings of sshd, without those of its socket unit.
+	// ConfigPorts are the ports in the settings of sshd, and empty when a socket unit listens instead.
 	ConfigPorts []int
 	// Unit is the unit of systemd that runs sshd now, or empty.
 	Unit string
@@ -272,6 +272,8 @@ func parseSSH(one map[string]string, many map[string][]string) SSH {
 	for _, line := range many["SSH_SOCKET"] {
 		for _, match := range socketPort.FindAllStringSubmatch(line, -1) {
 			addPort(match[1])
+			// The socket listens, so a port in the settings of sshd means nothing.
+			ssh.ConfigPorts = nil
 		}
 	}
 	slices.Sort(ssh.Ports)
