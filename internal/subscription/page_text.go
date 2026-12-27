@@ -139,3 +139,41 @@ func (t pageText) bytes(n int64) string {
 	}
 	return number + "\u00a0" + t.units[unit]
 }
+
+// Languages lists the languages of the texts for users.
+func Languages() []string { return []string{"en", "ru", "zh"} }
+
+// newLinkTexts are what an operator sends to a person with a new link: when nothing has to be added again,
+// with a new address of the subscription, and with links.
+var newLinkTexts = map[string][3]string{
+	"en": {
+		"Your access has a new key. Open the VPN app and update the subscription. If the app has no subscription, only a single connection, ask me for a new link.",
+		"Your subscription has a new address, and the old one does not work any more. Delete the old subscription in the VPN app and add this address. Do not pass it on.",
+		"Your VPN link is new, and the old one does not work any more. Delete the old connection in the VPN app and add this link. Do not pass it on.",
+	},
+	"ru": {
+		"У вашего доступа новый ключ. Откройте VPN-приложение и обновите подписку. Если в приложении нет подписки, а только одно подключение, попросите у меня новую ссылку.",
+		"У вашей подписки новый адрес, старый больше не работает. Удалите старую подписку в VPN-приложении и добавьте этот адрес. Никому его не передавайте.",
+		"У вас новая VPN-ссылка, старая больше не работает. Удалите старое подключение в VPN-приложении и добавьте эту ссылку. Никому её не передавайте.",
+	},
+	"zh": {
+		"你的访问密钥已更换。请打开 VPN 应用并更新订阅。如果应用里没有订阅，只有单个连接，请向我索取新链接。",
+		"你的订阅地址已更换，旧地址不再有效。请在 VPN 应用中删除旧订阅，然后添加此地址。请勿转发。",
+		"你的 VPN 链接已更换，旧链接不再有效。请在 VPN 应用中删除旧连接，然后添加此链接。请勿转发。",
+	},
+}
+
+// NewLinkText returns the text for a person whose link changed, in English when the language is not known.
+func NewLinkText(language string, keeps, newAddress bool) string {
+	texts, ok := newLinkTexts[language]
+	if !ok {
+		texts = newLinkTexts["en"]
+	}
+	switch {
+	case keeps:
+		return texts[0]
+	case newAddress:
+		return texts[1]
+	}
+	return texts[2]
+}

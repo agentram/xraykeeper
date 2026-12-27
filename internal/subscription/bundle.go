@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -185,6 +186,12 @@ func (s *Store) PublishManaged(id, owner, key string, entries []Entry, status *S
 }
 
 func (s *Store) Managed() ([]Bundle, error) {
+	bundles, err := s.All()
+	return slices.DeleteFunc(bundles, func(b Bundle) bool { return b.ManagedKey == "" }), err
+}
+
+// All returns every readable bundle.
+func (s *Store) All() ([]Bundle, error) {
 	dir, err := s.root.Open(".")
 	if err != nil {
 		return nil, err
@@ -201,7 +208,7 @@ func (s *Store) Managed() ([]Bundle, error) {
 			continue
 		}
 		b, err := s.Read(id)
-		if err == nil && b.ManagedKey != "" {
+		if err == nil {
 			bundles = append(bundles, b)
 		}
 	}

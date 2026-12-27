@@ -96,15 +96,23 @@ func (s *Invites) Withdraw(code string) error {
 	return s.root.Remove(tokenHash(secret) + ".invite")
 }
 
-func (s *Invites) bundle(id string, bundles *Store) (Bundle, invitation, error) {
+func (s *Invites) record(id string) (invitation, error) {
 	if !validDigest(id) {
-		return Bundle{}, invitation{}, ErrNotFound
+		return invitation{}, ErrNotFound
 	}
 	raw, err := s.read(id + ".invite")
 	var record invitation
 	if err != nil || json.Unmarshal(raw, &record) != nil || !validDigest(record.Generation) ||
 		record.LegacyEmailTag != "" || (record.Version != 0 && record.Version != deviceInvitationVersion) {
-		return Bundle{}, invitation{}, ErrNotFound
+		return invitation{}, ErrNotFound
+	}
+	return record, nil
+}
+
+func (s *Invites) bundle(id string, bundles *Store) (Bundle, invitation, error) {
+	record, err := s.record(id)
+	if err != nil {
+		return Bundle{}, invitation{}, err
 	}
 	bundle, err := bundles.Read(record.Bundle)
 	if err != nil || subtle.ConstantTimeCompare([]byte(bundle.TokenHash), []byte(record.Generation)) != 1 {
