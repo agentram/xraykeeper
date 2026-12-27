@@ -23,7 +23,7 @@ type Watcher struct {
 	Engine    Engine
 	Logger    *slog.Logger
 	FactsPath string
-	StatePath []string
+	StatePath []string // the last one is on the disk, the one before it in memory
 	Proc      string
 	Disks     []string
 	Now       func() time.Time // with the monotonic clock, so a corrected clock starts no problem
@@ -61,7 +61,7 @@ func (w *Watcher) Run(ctx context.Context) {
 		case <-ticker.C:
 			w.Round(ctx)
 		case <-phone:
-			w.Phone.step(ctx, &w.Engine.State, &w.Sender, w.Now(), w.save)
+			w.Phone.step(ctx, &w.Engine.State, &w.Sender, w.save)
 		}
 	}
 }
@@ -101,14 +101,25 @@ func (w *Watcher) Round(ctx context.Context) []Event {
 	return events
 }
 
-// save returns false when not even one copy was written.
-func (w *Watcher) save() bool {
-	text, written := "", false
-	for _, path := range w.StatePath {
+// kept says where the state was written.
+type kept int
+
+const (
+	keptNowhere  kept = iota
+	keptInMemory      // it is gone after a restart of the server
+	keptOnDisk
+)
+
+func (w *Watcher) save() kept {
+	text, written := "", keptNowhere
+	for i, path := range w.StatePath {
 		if err := w.Engine.State.Save(path); err != nil {
 			text += err.Error() + "; "
 		} else {
-			written = true
+			written = keptInMemory
+			if i == len(w.StatePath)-1 {
+				written = keptOnDisk
+			}
 		}
 	}
 	if (text == "") != (w.unsaved == "") { // once, not every minute

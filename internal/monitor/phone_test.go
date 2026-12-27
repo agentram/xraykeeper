@@ -2,6 +2,9 @@ package monitor
 
 import (
 	"context"
+	"crypto/ecdh"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,8 +17,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"xraykeeper/internal/clientprofile"
@@ -48,11 +53,14 @@ type falseChat struct {
 	refuse   map[string]string // the answer to a method
 	notes    []string          // the texts at the buttons
 	silent   int
+	unread   int             // messages in the queue before all presses
+	lose     map[string]bool // methods that work and whose answer does not arrive
+	before   func(method string)
 }
 
 func newFalseChat(t *testing.T) *falseChat {
 	t.Helper()
-	c := &falseChat{t: t, now: start, refuse: map[string]string{}, last: 100}
+	c := &falseChat{t: t, now: start, refuse: map[string]string{}, lose: map[string]bool{}, last: 100}
 	c.Server = httptest.NewServer(c)
 	t.Cleanup(c.Close)
 	return c
@@ -64,6 +72,9 @@ func (c *falseChat) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		c.t.Errorf("request %s", r.URL.Path)
 	}
 	if answer := c.refuse[method]; answer != "" {
+		if c.before != nil {
+			c.before(method)
+		}
 		_, _ = io.WriteString(w, answer)
 		return
 	}
@@ -79,7 +90,7 @@ func (c *falseChat) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Keys [][]key `json:"inline_keyboard"`
 		} `json:"reply_markup"`
 	}
-	if method == "sendPhoto" {
+	if method == "sendPhoto" || method == "editMessageMedia" {
 		file, _, err := r.FormFile("photo")
 		if err != nil {
 			c.t.Error(err)
@@ -90,11 +101,22 @@ func (c *falseChat) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			c.t.Error("no picture")
 		}
 		ask.Chat, ask.Text = r.FormValue("chat_id"), r.FormValue("caption")
+		if method == "editMessageMedia" {
+			var media struct{ Type, Media, Caption string }
+			if err := json.Unmarshal([]byte(r.FormValue("media")), &media); err != nil || media.Type != "photo" || media.Media != "attach://photo" {
+				c.t.Errorf("%+v, %v", media, err)
+			}
+			ask.Text = media.Caption
+			ask.Message, _ = strconv.ParseInt(r.FormValue("message_id"), 10, 64)
+		}
 	} else if err := json.NewDecoder(r.Body).Decode(&ask); err != nil {
 		c.t.Error(err)
 	}
 	if ask.Chat != "42" && method != "getUpdates" && method != "answerCallbackQuery" {
 		c.t.Errorf("%s to the chat %q", method, ask.Chat)
+	}
+	if c.before != nil {
+		c.before(method)
 	}
 	at := slices.IndexFunc(c.messages, func(m *chatMessage) bool { return m.id == ask.Message })
 	var result any = true
@@ -104,6 +126,9 @@ func (c *falseChat) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			c.t.Errorf("getUpdates %+v", ask)
 		}
 		updates := []any{}
+		for range c.unread {
+			updates = append(updates, map[string]any{"update_id": len(updates), "message": map[string]any{"text": "hello"}})
+		}
 		for _, one := range c.queue {
 			if c.now.Sub(one.at) < 150*time.Second && len(updates) < 100 {
 				updates = append(updates, map[string]any{"update_id": len(updates), "callback_query": one.press})
@@ -117,7 +142,7 @@ func (c *falseChat) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			c.silent++
 		}
 		result = map[string]any{"message_id": c.last}
-	case "editMessageText":
+	case "editMessageText", "editMessageMedia":
 		if at < 0 {
 			_, _ = io.WriteString(w, `{"ok":false,"error_code":400,"description":"Bad Request: message to edit not found"}`)
 			return
@@ -138,6 +163,10 @@ func (c *falseChat) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		c.notes = append(c.notes, ask.Text)
 	default:
 		c.t.Errorf("method %s", method)
+	}
+	if c.lose[method] {
+		_, _ = io.WriteString(w, "<html>") // no answer of Telegram
+		return
 	}
 	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "result": result})
 }
@@ -223,7 +252,7 @@ func newPhoneServer(t *testing.T, chat *falseChat, label string, first byte) *ph
 	}))
 	t.Cleanup(agent.Close)
 	_, port, _ := net.SplitHostPort(agent.Listener.Addr().String())
-	for _, dir := range []string{"orders", "answers", "core/delivery/bundles"} {
+	for _, dir := range []string{"orders", "answers", "core/delivery/bundles", "core/xray"} {
 		if err := os.MkdirAll(filepath.Join(s.files, dir), 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -252,7 +281,7 @@ func (s *phoneServer) start(first byte) {
 	s.t.Helper()
 	var key ButtonKey
 	key[0], key[4] = first, first
-	s.phone = &Phone{On: true, Links: true, Key: key, Orders: s.path("orders"), Answers: s.path("answers"), Boot: func() string { return s.boot }}
+	s.phone = &Phone{On: true, Links: true, Key: key, Now: func() time.Time { return s.chat.now.Add(s.skew) }, Orders: s.path("orders"), Answers: s.path("answers"), Boot: func() string { return s.boot }}
 	s.state, _ = LoadState(s.path("state.json"))
 }
 
@@ -266,9 +295,15 @@ func (s *phoneServer) step() {
 }
 
 func (s *phoneServer) service() {
-	now := s.chat.now.Add(s.skew)
-	s.state.Saved = now
-	s.phone.step(s.t.Context(), &s.state, &s.sender, now, func() bool { return s.state.Save(s.path("state.json")) == nil })
+	s.state.Saved = s.phone.Now()
+	s.phone.step(s.t.Context(), &s.state, &s.sender, s.save)
+}
+
+func (s *phoneServer) save() kept {
+	if s.state.Save(s.path("state.json")) != nil {
+		return keptNowhere
+	}
+	return keptOnDisk
 }
 
 func (s *phoneServer) work() {
@@ -456,19 +491,19 @@ func TestAnOrderThatWasInterruptedIsNotRepeated(t *testing.T) {
 	s.phone.Orders = s.path("missing") // the program ends before the file is there
 	chat.now = chat.now.Add(5 * time.Second)
 	saved := State{}
-	s.phone.step(t.Context(), &s.state, &s.sender, chat.now, func() bool {
+	s.phone.step(t.Context(), &s.state, &s.sender, func() kept {
 		if s.state.Phone.Waiting != nil {
 			saved = s.state
 			waiting := *s.state.Phone.Waiting
 			saved.Phone = &PhoneState{Chat: s.state.Phone.Chat, Message: s.state.Phone.Message, Handled: slices.Clone(s.state.Phone.Handled), Waiting: &waiting}
 		}
-		return true
+		return keptOnDisk
 	})
 	if err := saved.Save(s.path("state.json")); err != nil || saved.Phone == nil {
 		t.Fatalf("not noted before the order: %v", err)
 	}
 	s.start(1)
-	chat.pass(6*time.Minute, s)
+	chat.pass(7*time.Minute, s)
 	if len(s.docker.restarts) != 0 || !strings.Contains(chat.message("main").text, "no answer to the last order") {
 		t.Fatalf("%q, %q", s.docker.restarts, chat.message("main").text)
 	}
@@ -482,7 +517,7 @@ func TestNothingIsOrderedWithoutANote(t *testing.T) {
 	chat.pass(20*time.Second, s)
 	chat.press("main", "Yes, restart")
 	chat.now = chat.now.Add(5 * time.Second)
-	s.phone.step(t.Context(), &s.state, &s.sender, chat.now, func() bool { return false })
+	s.phone.step(t.Context(), &s.state, &s.sender, func() kept { return keptInMemory }) // gone after the restart
 	if waits, _ := os.ReadDir(s.path("orders")); len(waits) != 0 || !strings.Contains(chat.notes[len(chat.notes)-1], "cannot be noted") {
 		t.Fatalf("%v %q", waits, chat.notes)
 	}
@@ -510,10 +545,53 @@ func TestManyPressesAndAnotherProgram(t *testing.T) {
 	if len(chat.notes) != 100 || len(s.docker.restarts) != 0 || !strings.Contains(chat.message("main").text, "restart the VPN?") {
 		t.Fatalf("%d notes, %q", len(chat.notes), chat.message("main").text)
 	}
-	chat.pass(5*time.Minute, s)
+	chat.now = chat.now.Add(pressKept)
+	chat.pass(time.Minute, s)
 	if len(s.state.Phone.Handled) != 0 {
 		t.Fatalf("%d presses are remembered for ever", len(s.state.Phone.Handled))
 	}
+	// A clock that jumps forward does not make the same presses new, also after a start.
+	s.start(1)
+	s.skew = time.Hour
+	chat.notes = nil
+	chat.press("main", "Status")
+	chat.pass(20*time.Second, s)
+	s.start(1)
+	s.skew = 5 * time.Hour
+	chat.pass(20*time.Second, s)
+	if len(chat.notes) != 1 {
+		t.Fatalf("one press worked %d times", len(chat.notes))
+	}
+	s.skew = 0
+	s.start(1)
+	chat.pass(5*time.Minute, s)
+	// Messages from before the buttons hide the presses. They are not dropped, and the person hears why.
+	chat.unread = updatesAtMost
+	chat.press("main", "Restart VPN")
+	chat.pass(20*time.Second, s)
+	if text := chat.message("main").text; !strings.Contains(text, "100 unread messages") || s.state.Phone.Problem != PressesCrowded {
+		t.Fatalf("%q", text)
+	}
+	chat.unread = 0
+	chat.pass(5*time.Minute, s)
+	if text := chat.message("main").text; strings.Contains(text, "unread") || s.state.Phone.Problem != "" {
+		t.Fatalf("%q", text)
+	}
+	// Another program with a webhook is not over in the next round.
+	asked := 0
+	chat.refuse["getUpdates"] = `{"ok":false,"error_code":409,"description":"Conflict: can't use getUpdates method while webhook is active; use deleteWebhook to delete the webhook first"}`
+	chat.pass(20*time.Second, s)
+	chat.before = func(method string) {
+		if method == "getUpdates" {
+			asked++
+		}
+	}
+	chat.pass(time.Hour, s)
+	if asked < 4 || asked > 8 || s.state.Phone.Problem != PressesWebhook || !strings.Contains(chat.message("main").text, "webhook") {
+		t.Fatalf("asked %d times in an hour, %q", asked, chat.message("main").text)
+	}
+	chat.refuse["getUpdates"] = ""
+	chat.pass(longestWait+time.Minute, s)
 	// Two servers asked at the same moment. That is over in the next round, and nothing is lost.
 	chat.refuse["getUpdates"] = `{"ok":false,"error_code":409,"description":"Conflict: terminated by other getUpdates request"}`
 	chat.press("main", "Restart VPN")
@@ -585,9 +663,19 @@ func TestTheMessageWithTheState(t *testing.T) {
 func TestLinksFromThePhone(t *testing.T) {
 	chat := newFalseChat(t)
 	s := newPhoneServer(t, chat, "main", 1)
-	srv := model.Server{Name: "main", Host: "192.0.2.10", Country: "DE", RealityPublicKey: "public", RealityPrivateKey: "private", RealityShortIDs: "01", RealityServerName: "example.com", Enabled: true}
+	key, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	private, public := base64.RawURLEncoding.EncodeToString(key.Bytes()), base64.RawURLEncoding.EncodeToString(key.PublicKey().Bytes())
+	srv := model.Server{Name: "main", Host: "192.0.2.10", Country: "DE", RealityPublicKey: public, RealityPrivateKey: private, RealityShortIDs: "01", RealityServerName: "example.com", Enabled: true}
 	raw, _ := json.Marshal(LinkServer(srv))
 	s.write("server.json", string(raw))
+	deployed := func(change ...string) {
+		config := `{"inbounds":[{"tag":"api"},{"tag":"vless-reality","streamSettings":{"realitySettings":{"serverNames":["example.com"],"shortIds":["01"],"privateKey":"` + private + `"}}}]}`
+		s.write("core/xray/config.json", strings.NewReplacer(change...).Replace(config))
+	}
+	deployed()
 	for i := range 10 {
 		s.people.Users = append(s.people.Users, model.UserAccessStatus{Username: fmt.Sprintf("person-%d", 9-i), UUID: fmt.Sprintf("00000000-0000-4000-8000-00000000000%d", 9-i), EffectiveEnabled: i != 9})
 	}
@@ -669,7 +757,18 @@ func TestLinksFromThePhone(t *testing.T) {
 	if got := ask(1); got == nil || !strings.HasPrefix(got.Link, "vless://") || got.Subscription != SubscriptionUnknown {
 		t.Fatalf("%+v", got)
 	}
-	if got := ask(9); got == nil || got.Subscription != "" || !got.Off {
+	if got := ask(9); got == nil || got.Subscription != SubscriptionMaybe || !got.Off {
+		t.Fatalf("%+v", got)
+	}
+	// The workspace has other settings than the server, so the link would not work. The address of a subscription does.
+	for _, change := range [][]string{{"example.com", "example.org"}, {`"01"`, `"02"`}, {private, strings.Repeat("A", 43)}, {"vless-reality", "vless-xhttp-tls"}, {"{", "["}} {
+		deployed(change...)
+		if got := s.root.People.link(t.Context(), personNumber(s.people.Users[1].UUID)); got.Result != OrderDeploy || got.Link != nil {
+			t.Fatalf("%q: %+v", change, got)
+		}
+	}
+	bundle(token)
+	if got := ask(0); got == nil || got.Link != address {
 		t.Fatalf("%+v", got)
 	}
 	// Another program could listen instead of an agent that was stopped.
@@ -679,18 +778,74 @@ func TestLinksFromThePhone(t *testing.T) {
 	}
 }
 
+func TestALinkNeverStaysInTheChat(t *testing.T) {
+	chat := newFalseChat(t)
+	s := newPhoneServer(t, chat, "main", 1)
+	chat.pass(20*time.Second, s)
+	send := func() string {
+		return s.phone.sendLink(t.Context(), &s.state, &s.sender, PersonLink{Name: "anna", Link: "vless://secret"}, chat.now, s.save)
+	}
+	// Telegram took the message, and its answer got lost, so nobody knows the number.
+	chat.lose["sendPhoto"] = true
+	if news := send(); !strings.Contains(news, "Try again") || len(chat.messages) != 2 || strings.Contains(fmt.Sprint(chat.messages), "secret") {
+		t.Fatalf("%q, %q", news, chat.messages)
+	}
+	chat.lose["sendPhoto"] = false
+	// The number is saved before the link is in the message, so a stop of the service in between loses nothing.
+	chat.before = func(method string) {
+		if saved, err := LoadState(s.path("state.json")); method == "editMessageMedia" && (err != nil || !saved.Phone.LinksLeft()) {
+			t.Errorf("not saved before the link: %v", err)
+		}
+	}
+	if news := send(); news != "The link was sent." || chat.messages[2].text == "" || !strings.Contains(chat.messages[2].text, "vless://secret") {
+		t.Fatalf("%q, %q", news, chat.messages)
+	}
+	// Telegram is out of reach when the bot changes: the caller can say that the link stays.
+	chat.refuse["deleteMessage"] = "<html>"
+	if Leave(t.Context(), s.state, s.sender) {
+		t.Fatal("a link stays, and nobody hears it")
+	}
+	chat.refuse["deleteMessage"] = ""
+	if !Leave(t.Context(), s.state, s.sender) || strings.Contains(fmt.Sprint(chat.messages), "secret") {
+		t.Fatalf("%q", chat.messages)
+	}
+}
+
+// The messages come from the same bot as the buttons, so both wait when Telegram asks for it.
+func TestTooManyRequestsCountForTheWholeBot(t *testing.T) {
+	chat := newFalseChat(t)
+	s := newPhoneServer(t, chat, "main", 1)
+	s.state.Messages = &Delivery{}
+	chat.pass(20*time.Second, s)
+	chat.refuse["getUpdates"] = `{"ok":false,"error_code":429,"description":"Too Many Requests","parameters":{"retry_after":300}}`
+	chat.pass(20*time.Second, s)
+	if wait := s.state.Messages.NextTry.Sub(chat.now); wait < 4*time.Minute {
+		t.Fatalf("the messages wait %s", wait)
+	}
+	chat.refuse["getUpdates"] = ""
+	chat.pass(6*time.Minute, s)
+	s.state.Messages = &Delivery{Reason: SendTooMany, NextTry: chat.now.Add(10 * time.Minute)}
+	asked := 0
+	chat.before = func(string) { asked++ }
+	if chat.pass(9*time.Minute, s); asked != 0 {
+		t.Fatalf("%d requests", asked)
+	}
+	if chat.pass(2*time.Minute, s); asked == 0 {
+		t.Fatal("no request after the wait")
+	}
+}
+
 // A link with the keys of the post-quantum profile does not fit below a picture.
 func TestALongLinkComesInTwoMessages(t *testing.T) {
 	chat := newFalseChat(t)
 	s := newPhoneServer(t, chat, "main", 1)
 	chat.pass(20*time.Second, s)
-	news := s.phone.sendLink(t.Context(), s.state.Phone, &s.sender, PersonLink{Name: "anna", Link: "vless://" + strings.Repeat("a", 1800)}, chat.now)
+	news := s.phone.sendLink(t.Context(), &s.state, &s.sender, PersonLink{Name: "anna", Link: "vless://" + strings.Repeat("a", 1800)}, chat.now, s.save)
 	if news != "The link was sent." || len(chat.messages) != 3 || chat.messages[1].picture || !chat.messages[2].picture || len(s.state.Phone.Delete) != 2 {
 		t.Fatalf("%q %+v", news, s.state.Phone.Delete)
 	}
 	// The monitoring is removed before the time is over.
-	Leave(t.Context(), s.state, s.sender, chat.now)
-	if len(chat.messages) != 1 || len(chat.messages[0].keys) != 0 {
+	if !Leave(t.Context(), s.state, s.sender) || len(chat.messages) != 1 || len(chat.messages[0].keys) != 0 {
 		t.Fatalf("%+v", chat.messages)
 	}
 }
@@ -787,6 +942,22 @@ func TestRootTakesOnlyOrders(t *testing.T) {
 		t.Fatal(got)
 	}
 
+	// The clock goes back by days, for example after a start without a network: a used order stays used, and what
+	// was done in that future does not count for the limits.
+	used := randomID()
+	chat.now = chat.now.Add(2 * time.Hour)
+	if got := order(used, OrderRestartServer); got != OrderDone || s.reboots() != 2 {
+		t.Fatal(got)
+	}
+	chat.now = chat.now.Add(-72 * time.Hour)
+	if got := order(used, OrderRestartServer); got != OrderAgain || s.reboots() != 2 {
+		t.Fatal(got)
+	}
+	if got := order(randomID(), OrderRestartServer); got != OrderDone || s.reboots() != 3 {
+		t.Fatal(got)
+	}
+	chat.now = chat.now.Add(72 * time.Hour)
+
 	// What stops an order does not count.
 	chat.now = chat.now.Add(2 * time.Hour)
 	release, err := lockFile(s.root.LockPath)
@@ -811,7 +982,7 @@ func TestRootTakesOnlyOrders(t *testing.T) {
 	if got := order(randomID(), OrderRestartVPN); got != OrderDone || len(s.docker.restarts) != 5 {
 		t.Fatalf("an entry server: %s, %q", got, s.docker.restarts)
 	}
-	if got := order(randomID(), OrderRestartServer); got != OrderDone || s.reboots() != 2 {
+	if got := order(randomID(), OrderRestartServer); got != OrderDone || s.reboots() != 4 {
 		t.Fatal(got)
 	}
 
@@ -822,6 +993,57 @@ func TestRootTakesOnlyOrders(t *testing.T) {
 	s.root.Config = Config{}
 	if got := order(randomID(), OrderRestartVPN); got != OrderOff {
 		t.Fatal(got)
+	}
+}
+
+func TestRestartOfTheVPNSaysWhatHappened(t *testing.T) {
+	r, docker := newRepairer(t)
+	o := Orderer{Repairer: r}
+	ours := func(service, status string) map[string]any {
+		return composeContainer(service, "xraykeeper", status, start.Add(-time.Hour))
+	}
+	for _, test := range []struct {
+		xray, haproxy string
+		fail, dead    bool
+		want          string
+		restarts      int
+	}{
+		{"running", "running", false, false, OrderDone, 2},
+		{"running", "exited", false, false, OrderPartly, 1},
+		{"running", "restarting", false, false, OrderPartly, 1},
+		{"exited", "exited", false, false, OrderStopped, 0},
+		{"paused", "", false, false, OrderStopped, 0},
+		{"restarting", "", false, false, OrderNotUp, 0},
+		{"exited", "dead", false, false, OrderNotUp, 0},
+		{"running", "", true, false, OrderDone, 1}, // stopped by the restart, and started again
+		{"running", "", true, true, OrderFailed, 1},
+	} {
+		docker.restarts, docker.fail, docker.dead = nil, test.fail, test.dead
+		docker.containers["xraykeeper-xray"], docker.containers["xraykeeper-haproxy"] = ours(serviceXray, test.xray), nil
+		if test.haproxy != "" {
+			docker.containers["xraykeeper-haproxy"] = ours(serviceHAProxy, test.haproxy)
+		}
+		if got := o.restartVPN(t.Context()); got != test.want || len(docker.restarts) != test.restarts {
+			t.Errorf("%+v: %s, %q", test, got, docker.restarts)
+		}
+	}
+}
+
+func TestTwoProgramsCleanTheAnswers(t *testing.T) {
+	dir := t.TempDir()
+	for i := range 300 {
+		if err := os.WriteFile(filepath.Join(dir, strconv.Itoa(i)), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	results := make(chan error, 4)
+	for range cap(results) {
+		go func() { results <- CleanAnswers(dir, time.Now().Add(time.Hour)) }()
+	}
+	for range cap(results) {
+		if err := <-results; err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
@@ -881,6 +1103,63 @@ func TestButtonsAreOffWithoutTheSetting(t *testing.T) {
 	}
 }
 
+// silentTelegram answers signs of life, and nothing that goes to Telegram.
+type silentTelegram struct {
+	signs []time.Time
+	asked int
+}
+
+func (s *silentTelegram) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.URL.Host == "signs.example.com" {
+		s.signs = append(s.signs, time.Now())
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: http.NoBody}, nil
+	}
+	s.asked++
+	<-r.Context().Done()
+	return nil, r.Context().Err()
+}
+
+func TestTheChecksGoOnWhenTelegramHangs(t *testing.T) {
+	s := newWatched(t)
+	synctest.Test(t, func(t *testing.T) {
+		away := &silentTelegram{}
+		client := &http.Client{Transport: away}
+		s.w.Now, s.w.Lookup = time.Now, func(context.Context, string) error { return nil }
+		s.w.Sender.HTTP, s.w.Sender.Heartbeat, s.w.Sender.Telegram.HTTP = client, "https://signs.example.com/", client
+		s.w.Phone = &Phone{On: true, Boot: func() string { return "" }, Now: time.Now}
+		// Something waits to be sent too, and something has to be deleted.
+		s.w.Engine.State = State{Outbox: []Note{{Text: "hello"}}, Phone: &PhoneState{Chat: s.w.Sender.Telegram.bot() + "/42", Message: 1, Delete: []Outdated{{Message: 2}, {Message: 3}}}}
+		ctx, stop := context.WithCancel(t.Context())
+		defer stop()
+		facts := func() {
+			s.facts.At = time.Now()
+			if err := WriteFacts(s.w.FactsPath, s.facts); err != nil {
+				t.Error(err)
+			}
+		}
+		facts()
+		go s.w.Run(ctx)
+		began := time.Now()
+		for time.Since(began) < time.Hour {
+			time.Sleep(Every)
+			facts()
+			if saved, err := LoadState(s.w.StatePath...); err != nil || time.Since(saved.Saved) > Every+stepAtMost {
+				t.Fatalf("after %s the last round is %s old, %v", time.Since(began), time.Since(saved.Saved), err)
+			}
+		}
+		for i, at := range away.signs {
+			if i > 0 && at.Sub(away.signs[i-1]) > heartbeatEvery+stepAtMost {
+				t.Errorf("no sign of life for %s", at.Sub(away.signs[i-1]))
+			}
+		}
+		if len(away.signs) < 12 || away.asked > 40 {
+			t.Errorf("%d signs of life, %d requests to Telegram", len(away.signs), away.asked)
+		}
+		stop()
+		synctest.Wait()
+	})
+}
+
 // The loop of the service looks after rounds and buttons.
 func TestTheServiceAsksForPresses(t *testing.T) {
 	chat := newFalseChat(t)
@@ -894,7 +1173,7 @@ func TestTheServiceAsksForPresses(t *testing.T) {
 	})
 	s.w.Sender.Telegram.Base, s.w.Now, s.w.Logger = chat.URL, time.Now, slog.New(slog.DiscardHandler)
 	s.w.Lookup = func(context.Context, string) error { return nil }
-	s.w.Phone = &Phone{On: true, Boot: func() string { return "" }}
+	s.w.Phone = &Phone{On: true, Boot: func() string { return "" }, Now: time.Now}
 	ctx, stop := context.WithCancel(t.Context())
 	ended := make(chan struct{})
 	go func() { s.w.Run(ctx); close(ended) }()

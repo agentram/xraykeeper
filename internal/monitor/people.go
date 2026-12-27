@@ -3,11 +3,14 @@ package monitor
 import (
 	"cmp"
 	"context"
+	"crypto/ecdh"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"path/filepath"
@@ -17,10 +20,15 @@ import (
 
 	"xraykeeper/internal/clientprofile"
 	"xraykeeper/internal/model"
+	"xraykeeper/internal/util"
+	"xraykeeper/internal/xraycfg"
 )
 
 // peoplePerPage is a guess: a page of buttons that fits on a phone.
 const peoplePerPage = 8
+
+// peopleAtMost is as much as is read of a file with many users; see Collector.read.
+const peopleAtMost = 32 << 20
 
 // Person is a name on a button.
 type Person struct {
@@ -32,7 +40,7 @@ type Person struct {
 const (
 	SubscriptionSent    = "sent"    // Link is its address
 	SubscriptionUnknown = "unknown" // there is one, and its present address is not known here
-	SubscriptionMaybe   = "maybe"   // this server does not deliver subscriptions
+	SubscriptionMaybe   = "maybe"   // nobody told this server about one
 )
 
 // PersonLink is the present link of one person.
@@ -90,7 +98,7 @@ func (p Peoples) all(ctx context.Context) ([]model.UserAccessStatus, error) {
 	}
 	defer response.Body.Close()
 	var status model.UserStatusResponse
-	if err := json.NewDecoder(response.Body).Decode(&status); err != nil {
+	if err := json.NewDecoder(io.LimitReader(response.Body, peopleAtMost)).Decode(&status); err != nil {
 		return nil, err
 	}
 	people := slices.DeleteFunc(status.Users, func(u model.UserAccessStatus) bool { return u.Username == "" || u.UUID == "" })
@@ -133,11 +141,68 @@ func (p Peoples) link(ctx context.Context, number uint32) Answer {
 	}
 	out := &PersonLink{Name: one.Username, Off: !one.EffectiveEnabled || one.BlockedByQuota}
 	if out.Link, out.Subscription = p.address(one); out.Link == "" {
+		if !p.deployed(srv) {
+			return Answer{Result: OrderDeploy}
+		}
 		if out.Link, err = clientprofile.Link(srv, model.User{Username: one.Username, UUID: one.UUID}, ""); err != nil {
 			return Answer{Result: OrderFailed}
 		}
 	}
 	return Answer{Result: OrderDone, Link: out}
+}
+
+// deployed reports whether Xray here accepts the links of srv. The settings come from the computer of the operator,
+// where they can be newer than the last deploy, or older after a return to a backup.
+func (p Peoples) deployed(srv model.Server) bool {
+	var config struct {
+		Inbounds []struct {
+			Tag    string `json:"tag"`
+			Stream struct {
+				Reality *struct {
+					Names []string `json:"serverNames"`
+					IDs   []string `json:"shortIds"`
+					Key   string   `json:"privateKey"`
+				} `json:"realitySettings"`
+				XHTTP *struct {
+					Path string `json:"path"`
+				} `json:"xhttpSettings"`
+			} `json:"streamSettings"`
+		} `json:"inbounds"`
+	}
+	profile := srv.NormalizedPrimaryProfile()
+	meta, known := model.LookupTransportProfile(profile)
+	if !known || json.Unmarshal(p.read("xray/config.json"), &config) != nil {
+		return false
+	}
+	path := "/"
+	if profile == model.TransportProfileXHTTPTLS || profile == model.TransportProfileXHTTPReality {
+		path = xraycfg.XHTTPPath(profile, srv.RealityPublicKey)
+	}
+	ids := util.ParseCSV(srv.RealityShortIDs)
+	found, accepts := false, meta.Kind != "reality"
+	for _, inbound := range config.Inbounds {
+		if inbound.Tag == meta.InboundTag {
+			found = inbound.Stream.XHTTP == nil || inbound.Stream.XHTTP.Path == path
+		}
+		if reality := inbound.Stream.Reality; reality != nil && meta.Kind == "reality" {
+			accepts = slices.Contains(reality.Names, srv.RealityServerName) && len(ids) > 0 && slices.Contains(reality.IDs, ids[0]) &&
+				publicKey(reality.Key) == xraycfg.NormalizeRealityKey(srv.RealityPublicKey)
+		}
+	}
+	return found && accepts
+}
+
+// publicKey returns the public key that belongs to a private one of REALITY.
+func publicKey(private string) string {
+	raw, err := base64.RawURLEncoding.DecodeString(xraycfg.NormalizeRealityKey(private))
+	if err != nil {
+		return ""
+	}
+	key, err := ecdh.X25519().NewPrivateKey(raw)
+	if err != nil {
+		return ""
+	}
+	return base64.RawURLEncoding.EncodeToString(key.PublicKey().Bytes())
 }
 
 var subscriptionAddress = regexp.MustCompile(`^https://[^/]+/sub/([0-9a-f]{32})/([A-Za-z0-9_-]{43})$`)
@@ -150,7 +215,7 @@ func (p Peoples) address(one model.UserAccessStatus) (address, known string) {
 	}
 	address, found := addresses[PersonKey(one.UUID)]
 	if !found {
-		return "", ""
+		return "", SubscriptionMaybe
 	}
 	parts := subscriptionAddress.FindStringSubmatch(address)
 	if parts == nil {

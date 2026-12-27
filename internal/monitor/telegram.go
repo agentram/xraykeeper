@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf16"
@@ -136,9 +137,17 @@ func (t Telegram) sendKeys(ctx context.Context, chat, text string, rows [][]key,
 
 // edit replaces a message and its buttons. gone says that there is no such message any more.
 func (t Telegram) edit(ctx context.Context, chat string, message int64, text string, rows [][]key) (gone bool, err error) {
+	return t.editMarked(ctx, chat, message, text, "", rows)
+}
+
+// editMarked is edit with one part of the text that a touch copies.
+func (t Telegram) editMarked(ctx context.Context, chat string, message int64, text, part string, rows [][]key) (gone bool, err error) {
 	request := plainMessage(chat, text, false)
 	delete(request, "disable_notification")
 	request["message_id"], request["reply_markup"] = message, keyboard(rows)
+	if marks := copied(text, part); marks != nil {
+		request["entities"] = marks
+	}
 	_, err = t.call(ctx, "editMessageText", request, nil)
 	switch text := refusedText(err); {
 	case strings.Contains(text, "message is not modified"):
@@ -183,21 +192,24 @@ type press struct {
 	Data string `json:"data"`
 }
 
+// updatesAtMost is the limit of Telegram for one answer.
+const updatesAtMost = 100
+
 // presses returns every press that Telegram still keeps, which is 150 seconds. It confirms nothing (no offset) and
-// does not wait, so all servers with this bot see the same ones. Only presses are asked for: messages of strangers
-// never get into the queue.
-func (t Telegram) presses(ctx context.Context) ([]press, time.Time, error) {
+// does not wait, so all servers with this bot see the same ones. Only presses are asked for, so messages of
+// strangers do not get into the queue. The ones from before stay there for a day; crowded says that they fill
+// the answer, so that presses behind them do not come. They are not ours to drop.
+func (t Telegram) presses(ctx context.Context) (out []press, crowded bool, date time.Time, err error) {
 	var updates []struct {
 		Press *press `json:"callback_query"`
 	}
-	date, err := t.call(ctx, "getUpdates", map[string]any{"timeout": 0, "allowed_updates": []string{"callback_query"}}, &updates)
-	var out []press
+	date, err = t.call(ctx, "getUpdates", map[string]any{"timeout": 0, "allowed_updates": []string{"callback_query"}}, &updates)
 	for _, update := range updates {
 		if update.Press != nil {
 			out = append(out, *update.Press)
 		}
 	}
-	return out, date, err
+	return out, len(updates) >= updatesAtMost && len(out) < len(updates), date, err
 }
 
 // answer ends the waiting sign on a button, with a short text or without.
@@ -224,38 +236,49 @@ func copied(text, part string) []textPart {
 
 func utf16Length(text string) int { return len(utf16.Encode([]rune(text))) }
 
-// sendMarked sends a text with one part that a touch copies, and returns its number.
-func (t Telegram) sendMarked(ctx context.Context, chat, text, part string) (int64, error) {
-	request := plainMessage(chat, text, false)
-	request["entities"] = copied(text, part)
-	var sent sentMessage
-	_, err := t.call(ctx, "sendMessage", request, &sent)
-	return sent.ID, err
-}
-
-// sendPicture sends a PNG with a text below it.
-func (t Telegram) sendPicture(ctx context.Context, chat string, png []byte, caption, part string) (int64, error) {
-	marks, err := json.Marshal(copied(caption, part))
+// sendPicture sends a PNG with a text below it and returns the number of the message.
+func (t Telegram) sendPicture(ctx context.Context, chat string, png []byte, caption string) (int64, error) {
+	kind, body, err := pictureForm(png, map[string]string{"chat_id": chat, "caption": caption})
 	if err != nil {
 		return 0, err
 	}
-	var body bytes.Buffer
-	form := multipart.NewWriter(&body)
-	err = errors.Join(form.WriteField("chat_id", chat), form.WriteField("caption", caption))
-	if part != "" {
-		err = errors.Join(err, form.WriteField("caption_entities", string(marks)))
+	var sent sentMessage
+	_, err = t.post(ctx, "sendPhoto", kind, body, &sent)
+	return sent.ID, err
+}
+
+// editPicture replaces the picture of a message and the text below it, with one part that a touch copies.
+func (t Telegram) editPicture(ctx context.Context, chat string, message int64, png []byte, caption, part string) error {
+	media := map[string]any{"type": "photo", "media": "attach://photo", "caption": caption}
+	if marks := copied(caption, part); marks != nil {
+		media["caption_entities"] = marks
+	}
+	raw, err := json.Marshal(media)
+	if err != nil {
+		return err
+	}
+	kind, body, err := pictureForm(png, map[string]string{"chat_id": chat, "message_id": strconv.FormatInt(message, 10), "media": string(raw)})
+	if err != nil {
+		return err
+	}
+	_, err = t.post(ctx, "editMessageMedia", kind, body, nil)
+	return err
+}
+
+// pictureForm makes the body of a request with a PNG, which the fields call attach://photo.
+func pictureForm(png []byte, fields map[string]string) (kind string, body []byte, err error) {
+	var out bytes.Buffer
+	form := multipart.NewWriter(&out)
+	for name, value := range fields {
+		err = errors.Join(err, form.WriteField(name, value))
 	}
 	file, createErr := form.CreateFormFile("photo", "qr.png")
 	if err = errors.Join(err, createErr); err != nil {
-		return 0, err
+		return "", nil, err
 	}
 	_, err = file.Write(png)
-	if err = errors.Join(err, form.Close()); err != nil {
-		return 0, err
-	}
-	var sent sentMessage
-	_, err = t.post(ctx, "sendPhoto", form.FormDataContentType(), body.Bytes(), &sent)
-	return sent.ID, err
+	err = errors.Join(err, form.Close()) // it writes the end
+	return form.FormDataContentType(), out.Bytes(), err
 }
 
 // outside makes one request. An error of the client names the address, which is a secret, so only its cause stays.

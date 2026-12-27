@@ -1,12 +1,16 @@
 package monitor
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
+	"image/color"
+	"image/png"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -24,8 +28,12 @@ const (
 	// After a press somebody has the phone in the hand. Below 3 seconds Telegram makes a request wait.
 	pollQuick = 4 * time.Second
 	quickFor  = 5 * time.Minute
-	// pressKept is a little more than the 150 seconds that Telegram keeps a press.
-	pressKept = 3 * time.Minute
+	// pollLongest is the longest wait when Telegram cannot be reached; a refused token waits up to longestWait.
+	pollLongest = 5 * time.Minute
+	// stepAtMost keeps a slow Telegram from holding up the round of a minute.
+	stepAtMost = Every / 2
+	// pressKept is much more than the 150 seconds that Telegram keeps a press, for a clock that jumps.
+	pressKept = 24 * time.Hour
 	// questionFor is how long "Yes, restart" works, and how long names of people stay in the chat.
 	questionFor = 2 * time.Minute
 	// linkKept is long enough to forward a link.
@@ -40,8 +48,8 @@ const (
 	qrSize        = 512 // as in `user link --qr-file`
 )
 
-// orderWait is how long an answer of root can take. The unit has 4 minutes, see internal/deploy.
-var orderWait = map[string]time.Duration{OrderRestartVPN: 5 * time.Minute, OrderRestartServer: 10 * time.Minute, OrderPeople: 30 * time.Second, OrderLink: 30 * time.Second}
+// orderWait is how long an answer of root can take. The unit has 5 minutes, see internal/deploy.
+var orderWait = map[string]time.Duration{OrderRestartVPN: 6 * time.Minute, OrderRestartServer: 10 * time.Minute, OrderPeople: 30 * time.Second, OrderLink: 30 * time.Second}
 
 // PhoneState is what the service remembers about the buttons. It has no names and no links.
 type PhoneState struct {
@@ -55,6 +63,25 @@ type PhoneState struct {
 	News    string    `json:"news,omitempty"`
 	// Delete are messages with links.
 	Delete []Outdated `json:"delete,omitempty"`
+	// Problem is why presses do not come, one of the Presses constants.
+	Problem string `json:"problem,omitempty"`
+}
+
+// Why presses do not come although Telegram answers.
+const (
+	PressesCrowded = "messages" // unread messages of the bot hide them
+	PressesWebhook = "webhook"  // another program gets them
+)
+
+// PressesText explains to a person why the buttons do not work.
+func PressesText(problem string) string {
+	switch problem {
+	case PressesCrowded:
+		return "The bot has 100 unread messages or more, so presses can get lost. Telegram drops these messages after a day."
+	case PressesWebhook:
+		return "Another program takes everything that the bot gets (a webhook), so the buttons do not work. Connect a new bot with `xraykeeper monitor token --all`."
+	}
+	return ""
 }
 
 // Handled is a press, or a button that works once.
@@ -84,15 +111,21 @@ type Phone struct {
 	Orders  string // the folder for the orders
 	Answers string // the folder with the answers of root
 	Boot    func() string
+	Now     func() time.Time
 
 	next, quickUntil time.Time
-	view             *view // what the message shows instead of the state
-	looked           time.Time
-	shown            string
-	shownAt          time.Time
-	nextShow         time.Time
-	nextDelete       time.Time
-	order            *Order // written after the message says so
+	webhookUntil     time.Time // until then nobody asks for presses, because another program gets them
+	// Until resume Telegram is not asked for anything. wait grows with every step that fails.
+	resume     time.Time
+	wait       time.Duration
+	failed     bool  // in this step
+	view       *view // what the message shows instead of the state
+	looked     time.Time
+	shown      string
+	shownAt    time.Time
+	nextShow   time.Time
+	nextDelete time.Time
+	order      *Order // written after the message says so
 }
 
 // view is a question or a page of people. It is only in memory.
@@ -107,21 +140,71 @@ func (p *Phone) pause(state *State, now time.Time) time.Duration {
 	if !p.On && state.Phone == nil {
 		return Every
 	}
+	quiet := p.quiet(state).Sub(now)
 	if !p.On { // the rest of the chat has to be cleaned; shorter than a round, because every round starts this again
-		return pollEvery
+		return max(quiet, pollEvery)
 	}
 	if state.Phone != nil && state.Phone.Waiting != nil {
-		return time.Second
+		return max(quiet, time.Second)
 	}
-	return max(0, p.next.Sub(now))
+	return max(quiet, p.next.Sub(now), 0)
 }
 
-// step does what is due. save returns false when the state was not written anywhere.
-func (p *Phone) step(ctx context.Context, state *State, s *Sender, now time.Time, save func() bool) {
+// quiet returns until when Telegram is left alone, also because it asked the messages to wait.
+func (p *Phone) quiet(state *State) time.Time {
+	if d := state.Messages; d != nil && d.Reason == SendTooMany && d.NextTry.After(p.resume) {
+		return d.NextTry
+	}
+	return p.resume
+}
+
+// fail notes an error of Telegram. When it is about one request, only that one waits, and the answer is how long.
+// Otherwise nothing is asked for a while: each request could take outsideAnswer, and the checks would wait for it.
+func (p *Phone) fail(state *State, err error) time.Duration {
+	var refused *TelegramError
+	isRefused := errors.As(err, &refused)
+	longest := longestWait
+	switch {
+	case !isRefused || refused.Code >= http.StatusInternalServerError:
+		longest = pollLongest
+	case refused.Code == http.StatusTooManyRequests:
+	case refused.Code == http.StatusUnauthorized, refused.Code == http.StatusForbidden, refused.Code == http.StatusNotFound:
+	default:
+		return firstWait
+	}
+	p.failed = true
+	p.wait = min(max(2*p.wait, firstWait), longest)
+	wait := p.wait
+	if isRefused && refused.RetryAfter > 0 {
+		wait = max(wait, refused.RetryAfter)
+	}
+	p.resume = p.Now().Add(wait)
+	if isRefused && refused.Code == http.StatusTooManyRequests && state.Messages != nil && state.Messages.NextTry.Before(p.resume) {
+		state.Messages.NextTry = p.resume.UTC() // the messages come from the same bot
+	}
+	return wait
+}
+
+// webhook reports whether another program gets what the bot gets. The same code stands for another server that
+// asked at the same moment, which is over at once.
+func webhook(err error) bool {
+	var refused *TelegramError
+	return errors.As(err, &refused) && refused.Code == http.StatusConflict && strings.Contains(strings.ToLower(refused.Text), "webhook")
+}
+
+// step does what is due.
+func (p *Phone) step(ctx context.Context, state *State, s *Sender, save func() kept) {
 	if s.Telegram == nil {
 		state.Phone = nil
 		return
 	}
+	now := p.Now()
+	if now.Before(p.quiet(state)) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, stepAtMost)
+	defer cancel()
+	p.failed = false
 	if chat := s.Telegram.bot() + "/" + s.ChatID; state.Phone == nil || state.Phone.Chat != chat {
 		if !p.On {
 			state.Phone = nil
@@ -130,22 +213,30 @@ func (p *Phone) step(ctx context.Context, state *State, s *Sender, now time.Time
 		state.Phone, p.shown = &PhoneState{Chat: chat}, ""
 	}
 	d := state.Phone
-	p.deleteDue(ctx, d, s, now, save)
+	p.deleteDue(ctx, state, s, now, save)
 	if !p.On {
-		if p.leave(ctx, d, s, now); d.Message == 0 && len(d.Delete) == 0 {
+		if p.leave(ctx, state, s, now); d.Message == 0 && len(d.Delete) == 0 {
 			state.Phone = nil
 			save()
 		}
 		return
 	}
 	d.Handled = slices.DeleteFunc(d.Handled, func(h Handled) bool { return now.After(h.Until) })
-	p.look(ctx, d, s, now, save)
-	if !now.Before(p.next) {
-		p.poll(ctx, state, s, now, save)
+	p.look(ctx, state, s, now, save)
+	polled := !p.failed && !now.Before(p.next)
+	if polled && now.Before(p.webhookUntil) {
+		p.next = now.Add(pollEvery) // only to keep the message up to date
+	} else if polled {
+		p.poll(ctx, state, s, save)
 	}
-	p.show(ctx, state, s, now, save)
+	if !p.failed {
+		p.show(ctx, state, s, now, save)
+	}
+	if polled && !p.failed {
+		p.wait = 0
+	}
 	if p.order != nil {
-		p.order.At = now.UTC()
+		p.order.At = p.Now().UTC() // the requests before took a while, and root refuses an old one
 		if err := writeJSON(filepath.Join(p.Orders, p.order.ID+".json"), p.order, 0o600); err != nil {
 			d.Waiting, d.News = nil, "The order could not be written. Nothing was done."
 		}
@@ -154,18 +245,26 @@ func (p *Phone) step(ctx context.Context, state *State, s *Sender, now time.Time
 }
 
 // poll asks for presses.
-func (p *Phone) poll(ctx context.Context, state *State, s *Sender, now time.Time, save func() bool) {
-	presses, date, err := s.Telegram.presses(ctx)
+func (p *Phone) poll(ctx context.Context, state *State, s *Sender, save func() kept) {
+	presses, crowded, date, err := s.Telegram.presses(ctx)
+	now := p.Now()
 	s.answered(now, date)
 	p.next = now.Add(pollEvery)
 	if now.Before(p.quickUntil) {
 		p.next = now.Add(pollQuick)
 	}
-	var refused *TelegramError
-	if errors.As(err, &refused) && refused.Code != http.StatusConflict { // another server asked at the same moment
-		p.next = now.Add(max(refused.RetryAfter, firstWait))
-	}
 	d := state.Phone
+	switch {
+	case webhook(err):
+		d.Problem, p.webhookUntil = PressesWebhook, now.Add(longestWait)
+	case err == nil && crowded:
+		d.Problem = PressesCrowded
+	case err == nil:
+		d.Problem = ""
+	}
+	if err != nil {
+		p.fail(state, err)
+	}
 	for _, one := range presses {
 		// Only the saved person, and only in the chat with the bot. In a private chat both have one number.
 		if strconv.FormatInt(one.From.ID, 10) != s.ChatID || strconv.FormatInt(one.Message.Chat.ID, 10) != s.ChatID || one.Message.Chat.Type != "private" {
@@ -180,16 +279,26 @@ func (p *Phone) poll(ctx context.Context, state *State, s *Sender, now time.Time
 		if one.Message.ID != 0 && one.Message.ID != d.Message {
 			// The buttons of another message, for example the one of `monitor test`. It takes the place, so a
 			// message that the person deleted only on the phone comes back this way.
-			if d.Message != 0 {
-				_ = s.Telegram.remove(ctx, s.ChatID, d.Message)
+			if d.Message != 0 && !p.failed {
+				if err := s.Telegram.remove(ctx, s.ChatID, d.Message); err != nil {
+					p.fail(state, err)
+				}
 			}
 			d.Message, p.shown = one.Message.ID, ""
 		}
 		note := p.pressed(d, s, b, id, now)
-		if saved := save(); !saved && p.order != nil {
+		needed := keptInMemory
+		if p.order != nil && p.order.Do == OrderRestartServer {
+			needed = keptOnDisk // the press is still in the queue when the server is back
+		}
+		if save() < needed && p.order != nil {
 			p.order, d.Waiting, note = nil, nil, "This cannot be noted on the server, so nothing was done."
 		}
-		_ = s.Telegram.answer(ctx, one.ID, note) // it only ends the waiting sign
+		if !p.failed {
+			if err := s.Telegram.answer(ctx, one.ID, note); err != nil {
+				p.fail(state, err) // the answer only ends the waiting sign, but the next request would wait too
+			}
+		}
 	}
 }
 
@@ -265,14 +374,18 @@ var orderNews = map[string]string{
 	OrderAgain:    "This was done already, so it was not done again.",
 	OrderBusy:     "Another command changes the server right now, so nothing was done. Try again in a few minutes.",
 	OrderPackages: "Updates are being installed, so the server was not restarted. Try again in a few minutes.",
-	OrderStopped:  "The VPN was stopped by hand or is not on this server, so nothing was started.",
+	OrderStopped:  "The VPN is stopped or not on this server, so nothing was started.",
 	OrderDocker:   "Docker does not run, so nothing was done.",
 	OrderDisk:     "The server cannot note the order on its disk, so nothing was done.",
 	OrderNobody:   "This person is not on the server any more, or has a new link. Open the list again.",
+	OrderPartly:   "Only a part of the VPN was restarted: Xray or HAProxy does not run on this server.",
+	OrderNotUp:    "The VPN does not stay up, although nobody stopped it, so a restart does not help.",
+	OrderDeploy:   "The server runs with other settings than the ones that this link would have.",
 }
 
 // look takes the answer of root.
-func (p *Phone) look(ctx context.Context, d *PhoneState, s *Sender, now time.Time, save func() bool) {
+func (p *Phone) look(ctx context.Context, state *State, s *Sender, now time.Time, save func() kept) {
+	d := state.Phone
 	if d.Waiting == nil || p.order != nil {
 		return
 	}
@@ -282,7 +395,7 @@ func (p *Phone) look(ctx context.Context, d *PhoneState, s *Sender, now time.Tim
 	switch {
 	case err == nil:
 		d.Waiting = nil
-		p.take(ctx, d, s, waiting, *answer, now)
+		p.take(ctx, state, s, waiting, *answer, now, save)
 	case waiting.Do == OrderRestartServer && waiting.Boot != "" && p.Boot() != waiting.Boot:
 		d.Waiting = nil
 		d.News = fmt.Sprintf("The server was restarted at %s and was away for %s.", clock(waiting.At), away(age))
@@ -306,7 +419,8 @@ func away(d time.Duration) string {
 	return short(d)
 }
 
-func (p *Phone) take(ctx context.Context, d *PhoneState, s *Sender, waiting Waiting, answer Answer, now time.Time) {
+func (p *Phone) take(ctx context.Context, state *State, s *Sender, waiting Waiting, answer Answer, now time.Time, save func() kept) {
+	d := state.Phone
 	switch {
 	case answer.Result == OrderTooMany:
 		limit := orderLimits[waiting.Do]
@@ -315,20 +429,26 @@ func (p *Phone) take(ctx context.Context, d *PhoneState, s *Sender, waiting Wait
 		if d.News = orderNews[answer.Result]; d.News == "" {
 			d.News = "That did not work."
 			if waiting.Do == OrderRestartVPN {
-				d.News = "The restart of the VPN did not work. Next: restart the server, or " + doctorCommandFor(s)
+				d.News = "The restart of the VPN did not work. Next: restart the server, or " + commandFor(s, doctorCommand)
 			}
+		}
+		switch answer.Result {
+		case OrderPartly, OrderNotUp:
+			d.News += " Next: " + commandFor(s, doctorCommand)
+		case OrderDeploy:
+			d.News += " Next: " + commandFor(s, "xraykeeper deploy <server>")
 		}
 	case waiting.Do == OrderRestartVPN:
 		d.News = "The VPN was restarted at " + clock(now) + "."
 	case waiting.Do == OrderPeople:
 		p.view = p.list(s, answer, now)
 	case waiting.Do == OrderLink && answer.Link != nil:
-		d.News = p.sendLink(ctx, d, s, *answer.Link, now)
+		d.News = p.sendLink(ctx, state, s, *answer.Link, now, save)
 	}
 }
 
-func doctorCommandFor(s *Sender) string {
-	return strings.TrimPrefix(s.withNext("", Problem{Next: doctorCommand}), ". Next: ") + "."
+func commandFor(s *Sender, command string) string {
+	return strings.TrimPrefix(s.withNext("", Problem{Next: command}), ". Next: ") + "."
 }
 
 func times(n int) string {
@@ -363,8 +483,9 @@ func (p *Phone) list(s *Sender, answer Answer, now time.Time) *view {
 	return v
 }
 
-// sendLink sends the link with its QR code, and notes that the message has to go.
-func (p *Phone) sendLink(ctx context.Context, d *PhoneState, s *Sender, link PersonLink, now time.Time) string {
+// sendLink sends the link with its QR code. The message comes first without them, and its number is saved: an answer
+// that gets lost on the way must not leave a link in the chat that nobody deletes.
+func (p *Phone) sendLink(ctx context.Context, state *State, s *Sender, link PersonLink, now time.Time, save func() kept) string {
 	what := "the link of "
 	if link.Subscription == SubscriptionSent {
 		what = "the address of the subscription of "
@@ -382,45 +503,78 @@ func (p *Phone) sendLink(ctx context.Context, d *PhoneState, s *Sender, link Per
 	}
 	gone := now.Add(linkKept)
 	text += "\nThis message is deleted at " + gone.UTC().Format("15:04 UTC") + "."
-	sent := func(message int64, err error) bool {
-		if err == nil && message != 0 {
-			d.Delete = append(d.Delete, Outdated{Message: message, At: gone.UTC()})
+	d := state.Phone
+	empty := s.Label + ": a link comes into this message."
+	noted := func(message int64, err error) bool {
+		if err != nil {
+			p.fail(state, err)
+			return false
 		}
-		return err == nil
+		d.Delete = append(d.Delete, Outdated{Message: message, At: gone.UTC()})
+		return save() > keptNowhere
 	}
-	png, err := qrcode.Encode(link.Link, qrcode.Medium, qrSize)
-	if err == nil && utf16Length(text) <= captionAtMost {
-		if sent(s.Telegram.sendPicture(ctx, s.ChatID, png, text, link.Link)) {
-			return "The link was sent."
+	picture := func(caption, part string) bool {
+		code, err := qrcode.Encode(link.Link, qrcode.Medium, qrSize)
+		if err != nil {
+			return false
 		}
-		return "Telegram did not take the link. Try again."
+		message, err := s.Telegram.sendPicture(ctx, s.ChatID, emptyPicture(), empty)
+		if !noted(message, err) {
+			return false
+		}
+		if err := s.Telegram.editPicture(ctx, s.ChatID, message, code, caption, part); err != nil {
+			p.fail(state, err)
+			return false
+		}
+		return true
 	}
-	if utf16Length(text) > textAtMost {
+	const refused = "Telegram did not take the link. Try again."
+	switch length := utf16Length(text); {
+	case length <= captionAtMost:
+		if !picture(text, link.Link) {
+			return refused
+		}
+		return "The link was sent."
+	case length > textAtMost:
 		return "This link is too long for Telegram. See Desk."
 	}
-	if !sent(s.Telegram.sendMarked(ctx, s.ChatID, text, link.Link)) {
-		return "Telegram did not take the link. Try again."
+	message, err := s.Telegram.sendKeys(ctx, s.ChatID, empty, nil, false)
+	if !noted(message, err) {
+		return refused
 	}
-	if err != nil || !sent(s.Telegram.sendPicture(ctx, s.ChatID, png, "", "")) {
+	if _, err := s.Telegram.editMarked(ctx, s.ChatID, message, text, link.Link, nil); err != nil {
+		p.fail(state, err)
+		return refused
+	}
+	if !picture("", "") {
 		return "The link was sent without a QR code."
 	}
 	return "The link was sent."
 }
 
+// emptyPicture takes the place of a QR code until its message is noted.
+func emptyPicture() []byte {
+	var out bytes.Buffer
+	_ = png.Encode(&out, image.NewPaletted(image.Rect(0, 0, qrSize, qrSize), color.Palette{color.White})) // into memory
+	return out.Bytes()
+}
+
 // deleteDue deletes the messages with links after their time.
-func (p *Phone) deleteDue(ctx context.Context, d *PhoneState, s *Sender, now time.Time, save func() bool) {
+func (p *Phone) deleteDue(ctx context.Context, state *State, s *Sender, now time.Time, save func() kept) {
+	d := state.Phone
 	before := len(d.Delete)
 	if now.Before(p.nextDelete) {
 		return
 	}
 	d.Delete = slices.DeleteFunc(d.Delete, func(o Outdated) bool {
-		if now.Before(o.At) && o.At.Sub(now) <= linkKept {
+		if p.failed || now.Before(o.At) && o.At.Sub(now) <= linkKept {
 			return false
 		}
-		if s.Telegram.remove(ctx, s.ChatID, o.Message) == nil {
+		err := s.Telegram.remove(ctx, s.ChatID, o.Message)
+		if err == nil {
 			return true
 		}
-		p.nextDelete = now.Add(firstWait)
+		p.nextDelete = now.Add(p.fail(state, err))
 		return now.Sub(o.At) > deleteUntil
 	})
 	if len(d.Delete) != before {
@@ -429,27 +583,42 @@ func (p *Phone) deleteDue(ctx context.Context, d *PhoneState, s *Sender, now tim
 }
 
 // leave takes the buttons away.
-func (p *Phone) leave(ctx context.Context, d *PhoneState, s *Sender, now time.Time) {
-	if d.Message == 0 || now.Before(p.nextShow) {
+func (p *Phone) leave(ctx context.Context, state *State, s *Sender, now time.Time) {
+	d := state.Phone
+	if d.Message == 0 || p.failed || now.Before(p.nextShow) {
 		return
 	}
 	if _, err := s.Telegram.edit(ctx, s.ChatID, d.Message, s.Label+": the buttons are turned off.", nil); err != nil {
-		p.nextShow = now.Add(firstWait)
+		p.nextShow = now.Add(p.fail(state, err))
 		return
 	}
 	d.Message = 0
 }
 
-// Leave removes what the monitoring left in the chat, before it is taken off the server.
-func Leave(ctx context.Context, state State, s Sender, now time.Time) {
+// What `xraykeeper-monitor leave` prints: that it found a link, and that it left none.
+const (
+	LinkInChat = "link-in-chat"
+	ChatClean  = "chat-clean"
+)
+
+// LinksLeft reports whether a message with a link is in the chat.
+func (d *PhoneState) LinksLeft() bool { return d != nil && len(d.Delete) > 0 }
+
+// Leave removes what the monitoring left in the chat, before it is taken off the server or gets another bot. It
+// returns false when a message with a link stays.
+func Leave(ctx context.Context, state State, s Sender) bool {
 	d := state.Phone
 	if d == nil || s.Telegram == nil || d.Chat != s.Telegram.bot()+"/"+s.ChatID {
-		return
+		return !d.LinksLeft()
 	}
+	clean := true
 	for _, one := range d.Delete {
-		_ = s.Telegram.remove(ctx, s.ChatID, one.Message)
+		clean = s.Telegram.remove(ctx, s.ChatID, one.Message) == nil && clean
 	}
-	(&Phone{}).leave(ctx, d, &s, now)
+	if clean { // otherwise Telegram does not answer
+		(&Phone{Now: time.Now}).leave(ctx, &state, &s, time.Now())
+	}
+	return clean
 }
 
 // text is the state of the server for the message.
@@ -482,6 +651,9 @@ func (p *Phone) text(state *State, s *Sender) string {
 	if state.Phone.News != "" {
 		b.WriteString("\n\n" + state.Phone.News)
 	}
+	if why := PressesText(state.Phone.Problem); why != "" {
+		b.WriteString("\n\n" + why)
+	}
 	if state.Messages != nil && !state.Messages.MutedUntil.IsZero() {
 		b.WriteString("\n\nNo messages until " + clock(state.Messages.MutedUntil) + ".")
 	}
@@ -503,7 +675,7 @@ func (p *Phone) keys(chat string) [][]key {
 }
 
 // show brings the message in the chat up to date. A new one is sent only when the old one is gone.
-func (p *Phone) show(ctx context.Context, state *State, s *Sender, now time.Time, save func() bool) {
+func (p *Phone) show(ctx context.Context, state *State, s *Sender, now time.Time, save func() kept) {
 	d := state.Phone
 	if p.view != nil && !now.Before(p.view.until) {
 		p.view = nil
@@ -523,18 +695,10 @@ func (p *Phone) show(ctx context.Context, state *State, s *Sender, now time.Time
 	if now.Before(p.nextShow) || content == p.shown && now.Sub(p.shownAt) < panelEvery {
 		return
 	}
-	failed := func(err error) {
-		wait := firstWait
-		var refused *TelegramError
-		if errors.As(err, &refused) {
-			wait = max(wait, refused.RetryAfter)
-		}
-		p.nextShow = now.Add(wait)
-	}
 	if d.Message != 0 {
 		gone, err := s.Telegram.edit(ctx, s.ChatID, d.Message, text, rows)
 		if err != nil {
-			failed(err)
+			p.nextShow = now.Add(p.fail(state, err))
 			return
 		}
 		if gone {
@@ -544,7 +708,7 @@ func (p *Phone) show(ctx context.Context, state *State, s *Sender, now time.Time
 	if d.Message == 0 {
 		message, err := s.Telegram.sendKeys(ctx, s.ChatID, text, rows, true)
 		if err != nil {
-			failed(err)
+			p.nextShow = now.Add(p.fail(state, err))
 			return
 		}
 		d.Message = message
@@ -555,7 +719,7 @@ func (p *Phone) show(ctx context.Context, state *State, s *Sender, now time.Time
 
 // ReadPhone reads what the installation allows. Without the key there are no buttons.
 func ReadPhone(config Config, keyPath string) (*Phone, error) {
-	phone := &Phone{Links: config.Links, Orders: OrdersDir, Answers: AnswersDir, Boot: bootID}
+	phone := &Phone{Links: config.Links, Orders: OrdersDir, Answers: AnswersDir, Boot: bootID, Now: time.Now}
 	if !config.Remote {
 		return phone, nil
 	}

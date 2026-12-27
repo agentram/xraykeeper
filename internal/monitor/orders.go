@@ -64,6 +64,9 @@ const (
 	OrderDocker   = "docker"   // Docker does not run
 	OrderDisk     = "disk"     // the order cannot be noted
 	OrderNobody   = "nobody"   // the person is not on the server any more
+	OrderPartly   = "partly"   // only Xray or only HAProxy was restarted, the other one does not run
+	OrderNotUp    = "not_up"   // the VPN does not stay up, and nobody stopped it
+	OrderDeploy   = "deploy"   // the server runs with other settings than the ones of the link
 )
 
 // Answer is what root writes for the service.
@@ -168,15 +171,15 @@ func (o Orderer) do(ctx context.Context, order Order) Answer {
 		return Answer{Result: OrderDisk}
 	}
 	now, lately := o.Now(), 0
-	// Something from the future was noted while the clock was wrong. A small jump counts, a large one would close
-	// the way for ever.
-	before = slices.DeleteFunc(before, func(d done) bool { return now.Sub(d.At).Abs() > ordersKept })
+	// Something from the future was noted before the clock went back. Its button must not work again.
+	before = slices.DeleteFunc(before, func(d done) bool { return now.Sub(d.At) > ordersKept })
 	limit := orderLimits[order.Do]
 	for _, d := range before {
 		if d.ID == order.ID {
 			return Answer{Result: OrderAgain}
 		}
-		if d.Do == order.Do && now.Sub(d.At) < limit.within {
+		// A small jump of the clock counts, a large one would close the way for ever.
+		if age := now.Sub(d.At); d.Do == order.Do && age < limit.within && age > -ordersKept {
 			lately++
 		}
 	}
@@ -231,15 +234,22 @@ func (o Orderer) dockerIsDown(ctx context.Context) bool {
 }
 
 // restartVPN restarts what people are connected to: Xray, and HAProxy on an entry server. What a person
-// stopped stays stopped.
+// stopped stays stopped. It is done only when everything that belongs to this server was restarted.
 func (o Orderer) restartVPN(ctx context.Context) string {
-	client, result := o.docker(), OrderStopped
+	client := o.docker()
+	restarted, stopped, notUp := 0, 0, 0
 	for _, service := range []string{serviceXray, serviceHAProxy} {
 		details, err := o.find(ctx, client, service)
 		var status statusError
 		switch {
-		case errors.Is(err, errLeftAlone), errors.As(err, &status) && status == http.StatusNotFound:
-			continue // not running, or not a part of this server
+		case errors.Is(err, errNotOurs), errors.As(err, &status) && status == http.StatusNotFound:
+			continue // not a part of this server
+		case errors.Is(err, errStopped):
+			stopped++
+			continue
+		case errors.Is(err, errNotUp):
+			notUp++
+			continue
 		case err != nil:
 			o.Logger.Error("restart", "service", service, "error", err)
 			return OrderFailed
@@ -247,9 +257,17 @@ func (o Orderer) restartVPN(ctx context.Context) string {
 		if o.restartNow(ctx, client, service, details).Result != Repaired {
 			return OrderFailed
 		}
-		result = OrderDone
+		restarted++
 	}
-	return result
+	switch {
+	case restarted > 0 && stopped+notUp > 0:
+		return OrderPartly
+	case restarted > 0:
+		return OrderDone
+	case notUp > 0:
+		return OrderNotUp
+	}
+	return OrderStopped
 }
 
 // restartServer does what `systemctl reboot` does (see systemctl(1)), but without asking logind, which would
@@ -271,7 +289,10 @@ func CleanAnswers(dir string, until time.Time) error {
 	for _, entry := range entries {
 		info, infoErr := entry.Info()
 		if infoErr == nil && !info.ModTime().After(until) {
-			err = errors.Join(err, os.Remove(filepath.Join(dir, entry.Name())))
+			// The timer and the orders clean at the same time now and then.
+			if removed := os.Remove(filepath.Join(dir, entry.Name())); !errors.Is(removed, os.ErrNotExist) {
+				err = errors.Join(err, removed)
+			}
 		}
 	}
 	return err

@@ -126,7 +126,8 @@ func TestLogsOfRepairsKeepTheOnesOfDeploys(t *testing.T) {
 type fakeDocker struct {
 	containers map[string]map[string]any // by name
 	restarts   []string
-	fail       bool
+	fail       bool // a restart stops the container and does not start it
+	dead       bool // a start does not work either
 }
 
 func (f *fakeDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -149,8 +150,20 @@ func (f *fakeDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case action == "restart" && r.Method == http.MethodPost:
 		f.restarts = append(f.restarts, name)
 		if f.fail {
+			for _, one := range f.containers {
+				if one != nil && one["Id"] == name {
+					one["State"].(map[string]any)["Status"] = "exited"
+				}
+			}
 			w.WriteHeader(http.StatusInternalServerError)
 			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	case action == "start" && r.Method == http.MethodPost && !f.dead:
+		for _, one := range f.containers {
+			if one != nil && one["Id"] == name {
+				one["State"] = map[string]any{"Status": "running", "StartedAt": start}
+			}
 		}
 		w.WriteHeader(http.StatusNoContent)
 	case action == "logs":
@@ -273,7 +286,7 @@ func TestRepairStandsBack(t *testing.T) {
 		t.Fatalf("an old request: %v %q", err, docker.restarts)
 	}
 	// A restart that fails counts.
-	docker.fail = true
+	docker.fail, docker.dead = true, true
 	if got := r.ask(t, serviceXray); len(got) != 1 || got[0].Result != RepairFailed {
 		t.Fatalf("%+v", got)
 	}

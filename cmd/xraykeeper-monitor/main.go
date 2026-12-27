@@ -61,11 +61,13 @@ func facts() error {
 	}
 	previous, _ := monitor.ReadFacts(monitor.FactsFile) // none in the first round
 	facts := collector(limits).Collect(context.Background(), previous)
-	err = errors.Join(monitor.WriteFacts(monitor.FactsFile, facts), monitor.CleanAnswers(monitor.AnswersDir, time.Now().Add(-monitor.AnswersKept)))
-	if err != nil || config.NoRepair {
+	if err := monitor.WriteFacts(monitor.FactsFile, facts); err != nil {
 		return err
 	}
-	return monitor.RequestRepairs(facts, []string{monitor.RepairsFile, monitor.RepairsKept}, monitor.RequestFile)
+	if !config.NoRepair {
+		err = monitor.RequestRepairs(facts, []string{monitor.RepairsFile, monitor.RepairsKept}, monitor.RequestFile)
+	}
+	return errors.Join(err, monitor.CleanAnswers(monitor.AnswersDir, time.Now().Add(-monitor.AnswersKept)))
 }
 
 func collector(limits monitor.Limits) monitor.Collector {
@@ -147,7 +149,12 @@ func leave() error {
 		return err
 	}
 	state, _ := monitor.LoadState(monitor.StateCopy, monitor.StateFile)
-	monitor.Leave(context.Background(), state, sender, time.Now())
+	if state.Phone.LinksLeft() {
+		fmt.Println(monitor.LinkInChat) // before it is tried: the caller does not wait for ever
+	}
+	if monitor.Leave(context.Background(), state, sender) {
+		fmt.Println(monitor.ChatClean)
+	}
 	return nil
 }
 

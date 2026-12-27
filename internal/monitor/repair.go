@@ -251,7 +251,12 @@ type containerDetails struct {
 	}
 }
 
-var errLeftAlone = errors.New("the container is not one of XrayKeeper that runs")
+// Why find returns no container to restart.
+var (
+	errNotOurs = errors.New("the container is not one of XrayKeeper")
+	errStopped = errors.New("the container is stopped") // by a person: Docker starts one again that ended by itself
+	errNotUp   = errors.New("the container does not stay up")
+)
 
 // find returns the container of a service when it is ours and runs.
 func (r Repairer) find(ctx context.Context, client *http.Client, service string) (containerDetails, error) {
@@ -262,12 +267,15 @@ func (r Repairer) find(ctx context.Context, client *http.Client, service string)
 		return details, err
 	}
 	if details.Config.Labels["com.docker.compose.project"] != "xraykeeper" || details.Config.Labels["com.docker.compose.service"] != service {
-		return details, errLeftAlone
+		return details, errNotOurs
 	}
-	if details.State.Status != "running" {
-		return details, fmt.Errorf("%w: %s", errLeftAlone, details.State.Status)
+	switch details.State.Status {
+	case "running":
+		return details, nil
+	case "exited", "paused":
+		return details, errStopped
 	}
-	return details, nil
+	return details, fmt.Errorf("%w: %s", errNotUp, details.State.Status)
 }
 
 // restart restarts the container of a service. No result means that there is nothing to repair any more.
@@ -293,7 +301,7 @@ func (r Repairer) restartNow(ctx context.Context, client *http.Client, service s
 	} else {
 		done.LogSaved = true
 	}
-	if err := r.restartContainer(ctx, client, details.ID); err != nil {
+	if err := r.restartContainer(ctx, client, details); err != nil {
 		r.Logger.Error("restart", "service", service, "error", err)
 		done.Result = RepairFailed
 		return done
@@ -301,7 +309,7 @@ func (r Repairer) restartNow(ctx context.Context, client *http.Client, service s
 	if service == serviceWeb {
 		// The delivery lives in the network of the web service, and that one is new now.
 		if delivery, err := r.find(ctx, client, serviceDelivery); err == nil {
-			if err := r.restartContainer(ctx, client, delivery.ID); err != nil {
+			if err := r.restartContainer(ctx, client, delivery); err != nil {
 				r.Logger.Error("restart", "service", serviceDelivery, "error", err)
 			}
 		}
@@ -309,10 +317,33 @@ func (r Repairer) restartNow(ctx context.Context, client *http.Client, service s
 	return done
 }
 
-func (r Repairer) restartContainer(ctx context.Context, client *http.Client, id string) error {
+// restartContainer restarts a container. A restart that stops it and cannot start it, or takes too long, would
+// leave it as if a person had stopped it, so it is started once more then.
+func (r Repairer) restartContainer(ctx context.Context, client *http.Client, details containerDetails) error {
+	err := r.post(ctx, client, details.ID, fmt.Sprintf("restart?t=%d", stopSeconds))
+	if err == nil {
+		return nil
+	}
+	r.Logger.Warn("the restart did not work, so the container is started", "error", err)
+	if second := r.post(ctx, client, details.ID, "start"); second != nil {
+		return errors.Join(err, second)
+	}
+	asking, cancel := context.WithTimeout(ctx, logTimeout)
+	defer cancel()
+	var now containerDetails
+	if second := getJSON(asking, client, "http://docker/containers/"+url.PathEscape(details.ID)+"/json", "", &now); second != nil {
+		return errors.Join(err, second)
+	}
+	if now.State.Status != "running" || !now.State.StartedAt.After(details.State.StartedAt) {
+		return err // it runs as before, or not at all
+	}
+	return nil
+}
+
+func (r Repairer) post(ctx context.Context, client *http.Client, id, action string) error {
 	ctx, cancel := context.WithTimeout(ctx, restartTimeout)
 	defer cancel()
-	address := fmt.Sprintf("http://docker/containers/%s/restart?t=%d", url.PathEscape(id), stopSeconds)
+	address := "http://docker/containers/" + url.PathEscape(id) + "/" + action
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, address, nil)
 	if err != nil {
 		return err
@@ -322,7 +353,8 @@ func (r Repairer) restartContainer(ctx context.Context, client *http.Client, id 
 		return err
 	}
 	defer response.Body.Close()
-	if response.StatusCode != http.StatusNoContent {
+	// 304: it runs already.
+	if response.StatusCode != http.StatusNoContent && response.StatusCode != http.StatusNotModified {
 		return statusError(response.StatusCode)
 	}
 	return nil
