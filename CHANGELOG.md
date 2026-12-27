@@ -4,6 +4,31 @@ All notable changes to this project will be documented in this file.
 
 The format is based on Keep a Changelog and this repository uses plain semantic versions without a `v` prefix.
 
+## 2.4.0
+
+Links, keys and settings stay. The next deploy recreates the containers, as every deploy does.
+
+What containers on the server can do:
+
+- Every container has a read-only file system, only the rights that it needs, and limits for processes and
+  memory. Xray has no memory limit, because a limit would disconnect everybody. When a server runs out of
+  memory, monitoring stops first ([limits](docs/security.md#what-the-containers-can-do)) (#166).
+- VPN users cannot reach private addresses through the server: its containers, the network of the provider and
+  the metadata service. The rule no longer depends on the version of Xray (#166).
+- Only the agent reaches the management interface of Xray, in a network of its own. Monitoring, the bot and the
+  web page do not (#166).
+- The Telegram bot gets access to Docker only while an admin token is set. If you restart services from
+  Telegram, it goes on; without a token nothing changes for the other commands (#166).
+- A large query in Grafana cannot take the memory of a small server, and the alert about a container that ran
+  out of memory works now (#166).
+- Images are pinned by digest. An image that you set yourself stays. Copies made with `docker save` have no digest:
+  [set such an image](docs/monitoring.md#start-and-check) by its tag (#166).
+- The agent removes hourly traffic after a week. Quotas, statistics and totals do not use older hours (#166).
+
+Releases:
+
+- Each release has `xraykeeper-sbom.cdx.json`, the list of its parts in the CycloneDX format (#166).
+
 ## 2.3.0
 
 Nothing changes for a server until you turn a new profile on. Links, keys and settings stay. Update the

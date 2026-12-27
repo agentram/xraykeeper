@@ -129,24 +129,21 @@ func TestClientCoreCompatibility(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer deploy.CleanupBundle(bundle)
-		// Xray blocks private egress by default. Allow only this synthetic HTTPS
-		// fixture; production rendering and its private-network protection stay intact.
-		var cfg struct {
-			Outbounds []map[string]any `json:"outbounds"`
-		}
-		if err := json.Unmarshal(bundle.ConfigRaw, &cfg); err != nil {
-			t.Fatal(err)
-		}
-		for _, outbound := range cfg.Outbounds {
-			if outbound["tag"] == "direct" {
-				outbound["settings"].(map[string]any)["finalRules"] = []any{map[string]any{"action": "allow", "ip": []string{fixtureIP + "/32"}}}
-			}
-		}
+		// Private addresses are closed to VPN users. Allow only this synthetic HTTPS fixture;
+		// production rendering stays intact. The published port needs a listener on every address.
 		var rendered map[string]any
 		if err := json.Unmarshal(bundle.ConfigRaw, &rendered); err != nil {
 			t.Fatal(err)
 		}
-		rendered["outbounds"] = cfg.Outbounds
+		if !xraycfg.DropPrivate(rendered) {
+			t.Fatal("private addresses are open")
+		}
+		for _, item := range rendered["outbounds"].([]any) {
+			if outbound := item.(map[string]any); outbound["tag"] == "direct" {
+				outbound["settings"].(map[string]any)["finalRules"] = []any{map[string]any{"action": "allow", "ip": []string{fixtureIP + "/32"}}}
+			}
+		}
+		apiInbound(rendered)["listen"] = "0.0.0.0"
 		raw, err := json.Marshal(rendered)
 		if err != nil {
 			t.Fatal(err)
