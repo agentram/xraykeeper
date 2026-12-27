@@ -110,6 +110,25 @@ echo visited > logs/old.log`, deploy.RemoteDir, deploy.RemoteBackupDir, xray, ag
 	server.must(ctx, "docker restart -t 1 xraykeeper-xray")
 	works("after a restart")
 
+	// The images of an old backup can be gone, and here nobody can download them.
+	const running = "docker inspect xraykeeper-xray --format '{{.Id}} {{.State.StartedAt}} {{.State.Status}}'"
+	old := deploy.RemoteBackupDir + "/server-1-20260101T100000.tgz"
+	server.must(ctx, fmt.Sprintf("cd %s; cp -p .env /tmp/env; sed -i 's|^XRAY_IMAGE=.*|XRAY_IMAGE=registry.example.test/xray-core:1|' .env", deploy.RemoteDir))
+	server.must(ctx, buildRemoteBackupScript(old))
+	server.must(ctx, "cp -p /tmp/env "+deploy.RemoteDir+"/.env")
+	before := server.must(ctx, running)
+	for _, copied := range []string{"", deploy.RemoteBackupDir + "/server-1-20260103T100000.tgz"} {
+		if _, err := server.Exec(ctx, ssh.Config{}, buildRemoteRestoreScript(old, copied)); err == nil || !strings.Contains(err.Error(), "so nothing was changed") {
+			t.Fatalf("a restore without its images: %v", err)
+		}
+	}
+	if after := server.must(ctx, running); after != before {
+		t.Fatalf("the VPN was stopped: %s, before %s", after, before)
+	}
+	if left := server.must(ctx, "cmp /tmp/env "+deploy.RemoteDir+"/.env; ls /tmp | grep '^tmp' || true"); left != "" {
+		t.Fatalf("the refused restore left %s", left)
+	}
+
 	// A deploy copies the live files first, and here it stops after that. Whoever puts the copy back by hand
 	// needs the folder, but the log in it is gone.
 	if err := deploy.DeployRemote(ctx, server, ssh.Config{}); err == nil {

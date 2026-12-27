@@ -76,6 +76,8 @@ Disk space:
   before it and everything of other programs stay. `server free-space` does the same at any time (#195).
 - A deploy checks the free space before it downloads images, and says how much it needs (#195).
 - `doctor` shows what takes the space of a full disk and the command that frees it (#195).
+- `server restore` downloads the images of an old backup first, while the VPN still runs. Without them it changes
+  nothing and says why (#195).
 
 Fixed:
 

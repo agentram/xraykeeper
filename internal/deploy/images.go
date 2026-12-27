@@ -122,23 +122,36 @@ func imageSizes() string {
 // disk or a registry problem stops the deploy before anything changes.
 func buildDeployPullCommand(dir string) string {
 	return fmt.Sprintf(`set -e; cd %[1]s; %[2]s
-images=$(eval sudo docker compose --env-file .env -f docker-compose.yml $monitor_files config --images | sort -u)
 ours=$(sudo sh -c 'cat %[3]s/.env %[4]s/xraykeeper-*/.env %[5]s 2>/dev/null | sed -nE "s/^([A-Z_]*_IMAGE=|pulled |found )//p"' || true)
 # The .env file also names images of services that are off.
 for image in $(sed -n 's/^[A-Z_]*_IMAGE=//p' .env | sort -u); do
   if printf '%%s\n' "$ours" | grep -qxF -e "$image" -e "${image%%%%@*}"; then continue; fi
   if sudo docker image inspect "$image" >/dev/null 2>&1; then echo "found $image" | sudo tee -a %[5]s >/dev/null; fi
 done
+`, dir, monitoringFilesScript, RemoteDir, RemoteBackupDir, imageRecord) + pullMissingImages
+}
+
+// PullForRestore renders the script that downloads the images of an unpacked backup that the host does not
+// have any more. dir is a shell word, and a folder next to it holds the files for Docker. The monitoring is not needed for the VPN, so it does not count here.
+func PullForRestore(dir string) string {
+	return `sudo sh -c ` + shellQuote(`set -e
+work=$(mktemp -d "$1.images.XXXXXX")
+cp "$1/.env" "$1/docker-compose.yml" "$work/"; cd "$work"; monitor_files=''
+`+pullMissingImages) + ` sh ` + dir
+}
+
+// pullMissingImages downloads what the bundle in the current directory needs, with $monitor_files.
+var pullMissingImages = fmt.Sprintf(`images=$(eval sudo docker compose --env-file .env -f docker-compose.yml $monitor_files config --images | sort -u)
 missing=''; need=0
 for image in $images; do
   if sudo docker image inspect "$image" >/dev/null 2>&1; then continue; fi
   name=${image%%%%@*}; name=${name##*/}; name=${name%%%%:*}
-  case "$name" in %[6]s esac
+  case "$name" in %[1]s esac
   missing="$missing $image"; need=$((need + size))
 done
 if [ -z "$missing" ]; then exit 0; fi
 # A download needs room for the packed and the unpacked image at once.
-need=$((need * 3 / 2 + %[7]d))
+need=$((need * 3 / 2 + %[2]d))
 for place in "$(sudo docker info -f '{{.DockerRootDir}}')" /var/lib/containerd; do
   free=$(sudo df -Pm "$place" 2>/dev/null | awk 'NR==2 {print $4}')
   if [ -n "$free" ] && [ "$free" -lt "$need" ]; then
@@ -146,6 +159,4 @@ for place in "$(sudo docker info -f '{{.DockerRootDir}}')" /var/lib/containerd; 
     exit 1
   fi
 done
-for image in $missing; do sudo docker pull -q "$image"; echo "pulled $image" | sudo tee -a %[5]s >/dev/null; done`,
-		dir, monitoringFilesScript, RemoteDir, RemoteBackupDir, imageRecord, imageSizes(), spareMB)
-}
+for image in $missing; do sudo docker pull -q "$image"; echo "pulled $image" | sudo tee -a %[3]s >/dev/null; done`, imageSizes(), spareMB, imageRecord)

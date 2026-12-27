@@ -91,6 +91,7 @@ func TestRemoteRestoreKeepsTheCertificateThatIsValidLonger(t *testing.T) {
 			files := map[string]string{
 				filepath.Join(live, "docker-compose.yml"):             "live",
 				filepath.Join(source, "stack", "docker-compose.yml"):  "saved",
+				filepath.Join(source, "stack", ".env"):                "",
 				filepath.Join(source, "stack", "xray", "config.json"): `"/etc/xray/certs/fullchain.pem"`,
 				filepath.Join(bin, "sudo"):                            "#!/bin/sh\n[ \"$1\" = -n ] && shift\ncase \"$1 $2\" in\n\"install -d\") exec mkdir -p \"$9\" ;;\n\"docker volume\"|\"docker compose\") exit 0 ;;\nesac\nexec \"$@\"\n",
 				filepath.Join(bin, "mv"):                              "#!/bin/sh\n[ \"$1\" = -T ] && shift\nexec /bin/mv \"$@\"\n",
