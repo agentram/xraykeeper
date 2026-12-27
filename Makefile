@@ -7,7 +7,7 @@ RUNTIME_ASSETS = internal/runtimeassets/assets
 
 build:
 	@set -e; for arch in amd64 arm64; do \
-		for name in xraykeeper-agent xraykeeper-telegram-bot; do \
+		for name in xraykeeper-agent xraykeeper-monitor xraykeeper-telegram-bot; do \
 			echo "Building $$name for linux/$$arch"; \
 			GOOS=linux GOARCH=$$arch CGO_ENABLED=0 go build -trimpath -ldflags="$(BUILD_LDFLAGS)" \
 				-o "$(RUNTIME_ASSETS)/linux_$$arch/$$name" ./cmd/$$name; \

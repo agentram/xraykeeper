@@ -243,8 +243,11 @@ const telegramAdminCompose = "docker-compose.telegram-admin.yml"
 // deleted token file comes back empty: Docker would make a directory in its place.
 const botDockerScript = "bot_docker=''; admin_token=monitoring/secrets/telegram_admin_token; if [ -d monitoring/secrets ] && [ ! -e $admin_token ]; then (umask 077; : > $admin_token); fi; if [ -f " + telegramAdminCompose + " ] && sudo grep -qs '[^[:space:]]' $admin_token; then bot_docker='-f " + telegramAdminCompose + "'; fi"
 
+// monitorServices are the containers of the monitoring stack, as a pattern for grep.
+const monitorServices = "xraykeeper-prometheus|xraykeeper-alertmanager|xraykeeper-grafana|xraykeeper-node-exporter|xraykeeper-cadvisor|xraykeeper-telegram-bot"
+
 // monitoringFilesScript sets $monitor_files when this host runs the optional monitoring stack.
-const monitoringFilesScript = botDockerScript + "; monitor_files=''; monitor_services='xraykeeper-prometheus|xraykeeper-alertmanager|xraykeeper-grafana|xraykeeper-node-exporter|xraykeeper-cadvisor|xraykeeper-telegram-bot'; if [ -f docker-compose.monitoring.yml ] && sudo docker ps -a --format '{{.Names}}' | grep -Eq \"^($monitor_services)$\"; then monitor_files=\"-f docker-compose.monitoring.yml $bot_docker --profile monitoring\"; fi"
+const monitoringFilesScript = botDockerScript + "; monitor_files=''; monitor_services='" + monitorServices + "'; if [ -f docker-compose.monitoring.yml ] && sudo docker ps -a --format '{{.Names}}' | grep -Eq \"^($monitor_services)$\"; then monitor_files=\"-f docker-compose.monitoring.yml $bot_docker --profile monitoring\"; fi"
 
 // logsFolderScript prepares the folder of the raw connection log for a bundle from before 2.4.0, which is
 // live again after a return to it, and sets $logs_mounted. Since 2.4.0 the log is in memory.
@@ -461,6 +464,10 @@ func MonitoringStatusRemote(ctx context.Context, runner Runner, cfg ssh.Config) 
 
 // CleanupRemote tears down the runtime (and optionally monitoring, volumes, and backups) per opts.
 func CleanupRemote(ctx context.Context, runner Runner, cfg ssh.Config, opts CleanupOptions) error {
+	// First, or it reports the services that stop below.
+	if err := RemoveMonitor(ctx, runner, cfg); err != nil {
+		return err
+	}
 	if opts.IncludeMonitoring {
 		if _, err := runner.Exec(ctx, cfg, buildCleanupMonitoringCommand()); err != nil {
 			return fmt.Errorf("stop monitoring stack on %s: %w", cfg.Host, err)

@@ -104,6 +104,7 @@ func (a *App) updateServer(srv model.Server) error {
 	}
 	if err == nil {
 		a.removeOldImages(srv)
+		a.renewMonitor(srv)
 		a.watchMonitoring(srv)
 		a.say(srv.Name, "updated")
 		return nil

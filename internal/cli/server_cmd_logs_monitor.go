@@ -89,6 +89,9 @@ func (a *App) newServerMonitorUpCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if err := a.refuseBesideMonitor(*srv); err != nil {
+				return err
+			}
 			runner := a.newRunner("server.monitor.up")
 			if err := deploy.MonitoringUpRemote(a.ctx, runner, sshFromServer(*srv)); err != nil {
 				return err
@@ -185,6 +188,9 @@ func (a *App) newServerMonitorTelegramSetupCmd() *cobra.Command {
 			}
 			srv, err := a.store.GetServerByName(a.ctx, args[0])
 			if err != nil {
+				return err
+			}
+			if err := a.refuseBesideMonitor(*srv); err != nil {
 				return err
 			}
 			// The server can have IDs that this workspace did not save yet. In a preview the deploy

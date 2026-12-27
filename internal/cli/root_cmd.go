@@ -226,6 +226,7 @@ func newRootCmd(app *App) *cobra.Command {
 	cmd.AddCommand(app.deployCmd())
 	cmd.AddCommand(app.restartCmd())
 	cmd.AddCommand(app.updateCmd())
+	cmd.AddCommand(app.monitorCmd())
 	cmd.AddCommand(app.workspaceCmd())
 	cmd.AddCommand(app.versionCmd())
 	cmd.AddCommand(app.machineCmd())

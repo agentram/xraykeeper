@@ -11,12 +11,12 @@ import (
 	"github.com/spf13/pflag"
 )
 
-var deskAreas = map[string]string{"user": "users", "group": "users", "subscription": "users", "server": "servers", "deploy": "servers", "restart": "servers", "update": "servers", "config": "servers", "stats": "overview", "doctor": "servers", "observe": "activity", "version": "settings"}
+var deskAreas = map[string]string{"user": "users", "group": "users", "subscription": "users", "server": "servers", "deploy": "servers", "restart": "servers", "update": "servers", "config": "servers", "stats": "overview", "doctor": "servers", "observe": "activity", "monitor": "servers", "version": "settings"}
 var deskRead = map[string]bool{
 	"subscription.list": true, "subscription.info": true, "group.list": true, "group.show": true,
 	"server.inspect": true, "server.settings": true, "server.test": true, "server.backup.list": true, "server.list": true, "server.status": true, "server.profile.list": true, "server.backend.list": true, "server.reality.check": true, "server.reality.suggest": true, "server.logs": true, "server.monitor.status": true,
 	"user.list": true, "user.show": true, "user.top": true, "user.link": true, "user.diagnose": true, "user.debug.list": true, "user.debug.show": true, "user.plan": true, "user.probe": true,
-	"stats": true, "stats.user": true, "config.render": true, "config.validate": true, "doctor": true, "update": true, "observe.status": true, "version": true, "subscription.serve": true, "observe.run": true,
+	"stats": true, "stats.user": true, "config.render": true, "config.validate": true, "doctor": true, "update": true, "observe.status": true, "monitor.status": true, "version": true, "subscription.serve": true, "observe.run": true,
 }
 var deskTitles = map[string]string{
 	"server.subscription": "Publish server in subscriptions", "server.delivery": "Serve subscriptions from server", "subscription.sync": "Refresh subscriptions",
@@ -36,6 +36,7 @@ var deskTitles = map[string]string{
 	"server.backend.attach": "Add backend", "server.backend.detach": "Remove backend", "server.backend.list": "Backend pool",
 	"server.monitor.up": "Enable server monitoring", "server.monitor.down": "Stop server monitoring", "server.monitor.status": "Monitoring status", "server.monitor.telegram-setup": "Set up Telegram alerts",
 	"deploy": "Apply server configuration", "restart": "Restart services", "update": "Check for updates", "update.apply": "Update servers", "doctor": "Find connection problems", "config.render": "Preview server configuration", "config.validate": "Validate configuration", "stats": "Traffic totals", "stats.user": "Daily traffic", "stats.sync": "Refresh traffic",
+	"monitor.status": "Problems found by servers",
 	"observe.status": "Check history", "observe.run": "Start continuous checks", "observe.install": "Install diagnostic tool", "observe.tool-set": "Choose diagnostic tool", "observe.policy.add": "Add custom checks", "observe.policy.pause": "Pause custom checks", "observe.policy.rm": "Remove custom checks", "observe.once": "Run custom checks", "observe.diagnose": "Run advanced diagnostics", "version": "Application version",
 }
 
@@ -54,9 +55,11 @@ func secretField(name string) bool {
 // terminalOnly reports commands that are not operations of the Desk. A copy of the workspace needs a
 // password, which must not get into a plan, and an import replaces the workspace under the worker. An
 // adopted server is reviewed before it is saved, and a plan has no place for what the server answered.
-// `user extend` and `user quota-period` start the operations for several people themselves.
+// `monitor on` and `monitor off` lock one server after another themselves, and the first one is where a
+// token of a bot is typed, which must not get into a plan either. `user extend` and `user quota-period` start the operations for several people themselves.
 func terminalOnly(cmd *cobra.Command) bool {
-	return cmd.Name() == "machine" || cmd.Name() == "adopt" || cmd.Name() == "setup" || cmd.Name() == "links" || cmd.Name() == "extend" || cmd.Name() == "quota-period" && cmd.Parent().Name() == "user" || cmd.HasParent() && cmd.Parent().Name() == "workspace"
+	return cmd.Name() == "machine" || cmd.Name() == "adopt" || cmd.Name() == "setup" || cmd.Name() == "links" || cmd.Name() == "extend" || cmd.Name() == "quota-period" && cmd.Parent().Name() == "user" || cmd.HasParent() && cmd.Parent().Name() == "workspace" ||
+		(actionID(cmd) == "monitor.on" || actionID(cmd) == "monitor.off")
 }
 
 // commandCatalog is also checked against the complete Cobra command tree.

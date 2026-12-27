@@ -106,7 +106,7 @@ def main():
     # The programs that run on a server are embedded into every command line tool.
     shutil.rmtree(ASSETS, ignore_errors=True)
     for arch in ("amd64", "arm64"):
-        for name in ("xraykeeper-agent", "xraykeeper-telegram-bot"):
+        for name in ("xraykeeper-agent", "xraykeeper-monitor", "xraykeeper-telegram-bot"):
             build(f"./cmd/{name}", ASSETS / f"linux_{arch}" / name, version, "linux", arch)
 
     files = []

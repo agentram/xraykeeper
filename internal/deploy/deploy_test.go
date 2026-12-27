@@ -1182,6 +1182,10 @@ func TestCleanupRemoteDefaultSequence(t *testing.T) {
 	if err != nil {
 		t.Fatalf("cleanup remote: %v", err)
 	}
+	if !strings.Contains(r.execCmds[0], "xraykeeper-monitor.service") {
+		t.Fatalf("the monitor must go first, or it reports what stops here: %q", r.execCmds[0])
+	}
+	r.execCmds = r.execCmds[1:]
 	if len(r.execCmds) != 4 {
 		t.Fatalf("expected 4 cleanup commands, got %d", len(r.execCmds))
 	}
@@ -1211,6 +1215,10 @@ func TestCleanupRemoteOptions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("cleanup remote: %v", err)
 	}
+	if !strings.Contains(r.execCmds[0], "xraykeeper-monitor.service") {
+		t.Fatalf("the monitor must go first, or it reports what stops here: %q", r.execCmds[0])
+	}
+	r.execCmds = r.execCmds[1:]
 	if len(r.execCmds) != 3 {
 		t.Fatalf("expected 3 cleanup commands, got %d", len(r.execCmds))
 	}

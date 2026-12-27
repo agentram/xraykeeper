@@ -57,7 +57,7 @@ def texts(name, root, packages):
 
 def modules():
     raw = output("go", "list", "-deps", "-tags", "runtimeassets", "-json=Module,Dir", "./cmd/xraykeeper")
-    raw += output("go", "list", "-deps", "-json=Module,Dir", "./cmd/xraykeeper-agent", "./cmd/xraykeeper-telegram-bot", GOOS="linux")
+    raw += output("go", "list", "-deps", "-json=Module,Dir", "./cmd/xraykeeper-agent", "./cmd/xraykeeper-monitor", "./cmd/xraykeeper-telegram-bot", GOOS="linux")
     decoder, position, found = json.JSONDecoder(), 0, {}
     while raw[position:].strip():
         while raw[position].isspace():

@@ -276,6 +276,9 @@ func (s *setup) run() error {
 
 	s.begin("Protect the server")
 	s.protectServer(srv.Name)
+	if !installed {
+		s.watchServer(srv.Name)
+	}
 
 	s.begin("Connect")
 	if err := s.command(s.output(), "user", "link", "--server", srv.Name, "--username", s.username); err != nil {
@@ -323,6 +326,15 @@ func (s *setup) protectServer(name string) {
 	if err != nil {
 		s.say("  Not everything worked: %s\n  The VPN works without it.\n%s", errtext.Message(err), later)
 	}
+}
+
+// watchServer turns the monitoring on for a new server. The VPN works without it.
+func (s *setup) watchServer(name string) {
+	if err := s.quiet("monitor", "on", name); err != nil {
+		s.say("  The monitoring was not installed: %s\n  You can do it later: xraykeeper monitor on %s", errtext.Message(err), name)
+		return
+	}
+	s.say("  The server now looks for problems by itself: xraykeeper monitor status %s", name)
 }
 
 // nobodyYet reports whether this is the only server and nobody has a link, so its settings may still

@@ -115,7 +115,10 @@ func (s *Store) UpdateServer(ctx context.Context, srv *model.Server) error {
 	if err != nil {
 		return err
 	}
-	return s.encryptDeploySettings(ctx, srv.ID)
+	if err := s.encryptDeploySettings(ctx, srv.ID); err != nil {
+		return err
+	}
+	return s.encryptMonitorSettings(ctx, srv.ID)
 }
 
 // SetServerLastDeploy stamps a server's last successful deploy time.
@@ -259,6 +262,7 @@ func (s *Store) DeleteServerByName(ctx context.Context, name string) error {
 		`DELETE FROM subscription_nodes WHERE server_id=?`,
 		`DELETE FROM deploy_revisions WHERE server_id=?`,
 		`DELETE FROM deploy_settings WHERE server_id=?`,
+		`DELETE FROM monitor_channels WHERE server_id=?`,
 		`DELETE FROM stats_cache WHERE server_id=?`,
 		`DELETE FROM proxy_backends WHERE proxy_server_id=?1 OR backend_server_id=?1`,
 		`DELETE FROM proxy_routes WHERE proxy_server_id=?1 OR backend_server_id=?1`,

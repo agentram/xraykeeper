@@ -133,6 +133,13 @@ func (s *Store) migrate(ctx context.Context) error {
 			updated_at TEXT NOT NULL,
 			FOREIGN KEY(server_id) REFERENCES servers(id) ON DELETE CASCADE
 		);`,
+		// server_id 0 is the row for all servers, so there is no foreign key. A program before 2.6.0 does
+		// not know the table and leaves it alone.
+		`CREATE TABLE IF NOT EXISTS monitor_channels (
+			server_id INTEGER PRIMARY KEY,
+			settings TEXT NOT NULL,
+			updated_at TEXT NOT NULL
+		);`,
 		`CREATE TABLE IF NOT EXISTS known_changes (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			change_id TEXT NOT NULL UNIQUE,
