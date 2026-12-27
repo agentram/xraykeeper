@@ -860,10 +860,13 @@ func TestBootstrapRemoteExecutesExpectedCommand(t *testing.T) {
 		t.Fatalf("expected exactly one command, got %d", len(r.execCmds))
 	}
 	cmd := r.execCmds[0]
-	for _, want := range []string{"get.docker.com", "docker-compose-plugin", "/opt/xraykeeper"} {
+	for _, want := range []string{"signed-by=/etc/apt/keyrings/docker.asc", "docker-compose-plugin", "systemctl enable --now docker", "/opt/xraykeeper"} {
 		if !strings.Contains(cmd, want) {
 			t.Fatalf("expected bootstrap command to contain %q, got %q", want, cmd)
 		}
+	}
+	if strings.Contains(cmd, "get.docker.com") {
+		t.Fatal("the server must not run the installation script from get.docker.com")
 	}
 }
 

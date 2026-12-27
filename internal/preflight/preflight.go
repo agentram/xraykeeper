@@ -240,6 +240,11 @@ func (f facts) system() doctor.Check {
 		return check
 	}
 	oldest, known := oldestSystem[f.one["OS_ID"]]
+	if f.one["DOCKER"] != "1" && f.one["APT"] == "1" && (!known || f.one["DOCKER_PACKAGES"] == "403" || f.one["DOCKER_PACKAGES"] == "404") {
+		check.Status, check.Message = doctor.StatusFail, name+": Docker has no packages for this system"
+		check.Hint = supported + " Another system works only with Docker and its compose plugin already installed."
+		return check
+	}
 	version, err := strconv.ParseFloat(f.one["OS_VERSION"], 64)
 	if known && err == nil && version >= oldest {
 		return check

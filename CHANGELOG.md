@@ -17,6 +17,12 @@ Ansible, until then:
 - The documentation says that the blocking of Tor exits does not cover the ports of the VPN, and how to remove it
   (#200).
 
+Installation:
+
+- `server init` installs Docker from its signed package source and no longer runs the script from get.docker.com.
+  A Docker or a source that is there already stays as it is, and Docker starts with the server (#201).
+- A system that Docker has no packages for gets a clear message before anything changes (#201).
+
 Protection of a server:
 
 - The guide for the first server says that password logins stay on and that there is no firewall, with the steps to

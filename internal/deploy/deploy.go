@@ -96,16 +96,12 @@ func ValidateConfigWithDockerAndMounts(ctx context.Context, xrayImage string, co
 
 // buildBootstrapCommand renders the script that installs Docker/Compose and prepares the runtime directories.
 func buildBootstrapCommand() string {
-	return strings.Join([]string{
-		"set -e",
-		"if ! command -v docker >/dev/null 2>&1; then sudo apt-get update -y && sudo apt-get install -y ca-certificates curl gnupg; fi",
-		"if ! command -v docker >/dev/null 2>&1; then curl -fsSL https://get.docker.com | sh; fi",
-		"if ! sudo docker compose version >/dev/null 2>&1; then sudo apt-get update -y && sudo apt-get install -y docker-compose-plugin; fi",
+	return installDockerScript + strings.Join([]string{
 		"sudo mkdir -p " + RemoteDir,
 		"sudo install -d -m 0700 -o root -g root " + RemoteBackupDir,
 		// Runtime children and snapshots retain their service-specific ownership.
 		"sudo chown \"$USER:$(id -gn)\" " + RemoteDir,
-	}, " && ")
+	}, "\n")
 }
 
 // BootstrapRemote installs Docker/Compose and prepares the runtime directories on a fresh host.

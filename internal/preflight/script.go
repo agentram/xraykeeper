@@ -59,7 +59,7 @@ echo "KERNEL=$(uname -s)"
 echo "MACHINE=$(uname -m)"
 for f in /etc/os-release /usr/lib/os-release; do
   if [ -r "$f" ]; then
-    (. "$f"; echo "OS_ID=${ID-}"; echo "OS_VERSION=${VERSION_ID-}"; echo "OS_NAME=${PRETTY_NAME-}")
+    (. "$f"; echo "OS_ID=${ID-}"; echo "OS_VERSION=${VERSION_ID-}"; echo "OS_NAME=${PRETTY_NAME-}"; echo "OS_CODENAME=${VERSION_CODENAME-}")
     break
   fi
 done
@@ -80,6 +80,14 @@ if has docker; then
   if as_root docker compose version </dev/null >/dev/null 2>&1; then echo COMPOSE=1; fi
   root=$(as_root $limit docker info --format '{{.DockerRootDir}}' </dev/null 2>/dev/null) && [ -n "$root" ] && { echo DAEMON=1; data=$root; }
   as_root $limit docker ps -a --format 'CONTAINER={{.Names}}|{{.Label "com.docker.compose.project"}}|{{.Ports}}' </dev/null 2>/dev/null
+elif has curl; then
+  # Does Docker publish packages for this release? Only 403 and 404 mean no.
+  for f in /etc/os-release /usr/lib/os-release; do
+    [ -r "$f" ] || continue
+    release=$(. "$f"; case "${ID-}" in (debian|ubuntu) echo "$ID/dists/${VERSION_CODENAME-}" ;; esac)
+    if [ -n "$release" ]; then echo "DOCKER_PACKAGES=$(curl -s -o /dev/null --max-time 10 -w '%{http_code}' "https://download.docker.com/linux/$release/Release" </dev/null 2>/dev/null)"; fi
+    break
+  done
 fi
 for dir in "$data" /opt; do
   while [ ! -d "$dir" ]; do dir=${dir%/*}; dir=${dir:-/}; done

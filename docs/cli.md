@@ -116,7 +116,7 @@ First deploy:
 | Check | `WARN` | `FAIL` |
 | --- | --- | --- |
 | Administrator rights | | neither `root` nor passwordless `sudo` |
-| Operating system | not Debian 12+ or Ubuntu 22.04+ | no `apt-get` to install Docker with, or not Linux |
+| Operating system | not Debian 12+ or Ubuntu 22.04+ | Docker is missing and has no packages for the system, or not Linux |
 | Processor | | not x86-64 or ARM64, or not the type set in `XRAYKEEPER_AGENT_GOARCH` |
 | Free memory with swap | under 400 MiB | under 150 MiB |
 | Free disk space | under 3 GiB | under 1 GiB, or 500 MiB if Docker is installed |
@@ -124,6 +124,8 @@ First deploy:
 | System programs | | `flock`, `sha256sum` or `tar` is missing, or `curl` where Docker is installed |
 | Port 443, the ports of the enabled profiles and the local agent port | | used by another program |
 | Clock | differs from this computer by more than 90 seconds | by more than an hour |
+
+`server init` installs Docker from [Docker's package source](https://docs.docker.com/engine/install/): the key goes to `/etc/apt/keyrings/docker.asc`, the source to `/etc/apt/sources.list.d/docker.list`. A Docker or a source for it that is there already stays as it is. Docker is set to start with the server.
 
 On a server that already runs XrayKeeper its own ports count as free, and the limits for memory and disk space are lower.
 
