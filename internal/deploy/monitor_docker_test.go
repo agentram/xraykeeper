@@ -299,7 +299,7 @@ func TestServerRepairsItself(t *testing.T) {
 			t.Fatalf("%+v", look)
 		}
 		const idle = "test ! -e " + monitor.RequestFile + " && test \"$(systemctl show -p ActiveState --value " + repairService + ")\" = inactive" // is-active says no while it works
-		time.Sleep(3*time.Minute + 5*time.Second) // a container that just started is left alone
+		time.Sleep(3*time.Minute + 5*time.Second)                                                                                                  // a container that just started is left alone
 
 		xray, agent := s.started("xraykeeper-xray"), s.started("xraykeeper-agent")
 		s.sh("docker kill -s STOP xraykeeper-agent")
