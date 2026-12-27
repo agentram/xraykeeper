@@ -14,52 +14,8 @@ import (
 	"xraykeeper/internal/errtext"
 	"xraykeeper/internal/model"
 	"xraykeeper/internal/operations"
+	"xraykeeper/internal/roster"
 )
-
-func TestPeopleList(t *testing.T) {
-	for _, tc := range []struct {
-		name, text string
-		want       []string // username/expiry/notes
-		fails      string
-	}{
-		{"names", "anna\n\n  boris \n", []string{"anna//", "boris//"}, ""},
-		{"columns in any order", "\ufeffNotes,Username,expiry\n\"a, b\",anna,2030-01-02\n,boris,\n", []string{"anna/2030-01-02/a, b", "boris//"}, ""},
-		{"semicolons", "username;expiry\r\nanna;2030-01-02\r\n", []string{"anna/2030-01-02/"}, ""},
-		{"a short line", "username,expiry\nanna\n", []string{"anna//"}, ""},
-		{"unknown column", "username,phone\nanna,1\n", nil, `column "phone"`},
-		{"a column twice", "username,notes,notes\nanna,1,2\n", nil, `column "notes"`},
-		{"values without columns", "anna,2030-01-02\n", nil, "line 1 has several values"},
-		{"too many values", "username\nanna,x\n", nil, "line 2 has more values"},
-		{"open quote", "username\n\"anna\n", nil, "line"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			rows, err := parsePeople(tc.text)
-			if tc.fails != "" {
-				if err == nil || !strings.Contains(err.Error(), tc.fails) {
-					t.Fatalf("got %v, want %q", err, tc.fails)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			// The operation keeps the list as text.
-			again, err := parsePeople(encodePeople(rows))
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, list := range [][]personRow{rows, again} {
-				var got []string
-				for _, r := range list {
-					got = append(got, r.name()+"/"+r.values["expiry"]+"/"+r.values["notes"])
-				}
-				if !slices.Equal(got, tc.want) {
-					t.Fatalf("got %q, want %q", got, tc.want)
-				}
-			}
-		})
-	}
-}
 
 func (f *fleet) count(server, path string) int {
 	f.mu.Lock()
@@ -269,7 +225,7 @@ func TestSeveralUsersInDeskAndTheResume(t *testing.T) {
 		t.Fatalf("removal: %+v, %v", removal, err)
 	}
 	// People who join the group later are not in the plan that somebody confirmed.
-	if rows, err := parsePeople(removal.Request.Values["people"]); err != nil || len(rows) != 2 || removal.Request.Values["group"] != "" {
+	if rows, err := roster.Parse(removal.Request.Values["people"]); err != nil || len(rows) != 2 || removal.Request.Values["group"] != "" {
 		t.Fatalf("the plan does not name its people: %v, %v", removal.Request.Values, err)
 	}
 }

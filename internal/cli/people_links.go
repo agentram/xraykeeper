@@ -13,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"xraykeeper/internal/model"
+	"xraykeeper/internal/roster"
 	"xraykeeper/internal/store/local"
 )
 
@@ -175,13 +176,13 @@ func (a *App) runSeveral(command, several *cobra.Command) error {
 		return err
 	}
 	list, _ := several.Flags().GetString("people")
-	rows, parseErr := parsePeople(list)
+	rows, parseErr := roster.Parse(list)
 	if parseErr != nil {
 		return errors.Join(err, parseErr)
 	}
 	var names []string
 	for _, row := range rows {
-		names = append(names, row.name())
+		names = append(names, row.Name())
 	}
 	store, openErr := local.OpenReadOnly(command.Context(), a.dataDir)
 	if openErr != nil {
@@ -214,19 +215,19 @@ func (a *App) newUserLinksCmd() *cobra.Command {
 			if links.dir == "" {
 				return usagef("--out is required")
 			}
-			rows := nameRows(args)
+			rows := roster.Rows(args)
 			if file != "" {
 				text, err := readPeople(cmd, file)
 				if err != nil {
 					return err
 				}
-				listed, err := parsePeople(text)
+				listed, err := roster.Parse(text)
 				if err != nil {
 					return fmt.Errorf("%s: %w", file, err)
 				}
 				rows = append(rows, listed...)
 			}
-			list := peopleFlags{many: true, list: encodePeople(rows), group: group}
+			list := peopleFlags{many: true, list: roster.Encode(rows), group: group}
 			people, err := list.people(a)
 			if err != nil {
 				return err
@@ -235,15 +236,15 @@ func (a *App) newUserLinksCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			found := &problems{}
+			found := &roster.Problems{}
 			names := make([]string, len(people))
 			for i, p := range people {
 				names[i] = p.username
 				if _, ok := known[p.username]; !ok {
-					found.add(p.row, fmt.Errorf("user %s does not exist", p.username))
+					found.Add(p.row, fmt.Errorf("user %s does not exist", p.username))
 				}
 			}
-			if err := found.err(); err != nil {
+			if err := found.Err(); err != nil {
 				return err
 			}
 			if err := links.prepare(); err != nil {

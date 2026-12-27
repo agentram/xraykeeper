@@ -16,6 +16,7 @@ import (
 	"xraykeeper/internal/model"
 	"xraykeeper/internal/operations"
 	"xraykeeper/internal/operations/api"
+	"xraykeeper/internal/roster"
 	"xraykeeper/internal/stats"
 	"xraykeeper/internal/store/local"
 	"xraykeeper/internal/telegrambot"
@@ -34,7 +35,7 @@ type userChange struct {
 	// anything, and say less about each person.
 	many bool
 	// found are the problems that the list alone shows.
-	found   *problems
+	found   *roster.Problems
 	expiry  *time.Time
 	quota   *int64
 	enforce bool // of "quota-set"
@@ -52,7 +53,7 @@ type changedPerson struct {
 	user     model.User // the new user of "add"
 	groups   []string   // that "add" puts the person in
 	expiry   *time.Time // an own end date, instead of the one of the change
-	row      personRow  // where the person is in a list
+	row      roster.Row // where the person is in a list
 }
 
 func (c userChange) changesQuota() bool { return c.action == "quota-set" || c.action == "quota-period" }
@@ -234,10 +235,10 @@ func (a *App) planUserChange(change userChange) (changePlan, error) {
 	if err != nil {
 		return plan, err
 	}
-	before := state.groups
+	before := state.Groups
 	found := change.found
 	if found == nil {
-		found = &problems{}
+		found = &roster.Problems{}
 	}
 	joins := map[string][]string{}
 	var groups []string
@@ -250,23 +251,23 @@ func (a *App) planUserChange(change userChange) (changePlan, error) {
 		}
 	}
 	for _, name := range groups {
-		if err := state.join([]string{name}, joins[name]); err != nil {
+		if err := state.Join([]string{name}, joins[name]); err != nil {
 			if !change.many {
 				return plan, err
 			}
-			found.add(personRow{}, err)
+			found.Add(roster.Row{}, errorDetail(err))
 		}
 	}
 	// A repeated or resumed change finds the people in their groups.
-	if !reflect.DeepEqual(before, state.groups) {
-		plan.changes.Groups, plan.changes.SetGroups = state.groups, true
+	if !reflect.DeepEqual(before, state.Groups) {
+		plan.changes.Groups, plan.changes.SetGroups = state.Groups, true
 	}
 	if change.day > 0 {
 		if err := a.refuseOldMonth(servers); err != nil {
 			return plan, err
 		}
 	}
-	access := state.access()
+	access := state.Access()
 	rows := map[int64]map[string]*model.User{}
 	for _, srv := range servers {
 		if rows[srv.ID], err = a.usersByName(srv.ID); err != nil {
@@ -306,10 +307,10 @@ func (a *App) planUserChange(change userChange) (changePlan, error) {
 			if !change.many {
 				return plan, err
 			}
-			found.add(person.row, err)
+			found.Add(person.row, errorDetail(err))
 		}
 	}
-	if err := found.err(); err != nil {
+	if err := found.Err(); err != nil {
 		return plan, err
 	}
 	if len(plan.withoutServer) > 0 && !change.allowNoServer {
@@ -658,7 +659,7 @@ func changedThing(plan operations.Plan) string {
 		return "group " + plan.Request.Arguments[0]
 	}
 	if strings.HasPrefix(plan.Action, "user.many.") {
-		rows, _ := parsePeople(plan.Request.Values["people"])
+		rows, _ := roster.Parse(plan.Request.Values["people"])
 		return counted(len(rows), "user")
 	}
 	return "user " + strings.TrimSpace(plan.Request.Values["username"])

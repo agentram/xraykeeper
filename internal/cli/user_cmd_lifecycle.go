@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"xraykeeper/internal/model"
+	"xraykeeper/internal/roster"
 )
 
 // newUserAddCmd builds the `user add` command that provisions a user across enabled servers.
@@ -101,21 +102,21 @@ func (a *App) newUserAddCmd(many bool) *cobra.Command {
 
 // addPeople is "user add" for a list.
 func (a *App) addPeople(list string, common map[string]string, allowNoServer bool) error {
-	rows, err := parsePeople(list)
+	rows, err := roster.Parse(list)
 	if err != nil {
-		return unreadableList(err)
+		return roster.Unreadable(err)
 	}
 	if a.dryRun && a.planning == nil {
 		// Only the operation gives the IDs, so a preview uses its own.
 		for _, row := range rows {
-			if row.values["uuid"] == "" {
-				row.values["uuid"] = uuid.NewString()
+			if row.Values["uuid"] == "" {
+				row.Values["uuid"] = uuid.NewString()
 			}
 		}
 	}
 	people, found := newPeople(rows, common)
 	if len(rows) == 0 {
-		return unreadableList(errors.New("the list has no people"))
+		return roster.Unreadable(errors.New("the list has no people"))
 	}
 	if a.operationTarget == 0 {
 		if err := a.refusePeopleLike(people, found); err != nil {
@@ -142,11 +143,11 @@ func (a *App) newUserExpirySetCmd(many bool) *cobra.Command {
 			if err != nil {
 				return usageError{err}
 			}
-			change := userChange{action: "expiry-set", people: people, many: many, expiry: expiry, found: &problems{}}
+			change := userChange{action: "expiry-set", people: people, many: many, expiry: expiry, found: &roster.Problems{}}
 			for i, person := range people {
-				own := person.row.values["expiry"]
+				own := person.row.Values["expiry"]
 				if people[i].expiry, err = model.ParseExpiryDate(own); err != nil {
-					change.found.add(person.row, fmt.Errorf("user %s: %q is not a date like 2030-12-31", person.username, own))
+					change.found.Add(person.row, fmt.Errorf("user %s: %q is not a date like 2030-12-31", person.username, own))
 				} else if own == "" && expiry == nil {
 					return usagef("--date is required, or an end date for everybody in the column expiry of a file")
 				}

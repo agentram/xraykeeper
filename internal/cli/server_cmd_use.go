@@ -9,6 +9,7 @@ import (
 
 	"xraykeeper/internal/doctor"
 	"xraykeeper/internal/model"
+	"xraykeeper/internal/roster"
 )
 
 // newServerDisableCmd builds `server disable`, which takes a server out of use locally.
@@ -33,7 +34,7 @@ func (a *App) newServerDisableCmd() *cobra.Command {
 			if len(deps.Proxies) > 0 {
 				return fmt.Errorf("server %s is a backend of HA proxy %s; detach it first with `xraykeeper server backend detach`", srv.Name, strings.Join(deps.Proxies, ", "))
 			}
-			plan, err := a.planServerAccess(func(s *accessState) { s.serverOut(srv.ID) })
+			plan, err := a.planServerAccess(func(s *roster.State) { s.ServerOut(srv.ID) })
 			if err != nil {
 				return err
 			}

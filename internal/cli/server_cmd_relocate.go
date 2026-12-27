@@ -11,6 +11,7 @@ import (
 
 	"xraykeeper/internal/backup"
 	"xraykeeper/internal/model"
+	"xraykeeper/internal/roster"
 	"xraykeeper/internal/store/local"
 )
 
@@ -185,12 +186,12 @@ func (a *App) newServerRemoveCmd() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		plan, err := a.planServerAccess(func(s *accessState) { s.serverGone(srv.ID) })
+		plan, err := a.planServerAccess(func(s *roster.State) { s.ServerGone(srv.ID) })
 		if err != nil {
 			return err
 		}
 		// With groups a person without a server keeps the ID, the end date and the limit.
-		onlyHere = dropNames(onlyHere, plan.withoutServer)
+		onlyHere = roster.DropNames(onlyHere, plan.withoutServer)
 
 		out := a.output()
 		fmt.Fprintf(out, "removal plan for server %s (%s)\n", srv.Name, srv.Host)

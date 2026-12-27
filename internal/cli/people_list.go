@@ -2,7 +2,6 @@ package cli
 
 import (
 	"cmp"
-	"encoding/csv"
 	"errors"
 	"fmt"
 	"io"
@@ -15,173 +14,13 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
-	"xraykeeper/internal/errtext"
 	"xraykeeper/internal/model"
 	"xraykeeper/internal/operations"
+	"xraykeeper/internal/roster"
 )
-
-// A list of people is CSV text: one name in a line, or columns with a header line. Several names, a file
-// and the standard input all become such a list, and the operation gets it as one value.
 
 // maxPeopleList bounds a list that is read from a file or from the input.
 const maxPeopleList = 4 << 20
-
-var peopleColumns = []string{"username", "email", "uuid", "expiry", "quota-bytes", "group", "notes", "tags"}
-
-// lineColumn keeps the line of the operator's own list when the operation gets the list written anew.
-const lineColumn = "xraykeeper-line"
-
-// personRow is one line of a list, with the values as they are written there.
-type personRow struct {
-	// line counts the lines of the input as given; 0 means that the person did not come from a list.
-	line   int
-	values map[string]string
-}
-
-func (r personRow) name() string { return r.values["username"] }
-
-func parsePeople(text string) ([]personRow, error) {
-	text = strings.TrimPrefix(text, "\ufeff")
-	reader := csv.NewReader(strings.NewReader(text))
-	reader.FieldsPerRecord, reader.TrimLeadingSpace = -1, true
-	if first, _, _ := strings.Cut(strings.TrimSpace(text), "\n"); strings.Contains(first, ";") && !strings.Contains(first, ",") {
-		reader.Comma = ';' // some spreadsheets write it so
-	}
-	columns := []string{"username"}
-	header, headerAllowed := false, true
-	var rows []personRow
-	for {
-		record, err := reader.Read()
-		if errors.Is(err, io.EOF) {
-			return rows, nil
-		}
-		if err != nil {
-			var parse *csv.ParseError
-			if errors.As(err, &parse) {
-				return nil, fmt.Errorf("line %d of the list is not readable: %w", parse.Line, parse.Err)
-			}
-			return nil, errors.New("the list is not readable")
-		}
-		line, _ := reader.FieldPos(0)
-		for i := range record {
-			record[i] = strings.TrimSpace(record[i])
-		}
-		if headerAllowed && slices.ContainsFunc(record, func(v string) bool { return strings.EqualFold(v, "username") }) {
-			columns, header, headerAllowed = nil, true, false
-			for _, name := range record {
-				name = strings.ReplaceAll(strings.ToLower(name), "_", "-")
-				if !slices.Contains(peopleColumns, name) && name != lineColumn || slices.Contains(columns, name) {
-					return nil, fmt.Errorf("the list has a column %q; use each of these at most once: %s", name, strings.Join(peopleColumns, ", "))
-				}
-				columns = append(columns, name)
-			}
-			continue
-		}
-		headerAllowed = false
-		if strings.Join(record, "") == "" {
-			continue
-		}
-		if len(record) > len(columns) {
-			if !header {
-				return nil, fmt.Errorf("line %d has several values; start the list with a line that names the columns, for example username,expiry", line)
-			}
-			return nil, fmt.Errorf("line %d has more values than the first line has columns", line)
-		}
-		row := personRow{line: line, values: map[string]string{}}
-		for i, value := range record {
-			row.values[columns[i]] = value
-		}
-		if own, ok := row.values[lineColumn]; ok {
-			row.line, _ = strconv.Atoi(own)
-			delete(row.values, lineColumn)
-		}
-		rows = append(rows, row)
-	}
-}
-
-// encodePeople writes the list with every column, so that it reads the same later.
-func encodePeople(rows []personRow) string {
-	var b strings.Builder
-	w := csv.NewWriter(&b)
-	_ = w.Write(append(slices.Clone(peopleColumns), lineColumn))
-	for _, row := range rows {
-		record := make([]string, len(peopleColumns))
-		for i, column := range peopleColumns {
-			record[i] = row.values[column]
-		}
-		record = append(record, strconv.Itoa(row.line))
-		_ = w.Write(record)
-	}
-	w.Flush()
-	return b.String()
-}
-
-func nameRows(names []string) []personRow {
-	rows := make([]personRow, len(names))
-	for i, name := range names {
-		rows[i] = personRow{values: map[string]string{"username": strings.TrimSpace(name)}}
-	}
-	return rows
-}
-
-// problems collects what is wrong with a list, so that the operator sees everything at once.
-type problems struct {
-	code string
-	list []problem
-}
-
-type problem struct {
-	line int
-	text string
-}
-
-const maxProblems = 20
-
-func (p *problems) add(row personRow, err error) {
-	code := cmp.Or(errtext.Code(err), "PEOPLE_INVALID")
-	if p.code == "" {
-		p.code = code
-	} else if p.code != code {
-		p.code = "PEOPLE_INVALID"
-	}
-	text := errtext.Message(errorDetail(err))
-	if row.line > 0 {
-		text = fmt.Sprintf("line %d: %s", row.line, text)
-	}
-	p.list = append(p.list, problem{row.line, text})
-}
-
-func (p *problems) err() error {
-	if len(p.list) == 0 {
-		return nil
-	}
-	slices.SortStableFunc(p.list, func(a, b problem) int { return cmp.Compare(a.line, b.line) })
-	var lines []string
-	for i, problem := range p.list {
-		if i == maxProblems {
-			lines = append(lines, fmt.Sprintf("and %d more", len(p.list)-i))
-			break
-		}
-		lines = append(lines, problem.text)
-	}
-	text := lines[0]
-	if len(p.list) > 1 {
-		text = fmt.Sprintf("the list has %d problems, and nothing was changed:\n  %s", len(p.list), strings.Join(lines, "\n  "))
-	}
-	return &listError{detailedError{code: p.code, detail: errors.New(text)}, lines}
-}
-
-// listError keeps the problems of a list apart, for Desk.
-type listError struct {
-	detailedError
-	problems []string
-}
-
-func (e *listError) Problems() []string { return e.problems }
-
-func unreadableList(err error) error {
-	return &listError{detailedError{code: "PEOPLE_INVALID", detail: err}, []string{err.Error()}}
-}
 
 // peopleFlags are the people that a user command changes: one username, or a list in the operations for
 // several people.
@@ -211,7 +50,7 @@ func (p *peopleFlags) register(cmd *cobra.Command) {
 	if p.many {
 		usage := "Usernames, one in a line"
 		if action == "add" {
-			usage = "CSV text with a header line; columns: " + strings.Join(peopleColumns, ", ")
+			usage = "CSV text with a header line; columns: " + strings.Join(roster.Columns, ", ")
 		} else {
 			cmd.Flags().StringVar(&p.group, "group", "", "Groups whose people change, separated by commas")
 		}
@@ -251,13 +90,13 @@ func (p *peopleFlags) people(a *App) ([]changedPerson, error) {
 		username, err := requiredFlagValue("--username", p.username)
 		return onePerson(username), err
 	}
-	rows, err := parsePeople(p.list)
+	rows, err := roster.Parse(p.list)
 	if err != nil {
-		return nil, unreadableList(err)
+		return nil, roster.Unreadable(err)
 	}
 	groups, err := parseNames(p.group)
 	if err != nil {
-		return nil, unreadableList(err)
+		return nil, roster.Unreadable(err)
 	}
 	if len(groups) > 0 {
 		state, err := a.accessState()
@@ -265,23 +104,23 @@ func (p *peopleFlags) people(a *App) ([]changedPerson, error) {
 			return nil, err
 		}
 		for _, name := range groups {
-			group, err := state.group(name)
+			group, err := state.Group(name)
 			if err != nil {
 				return nil, err
 			}
-			rows = append(rows, nameRows(group.People)...)
+			rows = append(rows, roster.Rows(group.People)...)
 		}
 	}
 	seen := map[string]bool{}
 	var people []changedPerson
 	for _, row := range rows {
-		if name := row.name(); name != "" && !seen[name] {
+		if name := row.Name(); name != "" && !seen[name] {
 			seen[name] = true
 			people = append(people, changedPerson{username: name, row: row})
 		}
 	}
 	if len(people) == 0 {
-		return nil, unreadableList(usagef("the list has no people"))
+		return nil, roster.Unreadable(usagef("the list has no people"))
 	}
 	return people, nil
 }
@@ -318,13 +157,13 @@ func (a *App) severalPeople(command *cobra.Command, args []string) (*cobra.Comma
 		}
 		return nil, nil
 	}
-	rows := nameRows(names)
+	rows := roster.Rows(names)
 	if file != "" {
 		text, err := readPeople(command, file)
 		if err != nil {
 			return nil, err
 		}
-		listed, err := parsePeople(text)
+		listed, err := roster.Parse(text)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", file, err)
 		}
@@ -338,7 +177,7 @@ func (a *App) severalPeople(command *cobra.Command, args []string) (*cobra.Comma
 			continue
 		}
 		if len(rows) == 1 {
-			rows[0].values[name] = flags.Lookup(name).Value.String()
+			rows[0].Values[name] = flags.Lookup(name).Value.String()
 		} else {
 			return nil, usagef("--%s is for one user; give several users this value in a column of a file", name)
 		}
@@ -357,7 +196,7 @@ func (a *App) severalPeople(command *cobra.Command, args []string) (*cobra.Comma
 			return nil, err
 		}
 	}
-	if err := target.Flags().Set("people", encodePeople(rows)); err != nil {
+	if err := target.Flags().Set("people", roster.Encode(rows)); err != nil {
 		return nil, err
 	}
 	if group != "" {
@@ -399,54 +238,54 @@ func readPeople(command *cobra.Command, file string) (string, error) {
 
 // newPeople reads the people of "user many add". The flags of the command count for everybody who has no
 // own value. It finds every problem that the list alone shows.
-func newPeople(rows []personRow, common map[string]string) ([]changedPerson, *problems) {
-	found := &problems{}
-	seen, ids := map[string]personRow{}, map[string]bool{}
+func newPeople(rows []roster.Row, common map[string]string) ([]changedPerson, *roster.Problems) {
+	found := &roster.Problems{}
+	seen, ids := map[string]roster.Row{}, map[string]bool{}
 	var people []changedPerson
 	for _, row := range rows {
-		value := func(column string) string { return cmp.Or(row.values[column], common[column]) }
-		name := row.name()
+		value := func(column string) string { return cmp.Or(row.Values[column], common[column]) }
+		name := row.Name()
 		if name == "" {
-			found.add(row, errors.New("the username is missing"))
+			found.Add(row, errors.New("the username is missing"))
 			continue
 		}
 		if _, ok := seen[name]; ok {
-			found.add(row, fmt.Errorf("user %s is in the list twice", name))
+			found.Add(row, fmt.Errorf("user %s is in the list twice", name))
 			continue
 		}
 		seen[name] = row
 		u := model.User{Username: name, UUID: value("uuid"), Email: cmp.Or(value("email"), defaultUserEmail(name)), Enabled: true, QuotaEnabled: true, Notes: value("notes"), TagsCSV: value("tags")}
 		if _, err := uuid.Parse(u.UUID); err != nil {
-			found.add(row, fmt.Errorf("user %s: the uuid is not valid", name))
+			found.Add(row, fmt.Errorf("user %s: the uuid is not valid", name))
 			continue
 		}
 		if ids[strings.ToLower(u.UUID)] {
-			found.add(row, fmt.Errorf("user %s: another user of the list has the same uuid", name))
+			found.Add(row, fmt.Errorf("user %s: another user of the list has the same uuid", name))
 			continue
 		}
 		ids[strings.ToLower(u.UUID)] = true
 		var err error
 		if u.ExpiryDate, err = model.ParseExpiryDate(value("expiry")); err != nil {
-			found.add(row, fmt.Errorf("user %s: %q is not a date like 2030-12-31", name, value("expiry")))
+			found.Add(row, fmt.Errorf("user %s: %q is not a date like 2030-12-31", name, value("expiry")))
 			continue
 		}
 		if raw := value("quota-bytes"); raw != "" && raw != "0" {
 			limit, err := strconv.ParseInt(raw, 10, 64)
 			if err != nil || limit < 0 {
-				found.add(row, fmt.Errorf("user %s: quota-bytes must be a number of bytes", name))
+				found.Add(row, fmt.Errorf("user %s: quota-bytes must be a number of bytes", name))
 				continue
 			}
 			u.TrafficLimitByte = &limit
 		}
 		groups, err := parseNames(value("group"))
 		if err != nil {
-			found.add(row, fmt.Errorf("user %s: %w", name, err))
+			found.Add(row, fmt.Errorf("user %s: %w", name, err))
 			continue
 		}
 		check := u
 		check.ServerID = 1 // the check asks for a number
 		if err := check.Validate(); err != nil {
-			found.add(row, fmt.Errorf("user %s: %w", name, err))
+			found.Add(row, fmt.Errorf("user %s: %w", name, err))
 			continue
 		}
 		people = append(people, changedPerson{username: name, user: u, groups: groups, row: row})
@@ -456,7 +295,7 @@ func newPeople(rows []personRow, common map[string]string) ([]changedPerson, *pr
 
 // refusePeopleLike is refuseUserLike for a list: Xray ignores letter case, so two users must not differ
 // only in it.
-func (a *App) refusePeopleLike(people []changedPerson, found *problems) error {
+func (a *App) refusePeopleLike(people []changedPerson, found *roster.Problems) error {
 	users, err := a.store.ListPeopleWithoutServer(a.ctx)
 	if err != nil {
 		return err
@@ -479,7 +318,7 @@ func (a *App) refusePeopleLike(people []changedPerson, found *problems) error {
 	for _, p := range people {
 		for _, key := range []string{"name " + model.XrayKey(p.username), "email " + model.XrayKey(p.user.Email)} {
 			if other, ok := taken[key]; ok && other != p.username {
-				found.add(p.row, groupError("USER_ASSIGNMENT_CONFLICT", "users %s and %s are the same to Xray, which ignores letter case; choose another name and email", other, p.username))
+				found.Add(p.row, groupError("USER_ASSIGNMENT_CONFLICT", "users %s and %s are the same to Xray, which ignores letter case; choose another name and email", other, p.username))
 				break
 			}
 		}
@@ -495,16 +334,16 @@ func (d *deskControl) fixPeople(a *App, request *operations.Request) error {
 		return nil
 	}
 	if request.Action == "user.many.add" {
-		rows, err := parsePeople(request.Values["people"])
+		rows, err := roster.Parse(request.Values["people"])
 		if err != nil {
-			return unreadableList(err)
+			return roster.Unreadable(err)
 		}
 		for _, row := range rows {
-			if row.values["uuid"] == "" {
-				row.values["uuid"] = uuid.NewString()
+			if row.Values["uuid"] == "" {
+				row.Values["uuid"] = uuid.NewString()
 			}
 		}
-		request.Values["people"] = encodePeople(rows)
+		request.Values["people"] = roster.Encode(rows)
 		return nil
 	}
 	flags := peopleFlags{many: true, list: request.Values["people"], group: request.Values["group"]}
@@ -512,18 +351,18 @@ func (d *deskControl) fixPeople(a *App, request *operations.Request) error {
 	if err != nil {
 		return err
 	}
-	rows := make([]personRow, len(people))
+	rows := make([]roster.Row, len(people))
 	for i, p := range people {
-		rows[i] = personRow{line: p.row.line, values: map[string]string{"username": p.username}}
+		rows[i] = roster.Row{Line: p.row.Line, Values: map[string]string{"username": p.username}}
 	}
 	if request.Action == "user.many.expiry-set" {
 		for i, p := range people {
-			if value := p.row.values["expiry"]; value != "" {
-				rows[i].values["expiry"] = value
+			if value := p.row.Values["expiry"]; value != "" {
+				rows[i].Values["expiry"] = value
 			}
 		}
 	}
-	request.Values["people"] = encodePeople(rows)
+	request.Values["people"] = roster.Encode(rows)
 	delete(request.Values, "group")
 	return nil
 }
@@ -549,7 +388,7 @@ func (a *App) newUserManyCmd() *cobra.Command {
 
 // manyResult says what a finished change of several people did.
 func (a *App) manyResult(request operations.Request) string {
-	rows, err := parsePeople(request.Values["people"])
+	rows, err := roster.Parse(request.Values["people"])
 	if err != nil {
 		return ""
 	}

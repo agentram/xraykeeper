@@ -6,6 +6,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"xraykeeper/internal/model"
+	"xraykeeper/internal/roster"
 )
 
 // newServerBackendCmd builds the `server backend` command group for managing proxy backend attachments.
@@ -86,7 +87,7 @@ func (a *App) newServerBackendAttachCmd() *cobra.Command {
 					}
 				}
 			}
-			plan, err := a.planServerAccess(func(s *accessState) { s.attach(model.PoolLink{Entry: proxy.ID, Backend: backend.ID}) })
+			plan, err := a.planServerAccess(func(s *roster.State) { s.Attach(model.PoolLink{Entry: proxy.ID, Backend: backend.ID}) })
 			if err != nil {
 				return err
 			}
@@ -147,7 +148,7 @@ func (a *App) newServerBackendDetachCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			plan, err := a.planServerAccess(func(s *accessState) { s.detach(model.PoolLink{Entry: proxy.ID, Backend: backend.ID}) })
+			plan, err := a.planServerAccess(func(s *roster.State) { s.Detach(model.PoolLink{Entry: proxy.ID, Backend: backend.ID}) })
 			if err != nil {
 				return err
 			}

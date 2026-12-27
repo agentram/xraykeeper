@@ -15,6 +15,7 @@ import (
 	"xraykeeper/internal/model"
 	"xraykeeper/internal/operations"
 	"xraykeeper/internal/operations/api"
+	"xraykeeper/internal/roster"
 	"xraykeeper/internal/store/local"
 )
 
@@ -54,7 +55,7 @@ func groupFlags(cmd *cobra.Command, groups *string, allow *bool) {
 }
 
 // runGroupChange previews, saves or applies a change of the groups, as runUserChange does for users.
-func (a *App) runGroupChange(allowNoServer bool, change func(*accessState) error) error {
+func (a *App) runGroupChange(allowNoServer bool, change func(*roster.State) error) error {
 	if a.operationTarget != 0 {
 		srv, err := a.store.GetServerByID(a.ctx, a.operationTarget)
 		if err != nil {
@@ -66,7 +67,7 @@ func (a *App) runGroupChange(allowNoServer bool, change func(*accessState) error
 	if err != nil {
 		return err
 	}
-	after := before.copy()
+	after := before.Copy()
 	if err := change(&after); err != nil {
 		return err
 	}
@@ -82,7 +83,7 @@ func (a *App) runGroupChange(allowNoServer bool, change func(*accessState) error
 	}
 	if closes, err := a.store.GroupsCloseToOlder(a.ctx); err != nil {
 		return err
-	} else if closes && len(after.groups) > 0 {
+	} else if closes && len(after.Groups) > 0 {
 		plan.notes = append(plan.notes, operations.AccessNote{Code: api.NoteWorkspaceRelease, Release: model.GroupsRelease,
 			Text: fmt.Sprintf("From now on this workspace opens only in XrayKeeper %[1]s or later, also after the last group is removed. The command line and XrayKeeper Desk before %[1]s refuse it, so update them on every computer that uses it.", model.GroupsRelease)})
 	}
@@ -119,25 +120,25 @@ func (a *App) runGroupChange(allowNoServer bool, change func(*accessState) error
 
 // addWaiting adds the servers that still have to apply an earlier change of these people, so a repeated
 // command finishes it.
-func (a *App) addWaiting(plan *changePlan, before, after accessState) error {
+func (a *App) addWaiting(plan *changePlan, before, after roster.State) error {
 	pending, err := a.store.ListPendingUserChanges(a.ctx, 0)
 	if err != nil {
 		return err
 	}
 	members := map[string]bool{}
-	for _, group := range slices.Concat(before.groups, after.groups) {
+	for _, group := range slices.Concat(before.Groups, after.Groups) {
 		for _, name := range group.People {
 			members[name] = true
 		}
 	}
-	for _, srv := range after.servers {
+	for _, srv := range after.Servers {
 		known := slices.ContainsFunc(plan.targets, func(s model.Server) bool { return s.ID == srv.ID })
 		if srv.Enabled && !known && slices.ContainsFunc(pending, func(p local.PendingUserChange) bool { return p.ServerID == srv.ID && members[p.Username] }) {
 			plan.targets = append(plan.targets, srv)
 			plan.waitsFor(srv.ID)
 		}
 	}
-	plan.noteWaiting(after.servers)
+	plan.noteWaiting(after.Servers)
 	return nil
 }
 
@@ -146,17 +147,17 @@ func (a *App) newGroupCreateCmd() *cobra.Command {
 	var allow bool
 	cmd := &cobra.Command{Use: "create <group>", Short: "Create a group with its servers and people", Args: cobra.ExactArgs(1),
 		RunE: func(_ *cobra.Command, args []string) error {
-			return a.runGroupChange(allow, func(state *accessState) error {
+			return a.runGroupChange(allow, func(state *roster.State) error {
 				name := args[0]
 				if err := model.CheckGroupName(name); err != nil {
 					return groupError("GROUP_INVALID", "%w", err)
 				}
-				if _, err := state.group(name); err == nil {
+				if _, err := state.Group(name); err == nil {
 					if !a.resumingChange {
 						return groupError("GROUP_EXISTS", "there is a group %q already", name)
 					}
 				} else {
-					state.groups = append(state.groups, model.Group{Name: name, Servers: []int64{}, People: []string{}})
+					state.Groups = append(state.Groups, model.Group{Name: name, Servers: []int64{}, People: []string{}})
 				}
 				if err := a.changeGroupServers(state, name, servers, ""); err != nil {
 					return err
@@ -174,12 +175,12 @@ func (a *App) newGroupCreateCmd() *cobra.Command {
 func (a *App) newGroupRenameCmd() *cobra.Command {
 	return &cobra.Command{Use: "rename <group> <new-name>", Short: "Rename a group", Args: cobra.ExactArgs(2),
 		RunE: func(_ *cobra.Command, args []string) error {
-			return a.runGroupChange(false, func(state *accessState) error {
+			return a.runGroupChange(false, func(state *roster.State) error {
 				if err := model.CheckGroupName(args[1]); err != nil {
 					return groupError("GROUP_INVALID", "%w", err)
 				}
-				group, err := state.group(args[0])
-				other, taken := state.group(args[1])
+				group, err := state.Group(args[0])
+				other, taken := state.Group(args[1])
 				if err != nil {
 					if a.resumingChange && taken == nil {
 						return nil
@@ -200,14 +201,14 @@ func (a *App) newGroupRemoveCmd() *cobra.Command {
 	var allow bool
 	cmd := &cobra.Command{Use: "remove <group>", Short: "Remove a group; its people keep their other groups, or get every server", Args: cobra.ExactArgs(1),
 		RunE: func(_ *cobra.Command, args []string) error {
-			return a.runGroupChange(allow, func(state *accessState) error {
-				if _, err := state.group(args[0]); err != nil {
+			return a.runGroupChange(allow, func(state *roster.State) error {
+				if _, err := state.Group(args[0]); err != nil {
 					if a.resumingChange {
 						return nil
 					}
 					return err
 				}
-				state.groups = slices.DeleteFunc(state.groups, func(g model.Group) bool { return model.SameGroupName(g.Name, args[0]) })
+				state.Groups = slices.DeleteFunc(state.Groups, func(g model.Group) bool { return model.SameGroupName(g.Name, args[0]) })
 				return nil
 			})
 		},
@@ -221,7 +222,7 @@ func (a *App) newGroupServersCmd() *cobra.Command {
 	var allow bool
 	cmd := &cobra.Command{Use: "servers <group>", Short: "Add servers to a group or take them out", Args: cobra.ExactArgs(1),
 		RunE: func(_ *cobra.Command, args []string) error {
-			return a.runGroupChange(allow, func(state *accessState) error {
+			return a.runGroupChange(allow, func(state *roster.State) error {
 				if err := needChange(add, remove); err != nil {
 					return err
 				}
@@ -240,7 +241,7 @@ func (a *App) newGroupUsersCmd() *cobra.Command {
 	var allow bool
 	cmd := &cobra.Command{Use: "users <group>", Short: "Put people into a group or take them out", Args: cobra.ExactArgs(1),
 		RunE: func(_ *cobra.Command, args []string) error {
-			return a.runGroupChange(allow, func(state *accessState) error {
+			return a.runGroupChange(allow, func(state *roster.State) error {
 				if err := needChange(add, remove); err != nil {
 					return err
 				}
@@ -261,8 +262,8 @@ func needChange(add, remove string) error {
 	return nil
 }
 
-func (a *App) changeGroupServers(state *accessState, name, add, remove string) error {
-	group, err := state.group(name)
+func (a *App) changeGroupServers(state *roster.State, name, add, remove string) error {
+	group, err := state.Group(name)
 	if err != nil {
 		return err
 	}
@@ -275,7 +276,7 @@ func (a *App) changeGroupServers(state *accessState, name, add, remove string) e
 			return groupError("GROUP_INVALID", "%w", err)
 		}
 		for _, name := range names {
-			srv, err := state.server(name)
+			srv, err := state.Server(name)
 			has := slices.Contains(group.Servers, srv.ID)
 			switch {
 			case err != nil && (srv.ID == 0 || list.add || !has):
@@ -291,8 +292,8 @@ func (a *App) changeGroupServers(state *accessState, name, add, remove string) e
 	return nil
 }
 
-func (a *App) changeGroupPeople(state *accessState, name, add, remove string) error {
-	group, err := state.group(name)
+func (a *App) changeGroupPeople(state *roster.State, name, add, remove string) error {
+	group, err := state.Group(name)
 	if err != nil {
 		return err
 	}
@@ -325,7 +326,7 @@ func (a *App) changeGroupPeople(state *accessState, name, add, remove string) er
 	if len(outside) > 0 {
 		return groupError("USER_NOT_IN_GROUP", "these users are not in the group %q: %s", group.Name, nameList(outside, len(outside)))
 	}
-	group.People = dropNames(addNames(group.People, added), removed)
+	group.People = roster.DropNames(roster.AddNames(group.People, added), removed)
 	return nil
 }
 
@@ -336,7 +337,7 @@ func (a *App) newGroupListCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			views := app.GroupViews(state.groups, state.links, state.servers)
+			views := app.GroupViews(state.Groups, state.Links, state.Servers)
 			if a.show(map[string]any{"groups": views}) {
 				return nil
 			}
@@ -361,11 +362,11 @@ func (a *App) newGroupShowCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			group, err := state.group(args[0])
+			group, err := state.Group(args[0])
 			if err != nil {
 				return err
 			}
-			view := app.GroupViews([]model.Group{*group}, state.links, state.servers)[0]
+			view := app.GroupViews([]model.Group{*group}, state.Links, state.Servers)[0]
 			if a.show(view) {
 				return nil
 			}
@@ -420,10 +421,10 @@ func (a *App) accessResult(request operations.Request) string {
 	if err != nil {
 		return ""
 	}
-	group, err := state.group(name)
+	group, err := state.Group(name)
 	if err != nil {
 		return fmt.Sprintf("group %s removed", name)
 	}
-	view := app.GroupViews([]model.Group{*group}, state.links, state.servers)[0]
+	view := app.GroupViews([]model.Group{*group}, state.Links, state.Servers)[0]
 	return fmt.Sprintf("group %s: %s; servers: %s", view.Name, counted(view.PeopleTotal, "user"), groupServerNames(view))
 }

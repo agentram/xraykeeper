@@ -11,6 +11,7 @@ import (
 
 	"xraykeeper/internal/defaults"
 	"xraykeeper/internal/model"
+	"xraykeeper/internal/roster"
 )
 
 // newUserQuotaPeriodCmd builds `user quota-period`. A limit counts the last 30 days, or a month that
@@ -107,21 +108,21 @@ func (a *App) extendPeople(several *cobra.Command, by model.Period) error {
 	}
 	now := time.Now().UTC()
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
-	found := &problems{}
-	rows := make([]personRow, len(people))
+	found := &roster.Problems{}
+	rows := make([]roster.Row, len(people))
 	var text []string
 	for i, person := range people {
-		rows[i] = nameRows([]string{person.username})[0]
+		rows[i] = roster.Rows([]string{person.username})[0]
 		u, known := ends[person.username]
 		switch {
 		case !known:
-			found.add(person.row, &codedError{code: "USER_ASSIGNMENT_CONFLICT", detail: fmt.Errorf("user %s does not exist", person.username)})
+			found.Add(person.row, &detailedError{code: "USER_ASSIGNMENT_CONFLICT", detail: fmt.Errorf("user %s does not exist", person.username)})
 			continue
 		case u.Renewal != "":
-			found.add(person.row, fmt.Errorf("the access of user %s renews itself every %s, so there is nothing to extend", person.username, u.Renewal.Period()))
+			found.Add(person.row, fmt.Errorf("the access of user %s renews itself every %s, so there is nothing to extend", person.username, u.Renewal.Period()))
 			continue
 		case u.ExpiryDate == nil:
-			found.add(person.row, fmt.Errorf("user %s has no end date; set one with `xraykeeper user expiry-set %s --date <date>`", person.username, person.username))
+			found.Add(person.row, fmt.Errorf("user %s has no end date; set one with `xraykeeper user expiry-set %s --date <date>`", person.username, person.username))
 			continue
 		}
 		from := *u.ExpiryDate
@@ -129,20 +130,20 @@ func (a *App) extendPeople(several *cobra.Command, by model.Period) error {
 			from = today
 		}
 		end := by.After(from, 1)
-		rows[i].values["expiry"] = model.ExpiryDateString(&end)
+		rows[i].Values["expiry"] = model.ExpiryDateString(&end)
 		text = append(text, fmt.Sprintf("%s: %s -> %s", person.username, expiryPreview(u.ExpiryDate), expiryPreview(&end)))
 	}
-	if err := found.err(); err != nil {
+	if err := found.Err(); err != nil {
 		return err
 	}
 	for i, line := range text {
-		if i == maxProblems {
+		if i == roster.MaxProblems {
 			fmt.Fprintf(a.output(), "and %d more\n", len(text)-i)
 			break
 		}
 		fmt.Fprintln(a.output(), line)
 	}
-	return errors.Join(several.Flags().Set("people", encodePeople(rows)), several.Flags().Set("group", ""))
+	return errors.Join(several.Flags().Set("people", roster.Encode(rows)), several.Flags().Set("group", ""))
 }
 
 // accessEnds returns one record of everybody. When the servers have different end dates, it is the one

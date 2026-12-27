@@ -31,6 +31,7 @@ import (
 	"xraykeeper/internal/model"
 	"xraykeeper/internal/operations"
 	"xraykeeper/internal/progress"
+	"xraykeeper/internal/roster"
 	"xraykeeper/internal/ssh"
 	"xraykeeper/internal/store/local"
 	"xraykeeper/internal/util"
@@ -419,11 +420,11 @@ func (d *deskControl) Prepare(ctx context.Context, request operations.Request) (
 			if e != nil {
 				return operations.Plan{}, operations.ErrInvalid
 			}
-			if e := state.join(groups, []string{username}); e != nil {
+			if e := state.Join(groups, []string{username}); e != nil {
 				return operations.Plan{}, e
 			}
 		}
-		access := state.access()
+		access := state.Access()
 		if request.Action == createSubscription {
 			nodes, err := validationStore.SubscriptionNodes(ctx)
 			if err != nil {
@@ -1098,7 +1099,7 @@ func (d *deskControl) validateUserRecovery(ctx context.Context, p operations.Pla
 	username := p.Request.Values["username"]
 	for _, snap := range []*controlSnapshot{&before, &current} {
 		for i := range snap.Groups {
-			snap.Groups[i].People = dropNames(snap.Groups[i].People, []string{username})
+			snap.Groups[i].People = roster.DropNames(snap.Groups[i].People, []string{username})
 		}
 		snap.WithoutServer = slices.DeleteFunc(snap.WithoutServer, func(u model.User) bool { return u.Username == username })
 	}
