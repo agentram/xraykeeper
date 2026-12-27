@@ -40,6 +40,13 @@ Privacy:
 - After the deploy, earlier versions of the command line and of XrayKeeper Desk refuse to create links and codes for
   this server (`DELIVERY_UNAVAILABLE`). Update them first. Apps and links in use are not affected (#194).
 
+Disk space:
+
+- An update or a deploy that passed its checks removes the images of earlier versions. The running version, the one
+  before it and everything of other programs stay. `server free-space` does the same at any time (#195).
+- A deploy checks the free space before it downloads images, and says how much it needs (#195).
+- `doctor` shows what takes the space of a full disk and the command that frees it (#195).
+
 Fixed:
 
 - `server backend attach` and `detach` ignored `--dry-run` and changed the workspace.

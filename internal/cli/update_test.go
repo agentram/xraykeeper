@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -37,6 +38,7 @@ type updateFixture struct {
 	mu       sync.Mutex
 	broken   map[string]bool // servers whose doctor fails after their deploy
 	poolDown map[int64]bool
+	cleaned  []string // servers whose old images were removed, in this order
 	exec     func(server, cmd string) (string, bool)
 }
 
@@ -49,7 +51,7 @@ func newUpdateFixture(t *testing.T) *updateFixture {
 	f.log, f.fail = filepath.Join(dir, "log"), filepath.Join(dir, "fail")
 	script := `#!/bin/sh
 printf '%s\n' "$*" >> '` + f.log + `'
-if [ -s '` + f.fail + `' ]; then case "$*" in *"$(cat '` + f.fail + `')"*) [ ! -e '` + f.fail + `.once' ] || rm '` + f.fail + `'; exit 1;; esac; fi
+if [ -s '` + f.fail + `' ]; then case "$*" in *"$(cat '` + f.fail + `')"*) [ ! -e '` + f.fail + `.once' ] || rm '` + f.fail + `'; cat '` + f.fail + `.text' >&2 2>/dev/null; exit 1;; esac; fi
 case "$*" in
   *"flock -n"*) printf 'XRAYKEEPER_LOCKED\n'; cat >/dev/null; exit 0;;
   */.config.json.*)
@@ -154,6 +156,9 @@ func (f *updateFixture) remoteExec(cfg ssh.Config, _ time.Duration, cmd string) 
 		replaced = replaced || strings.Contains(entry, "root@"+cfg.Host) && strings.Contains(entry, "up -d --force-recreate")
 	}
 	switch {
+	case cmd == deploy.OldImagesCommand(true):
+		f.cleaned = append(f.cleaned, cfg.Host)
+		return ssh.Result{Stdout: "OLD 210000000 ghcr.io/xtls/xray-core:26.3.27\n"}, nil
 	case cmd == deploy.OwnerCommand():
 		// After an upload the server has the configuration of this workspace.
 		for _, entry := range strings.Split(string(raw), "\n-") {
@@ -266,6 +271,9 @@ func TestUpdateApplyAllUpdatesTheEntryLast(t *testing.T) {
 			t.Errorf("%s: %d backups, want 1", srv.Name, n)
 		}
 	}
+	if want := []string{f.main.Host, f.first.Host, f.second.Host, f.entry.Host}; !slices.Equal(f.cleaned, want) || !strings.Contains(out, "main: removed 1 old image of about 200.27MB\n") {
+		t.Fatalf("old images were removed on %v, want %v\n%s", f.cleaned, want, out)
+	}
 	// The second run finds nothing to do and restarts nothing.
 	if err := os.Remove(f.log); err != nil {
 		t.Fatal(err)
@@ -318,6 +326,9 @@ func TestUpdateRollsBackAndStopsAtTheFirstFailure(t *testing.T) {
 			}
 			if f.commands(t, f.main, "sudo tar -xzf") != 1 {
 				t.Fatal("the backup was not restored")
+			}
+			if len(f.cleaned) != 0 {
+				t.Fatal("images were removed after a failed update")
 			}
 			if got := f.server(t, f.main.ID).XrayVersion; got != f.main.XrayVersion {
 				t.Fatalf("saved Xray version = %s, want the previous %s", got, f.main.XrayVersion)

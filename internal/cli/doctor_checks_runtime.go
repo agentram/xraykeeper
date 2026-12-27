@@ -173,7 +173,7 @@ func (a *App) checkAgentHealth(runner *ssh.Runner, cfg ssh.Config, srv model.Ser
 }
 
 // checkDisk verifies that disk usage on the host stays within safe thresholds.
-func (a *App) checkDisk(runner *ssh.Runner, cfg ssh.Config) doctor.Check {
+func (a *App) checkDisk(runner *ssh.Runner, cfg ssh.Config, srv model.Server) doctor.Check {
 	cmd := buildDoctorDiskCommand()
 	res, err := a.execRemote(runner, cfg, 25*time.Second, cmd)
 	if err != nil {
@@ -209,15 +209,23 @@ func (a *App) checkDisk(runner *ssh.Runner, cfg ssh.Config) doctor.Check {
 		case usedPct >= 95:
 			status = doctor.StatusFail
 			message = "critical disk pressure detected"
-			hint = "Free disk space under /var/lib/docker and /opt/xraykeeper before restarting services."
 		case usedPct >= 85:
 			if status != doctor.StatusFail {
 				status = doctor.StatusWarn
 				message = "disk usage is high"
 			}
-			if hint == "" {
-				hint = "Plan cleanup of Docker images/logs and old backups."
+		}
+	}
+	if status != doctor.StatusPass {
+		for line := range strings.Lines(res.Stdout) {
+			if space, ok := strings.CutPrefix(strings.TrimSpace(line), "SPACE="); ok {
+				details = append(details, space)
 			}
+		}
+		if old := deploy.ParseOldImages(res.Stdout); len(old) > 0 {
+			hint = fmt.Sprintf("Run `xraykeeper server free-space %s`: it removes %s.", srv.Name, oldImagesText(old))
+		} else {
+			hint = "No old images of XrayKeeper are left. The details show what takes the space: remove what you do not need, or take a larger disk."
 		}
 	}
 	if dbPath := strings.TrimSpace(kv["AGENT_DB_PATH"]); dbPath != "" {
@@ -269,6 +277,12 @@ func buildDoctorDiskCommand() string {
 		"    echo AGENT_DB_PATH=$SRC/stats.db",
 		"    if sudo -n test -f \"$SRC/stats.db\"; then echo AGENT_DB_EXISTS=1; else echo AGENT_DB_EXISTS=0; fi",
 		"  fi",
+		"fi",
+		// The rest takes seconds, so only a full disk asks for it.
+		"if df -Pk / /var/lib/docker 2>/dev/null | awk 'NR>1 && $5+0>=85 {full=1} END {exit !full}'; then",
+		"  sudo -n docker system df --format 'SPACE=docker {{.Type}}: {{.Size}}' 2>/dev/null || true",
+		"  sudo -n du -shx " + deploy.RemoteBackupDir + " /var/log 2>/dev/null | awk '{print \"SPACE=\" $2 \": \" $1}'",
+		"  " + deploy.OldImagesCommand(false) + " 2>/dev/null || true",
 		"fi",
 	}, "\n")
 	return cmd

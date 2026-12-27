@@ -60,6 +60,7 @@ The SSH calls of one command share one connection per server through OpenSSH con
 | Show the settings of a server: Telegram bot, security profile, diagnostics, images | `./xraykeeper server settings <server>` |
 | Save such a setting for the next deploys | `./xraykeeper server set-settings <server> <NAME>=<value>` |
 | Backup runtime | `./xraykeeper server backup <server>` |
+| Remove the images of earlier versions | `./xraykeeper server free-space <server>` ([guide](upgrades.md#disk-space)) |
 | Verify and update SSH settings | `./xraykeeper server set-ssh <server> --ssh-user <user> --ssh-identity <path>` |
 | List backups and their reasons | `./xraykeeper server backup list <server>` |
 | Restore runtime | `./xraykeeper server restore <server> --remote-path /opt/xraykeeper-backups/<archive>.tgz` |

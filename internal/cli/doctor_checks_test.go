@@ -3,6 +3,7 @@ package cli
 import (
 	"encoding/base64"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -238,21 +239,29 @@ func TestDoctorDiskBranches(t *testing.T) {
 	app.remoteExecHook = func(ssh.Config, time.Duration, string) (ssh.Result, error) {
 		return ssh.Result{}, errors.New("df failed")
 	}
-	if got := app.checkDisk(runner, cfg); got.Status != doctor.StatusWarn || !strings.Contains(got.Message, "could not be completed") {
+	if got := app.checkDisk(runner, cfg, model.Server{Name: "main"}); got.Status != doctor.StatusWarn || !strings.Contains(got.Message, "could not be completed") {
 		t.Fatalf("expected disk command warning, got %+v", got)
 	}
 
 	app.remoteExecHook = func(ssh.Config, time.Duration, string) (ssh.Result, error) {
 		return ssh.Result{Stdout: "DF=/,100,96,4,96%\nBACKUP_DIR=1\nAGENT_DB_PATH=/data/stats.db\nAGENT_DB_EXISTS=1\n"}, nil
 	}
-	if got := app.checkDisk(runner, cfg); got.Status != doctor.StatusFail || !strings.Contains(got.Message, "critical") {
+	if got := app.checkDisk(runner, cfg, model.Server{Name: "main"}); got.Status != doctor.StatusFail || !strings.Contains(got.Message, "critical") {
 		t.Fatalf("expected critical disk failure, got %+v", got)
+	}
+
+	app.remoteExecHook = func(ssh.Config, time.Duration, string) (ssh.Result, error) {
+		return ssh.Result{Stdout: "DF=/,100,88,12,88%\nBACKUP_DIR=1\nSPACE=docker Images: 3.1GB\nSPACE=/opt/xraykeeper-backups: 40M\nOLD 210000000 one:1\nOLD 90000000 two:1\n"}, nil
+	}
+	if got := app.checkDisk(runner, cfg, model.Server{Name: "main"}); got.Status != doctor.StatusWarn || got.Hint != "Run `xraykeeper server free-space main`: it removes 2 old images of about 286.10MB." ||
+		!slices.Contains(got.Details, "docker Images: 3.1GB") || !slices.Contains(got.Details, "/opt/xraykeeper-backups: 40M") {
+		t.Fatalf("a full disk with old images: %+v", got)
 	}
 
 	app.remoteExecHook = func(ssh.Config, time.Duration, string) (ssh.Result, error) {
 		return ssh.Result{Stdout: "DF=/,100,80,20,80%\nAGENT_DB_PATH=/data/stats.db\nAGENT_DB_EXISTS=0\nBACKUP_DIR=0\n"}, nil
 	}
-	if got := app.checkDisk(runner, cfg); got.Status != doctor.StatusWarn || !strings.Contains(strings.Join(got.Details, "\n"), "agent_db=/data/stats.db") {
+	if got := app.checkDisk(runner, cfg, model.Server{Name: "main"}); got.Status != doctor.StatusWarn || !strings.Contains(strings.Join(got.Details, "\n"), "agent_db=/data/stats.db") {
 		t.Fatalf("expected missing db/backup warning, got %+v", got)
 	}
 }

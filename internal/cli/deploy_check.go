@@ -68,6 +68,9 @@ func (a *App) checkedDeploy(srv model.Server, bootstrap bool) error {
 		return fmt.Errorf("the deploy of %s failed: %w; Xray or xraykeeper-agent did not answer before it, so the server was not returned to that state. To return to it, run `xraykeeper server restore %s --remote-path %s`", srv.Name, err, srv.Name, point.archive)
 	}
 	if err == nil {
+		if before.works {
+			a.removeOldImages(srv)
+		}
 		return nil
 	}
 	return a.returnToBackup("deploy", srv, point, err, nil)

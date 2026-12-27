@@ -159,7 +159,7 @@ func (a *App) runDoctor(serverName string, opts doctorOptions) (doctor.Report, e
 	if usesRealityTarget(*srv) {
 		checks = append(checks, addServer(a.checkRealityTarget))
 	}
-	checks = append(checks, add(a.checkDisk), addServer(a.checkVersions))
+	checks = append(checks, addServer(a.checkDisk), addServer(a.checkVersions))
 	for _, check := range runReadOnly(a.ctx, checks) {
 		report.Add(check)
 	}

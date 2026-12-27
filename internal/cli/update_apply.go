@@ -103,6 +103,7 @@ func (a *App) updateServer(srv model.Server) error {
 		err = a.verifyUpdate(next, pools, known)
 	}
 	if err == nil {
+		a.removeOldImages(srv)
 		a.say(srv.Name, "updated")
 		return nil
 	}

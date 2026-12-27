@@ -181,16 +181,6 @@ func buildDeployXrayTestCommand(dir string) string {
 	return fmt.Sprintf("set -e; cd %[1]s; . ./.env; extra_mounts=''; if [ -f %[1]s/geodata/geosite.dat ]; then extra_mounts=\"$extra_mounts -v %[1]s/geodata/geosite.dat:/usr/local/share/xray/geosite.dat:ro\"; fi; if [ -f %[1]s/geodata/geoip.dat ]; then extra_mounts=\"$extra_mounts -v %[1]s/geodata/geoip.dat:/usr/local/share/xray/geoip.dat:ro\"; fi; tls_selfsni_cert_dir=${XRAYKEEPER_TLS_SELFSNI_CERT_DIR:-/opt/xraykeeper/certs}; if [ -d \"$tls_selfsni_cert_dir\" ]; then extra_mounts=\"$extra_mounts -v $tls_selfsni_cert_dir:/etc/xray/certs:ro\"; fi; eval sudo docker run --rm -v %[1]s/xray/config.json:/etc/xray/config.json:ro %[2]s $extra_mounts $XRAY_IMAGE run -test -config /etc/xray/config.json", dir, TestLogMount)
 }
 
-// buildDeployPullCommand renders the script that downloads the images a staged bundle needs and
-// the host does not have yet. Everything keeps running meanwhile, so the restart is short and a
-// registry problem stops the deploy before anything changes.
-func buildDeployPullCommand(dir string) string {
-	return fmt.Sprintf(
-		"set -e; cd %[1]s; %[2]s; images=$(eval sudo docker compose --env-file .env -f docker-compose.yml $monitor_files config --images); for image in $images; do sudo docker image inspect \"$image\" >/dev/null 2>&1 || sudo docker pull -q \"$image\"; done",
-		dir, monitoringFilesScript,
-	)
-}
-
 // isLikelyXrayVersionTagError reports whether likely xray version tag error.
 func isLikelyXrayVersionTagError(errText string) bool {
 	return strings.Contains(errText, "xray-core:v") && strings.Contains(errText, "not found")
@@ -318,6 +308,9 @@ func DeployRemote(ctx context.Context, runner Runner, cfg ssh.Config) error {
 	pullCtx, cancelPull := ssh.TimeoutCtx(ctx, deployPullTimeout)
 	defer cancelPull()
 	if _, err := runner.Exec(pullCtx, cfg, withRemoteTimeout(deployPullTimeout, buildDeployPullCommand(RemoteStageDir))); err != nil {
+		if strings.Contains(err.Error(), "not enough disk space") {
+			return fmt.Errorf("download images on %s: %w; `xraykeeper server free-space <server>` removes old images, and `xraykeeper doctor <server>` shows what takes the space", cfg.Host, err)
+		}
 		if isLikelyXrayVersionTagError(err.Error()) {
 			return fmt.Errorf("download images on %s: %w; hint: use xray version without 'v' prefix (example: %s)", cfg.Host, err, defaults.DefaultXrayVersion)
 		}

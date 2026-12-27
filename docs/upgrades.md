@@ -27,10 +27,11 @@ For each server `update apply`:
 
 1. runs `doctor` and stops if a check already fails;
 2. makes a backup and verifies it;
-3. downloads the new images while the old version keeps working;
+3. checks that the disk has room for the new images and downloads them while the old version keeps working;
 4. checks the new configuration and restarts the services: expect a few seconds without a
    connection on that server;
-5. checks again. If a check fails, it returns the server to the backup.
+5. checks again. If a check fails, it returns the server to the backup;
+6. removes [images that are not needed any more](#disk-space).
 
 Users, links, keys and settings stay as they are. One case needs a decision from you:
 [old client apps](#old-client-apps). With `--all`, servers are updated one at a
@@ -41,6 +42,26 @@ first.
 
 Once a month is enough. Update sooner when `xraykeeper update` or `xraykeeper doctor` shows a line with
 `security`, or the release notes say so.
+
+### Disk space
+
+Every version of Xray, HAProxy and the other services is a container image of 40 to 800 MB. After an update
+or a deploy that passed its checks, XrayKeeper removes the images of its earlier versions. It keeps:
+
+- the images of the running version and of the version before it, so the way back needs no download. A backup
+  of an older version downloads its images again when you restore it;
+- images, containers and volumes of other programs, and an image that was on the server before XrayKeeper
+  needed it.
+
+The same without an update, for example when the disk is full:
+
+```bash
+./xraykeeper --dry-run server free-space <server>
+./xraykeeper server free-space <server>
+```
+
+`xraykeeper doctor <server>` warns when the disk is 85% full, shows what takes the space, and says how much this
+command would free.
 
 ### Build from source
 
@@ -86,6 +107,7 @@ applies to `server restore`.
 | `it already has a problem` | Nothing was changed. Fix what `xraykeeper doctor <server>` shows and repeat. |
 | `the update goes on` | Only a warning: the TLS certificate was bad before the update. Repair it afterwards, as `xraykeeper doctor <server>` says. |
 | `saved settings are not deployed` | Run `xraykeeper deploy <server>`, which also brings the new versions, or revert the setting. |
+| `not enough disk space` | Nothing was changed. The message has the space that the new images need. Run `xraykeeper server free-space <server>`; if that is not enough, `xraykeeper doctor <server>` shows what takes the space. |
 | `old apps connect to it now` | Nothing was changed. See [old client apps](#old-client-apps). |
 | `no other server of the pool is available` | Nothing was changed. Bring another pool server back first. |
 | `was changed from another computer or workspace` | Nothing was changed. See [changes from an older copy](first-server.md#changes-from-an-older-copy). |

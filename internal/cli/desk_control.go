@@ -634,7 +634,7 @@ func (d *deskControl) Backup(ctx context.Context, p operations.Plan, target oper
 		// A saved change of users has its workspace archive already; see BeforeApply.
 		return nil
 	}
-	if !p.Mutation || p.Action == "server.backup" || strings.HasPrefix(p.Action, "subscription.") || strings.HasPrefix(p.Action, "observe.") {
+	if !p.Mutation || p.Action == "server.backup" || p.Action == "server.free-space" || strings.HasPrefix(p.Action, "subscription.") || strings.HasPrefix(p.Action, "observe.") {
 		return nil
 	}
 	if p.Action == "server.restore" {
@@ -1165,7 +1165,7 @@ func remoteMutation(action string) bool {
 		return true
 	}
 	switch action {
-	case "server.ha-apply", "deploy", "update.apply", "restart", "server.init", "server.restore", "server.cleanup", "server.backup", "server.monitor.up", "server.monitor.down", "server.monitor.telegram-setup", "server.certificate", "user.debug.start", "user.debug.stop":
+	case "server.ha-apply", "deploy", "update.apply", "restart", "server.init", "server.restore", "server.cleanup", "server.backup", "server.free-space", "server.monitor.up", "server.monitor.down", "server.monitor.telegram-setup", "server.certificate", "user.debug.start", "user.debug.stop":
 		return true
 	}
 	return false
