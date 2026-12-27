@@ -97,7 +97,7 @@ func (a *App) newUserSubscriptionExportCmd() *cobra.Command {
 		Use: "export", Short: "Export active client links as one subscription file", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if a.dryRun {
-				return fmt.Errorf("subscription export writes credentials; --dry-run is not supported")
+				return usagef("subscription export writes credentials; --dry-run is not supported")
 			}
 			entries, err := a.subscriptionEntries(selection)
 			if err != nil {
@@ -129,7 +129,7 @@ func (a *App) newUserSubscriptionPublishCmd() *cobra.Command {
 		Use: "publish", Short: "Create or refresh a revocable subscription bundle", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if a.dryRun {
-				return fmt.Errorf("subscription publish writes credentials; --dry-run is not supported")
+				return usagef("subscription publish writes credentials; --dry-run is not supported")
 			}
 			if id == "" || rotate || origin != "" {
 				if err := subscription.ValidateBaseURL(origin); err != nil {

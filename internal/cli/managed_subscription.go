@@ -452,7 +452,7 @@ func (a *App) newSubscriptionSyncCmd() *cobra.Command {
 	return &cobra.Command{Use: "sync", Short: "Refresh managed subscriptions from verified server state", Args: cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
 			if a.dryRun {
-				return errors.New("subscription sync does not support --dry-run")
+				return usagef("subscription sync does not support --dry-run")
 			}
 			return a.syncManagedSubscriptionsAndPush(true)
 		},
@@ -464,7 +464,7 @@ func (a *App) newServerSubscriptionCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "subscription <server>", Short: "Include a server in subscriptions after a verified deploy", Args: cobra.ExactArgs(1),
 		RunE: func(_ *cobra.Command, args []string) error {
 			if a.dryRun {
-				return errors.New("server subscription does not support --dry-run")
+				return usagef("server subscription does not support --dry-run")
 			}
 			srv, err := a.store.GetServerByName(a.ctx, args[0])
 			if err != nil {
@@ -495,7 +495,7 @@ func (a *App) newManagedSubscriptionCmd(create bool) *cobra.Command {
 	cmd := &cobra.Command{Use: name, Short: title, Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if a.dryRun {
-				return errors.New("issuing a subscription does not support --dry-run")
+				return usagef("issuing a subscription does not support --dry-run")
 			}
 			if a.operationTarget != 0 || !a.internal {
 				return errors.New("managed subscriptions require the operation coordinator")
@@ -841,6 +841,8 @@ func (a *App) newSubscriptionListCmd() *cobra.Command {
 	var username string
 	cmd := &cobra.Command{Use: "list", Short: "Show managed subscriptions and their support IDs", Args: cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
+			rows := []subscriptionData{}
+			a.show(map[string]any{"subscriptions": rows})
 			store, err := subscription.Open(a.managedBundleDir())
 			if errors.Is(err, os.ErrNotExist) {
 				return nil
@@ -870,6 +872,10 @@ func (a *App) newSubscriptionListCmd() *cobra.Command {
 				updated := "—"
 				if bundle.UpdatedAt != nil {
 					updated = bundle.UpdatedAt.Format(time.RFC3339)
+				}
+				rows = append(rows, subscriptionData{bundle.Owner, bundle.ID, state, len(bundle.Entries), revision, bundle.UpdatedAt})
+				if a.show(map[string]any{"subscriptions": rows}) {
+					continue
 				}
 				fmt.Fprintf(a.output(), "%s  %s  %s  %d profiles  %s  %s\n", bundle.Owner, bundle.ID, state, len(bundle.Entries), revision, updated)
 			}

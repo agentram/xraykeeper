@@ -37,7 +37,7 @@ func (a *App) newServerDisableCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			printAccess(a.output(), plan.preview())
+			a.sayAccess(plan.preview())
 			if len(plan.withoutServer) > 0 && !allow {
 				return withoutServerError(plan.withoutServer)
 			}
@@ -77,7 +77,7 @@ func (a *App) newServerEnableCmd() *cobra.Command {
 			switch a.extraUsers {
 			case "", extraUsersKeep, extraUsersRemove:
 			default:
-				return fmt.Errorf("--extra-users must be %s or %s", extraUsersKeep, extraUsersRemove)
+				return usagef("--extra-users must be %s or %s", extraUsersKeep, extraUsersRemove)
 			}
 			removed, outside, err := a.takeServerIntoUse(*srv)
 			if err != nil {

@@ -204,7 +204,7 @@ func (d *deskControl) prepareCommand(ctx context.Context, definition *operations
 	if err != nil {
 		return operations.Plan{}, err
 	}
-	return operations.Plan{Action: definition.ID, Title: definition.Title, Mutation: true, Targets: targets, Destructive: definition.Destructive || len(change.losses) > 0,
+	return operations.Plan{Action: definition.ID, Title: definition.Title, Mutation: true, Targets: targets, Destructive: definition.Destructive || len(change.changes.Delete) > 0,
 		Request: request, Revision: revision, Snapshot: raw, Access: change.preview()}, nil
 }
 
@@ -530,8 +530,25 @@ func (d *deskControl) Prepare(ctx context.Context, request operations.Request) (
 			return operations.Plan{}, operations.ErrUnavailable
 		}
 		defer st.Close()
-		if access, err = (&App{ctx: ctx, store: st}).serverActionAccess(request); err != nil {
+		change, err := (&App{ctx: ctx, store: st}).serverActionAccess(request)
+		if err != nil {
 			return operations.Plan{}, err
+		}
+		switch request.Action {
+		case "server.disable", "server.backend.attach", "server.backend.detach":
+			if allow, _ := strconv.ParseBool(request.Values["allow-no-server"]); !allow && len(change.withoutServer) > 0 {
+				return operations.Plan{}, withoutServerError(change.withoutServer)
+			}
+		}
+		access = change.preview()
+	}
+	switch request.Action {
+	case "user.add", "user.enable", "user.disable", "user.expiry-set", "user.expiry-clear", "user.quota-set", "user.rm":
+		planned := request
+		if change, err := d.planCommand(ctx, &planned); err != nil {
+			slog.Debug("the notes of a user change are missing", "error", err) // the operation says what is wrong
+		} else if len(change.notes) > 0 {
+			access = changePlan{notes: change.notes}.preview()
 		}
 	}
 	destructive := definition.Destructive

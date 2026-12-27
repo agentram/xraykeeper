@@ -3,6 +3,8 @@
 This guide covers daily work with the `xraykeeper` command: servers, users, statistics and diagnostics.
 For the first installation, follow the [quick start](../README.md#quick-start). When something does not work, start with [troubleshooting](troubleshooting.md). `./xraykeeper <command> --help` shows every flag.
 
+For JSON output and exit statuses see [scripts](scripts.md).
+
 The examples run `./xraykeeper` from the source folder. If you installed the binary in your `PATH`, use `xraykeeper`.
 
 ## Operating model
@@ -315,6 +317,8 @@ Expiry:
 Expiry is date-only and remains valid through the end of that UTC day.
 
 `extend` adds a period (`30d`, `1m`, `1y`) to the end date, or to today when the access has ended, and enables the user. A month that does not have the day ends on its last day.
+
+A new end date, also with `extend` and `expiry-clear`, enables a user whom you disabled. The command names these users before the change.
 
 `--renew` moves the end date on by the period each time it comes, also while your computer is switched off. The servers and the subscription get no end date for such a user, so `server status`, Grafana and the Telegram bot show none. `expiry-set` without `--renew` makes the date an end again, and `expiry-clear` removes both.
 

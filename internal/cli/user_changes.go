@@ -15,6 +15,7 @@ import (
 	"xraykeeper/internal/errtext"
 	"xraykeeper/internal/model"
 	"xraykeeper/internal/operations"
+	"xraykeeper/internal/operations/api"
 	"xraykeeper/internal/stats"
 	"xraykeeper/internal/store/local"
 	"xraykeeper/internal/telegrambot"
@@ -91,6 +92,11 @@ func (c userChange) apply(person changedPerson, u model.User, now time.Time) mod
 		}
 	}
 	return u
+}
+
+// turnsOn reports that a new end date also enables a person whom somebody disabled.
+func (c userChange) turnsOn(before, after model.User) bool {
+	return (c.action == "expiry-set" || c.action == "expiry-clear") && !before.Enabled && after.Enabled
 }
 
 // repairs lists the fields that may differ between servers before the change, because it sets
@@ -188,7 +194,13 @@ type changePlan struct {
 	gains, losses []serverPeople
 	withoutServer []string
 	// notes are for the operator to read before the change.
-	notes []string
+	notes []operations.AccessNote
+	// turnedOn were disabled and get access again by a new end date. again are the servers that wait
+	// for a change that the workspace has already.
+	turnedOn []string
+	again    map[int64]bool
+	// off and on are the people of a server whose access ends or starts without a record coming or going.
+	off, on map[int64][]string
 }
 
 type serverPeople struct {
@@ -321,13 +333,15 @@ func (a *App) planUserChange(change userChange) (changePlan, error) {
 	if change.many {
 		plan.count(change, servers)
 	}
+	plan.noteEffects(servers)
 	if change.day > 0 || change.renew != nil {
 		closes, err := a.store.GroupsCloseToOlder(a.ctx)
 		if err != nil {
 			return plan, err
 		}
 		if closes {
-			plan.notes = append(plan.notes, fmt.Sprintf("From now on this workspace opens only in XrayKeeper %[1]s or later. The command line and XrayKeeper Desk before %[1]s refuse it, so update them on every computer that uses it.", model.LimitsRelease))
+			plan.notes = append(plan.notes, operations.AccessNote{Code: api.NoteWorkspaceRelease, Release: model.LimitsRelease,
+				Text: fmt.Sprintf("From now on this workspace opens only in XrayKeeper %[1]s or later. The command line and XrayKeeper Desk before %[1]s refuse it, so update them on every computer that uses it.", model.LimitsRelease)})
 		}
 	}
 	return plan, nil
@@ -349,6 +363,8 @@ func (p *changePlan) count(change userChange, servers []model.Server) {
 		changed[u.Username] = true
 	}
 	for _, srv := range servers {
+		added[srv.ID] = append(added[srv.ID], p.on[srv.ID]...)
+		removed[srv.ID] = append(removed[srv.ID], p.off[srv.ID]...)
 		if users := added[srv.ID]; len(users) > 0 {
 			p.gains = append(p.gains, serverPeople{srv, users})
 		}
@@ -357,7 +373,55 @@ func (p *changePlan) count(change userChange, servers []model.Server) {
 		}
 	}
 	if change.action != "add" && change.action != "rm" {
-		p.notes = append(p.notes, fmt.Sprintf("%s in the list, and %d of them change", counted(len(change.people), "user"), len(changed)))
+		total, changes := len(change.people), len(changed)
+		p.notes = append(p.notes, operations.AccessNote{Code: api.NotePeopleCount, Total: &total, Changed: &changes, Text: fmt.Sprintf("%s in the list, and %d of them change", counted(total, "user"), changes)})
+	}
+}
+
+// switched remembers a person whose access on a server ends or starts while the record stays.
+func (p *changePlan) switched(server int64, before, after model.User) {
+	was, is := effectiveUserEnabled(before), effectiveUserEnabled(after)
+	if was == is {
+		return
+	}
+	if p.on == nil {
+		p.on, p.off = map[int64][]string{}, map[int64][]string{}
+	}
+	if is {
+		p.on[server] = append(p.on[server], after.Username)
+	} else {
+		p.off[server] = append(p.off[server], after.Username)
+	}
+}
+
+// waitsFor remembers a server that gets a change again.
+func (p *changePlan) waitsFor(server int64) {
+	if p.again == nil {
+		p.again = map[int64]bool{}
+	}
+	p.again[server] = true
+}
+
+// noteEffects says what the operator does not expect from the command itself.
+func (p *changePlan) noteEffects(servers []model.Server) {
+	if n := len(p.turnedOn); n > 0 {
+		people := p.turnedOn[:min(n, accessPreviewNames)]
+		p.notes = append(p.notes, operations.AccessNote{Code: api.NoteAccessTurnedOn, People: people, PeopleTotal: n,
+			Text: "disabled now, and the new end date turns the access on again: " + nameList(people, n)})
+	}
+	p.noteWaiting(servers)
+}
+
+func (p *changePlan) noteWaiting(servers []model.Server) {
+	var names []string
+	for _, srv := range servers {
+		if p.again[srv.ID] {
+			names = append(names, srv.Name)
+		}
+	}
+	if len(names) > 0 {
+		p.notes = append(p.notes, operations.AccessNote{Code: api.NoteServerWaits, Servers: names,
+			Text: "saved already, but still waiting on these servers, which get it now: " + strings.Join(names, ", ")})
 	}
 }
 
@@ -416,7 +480,11 @@ func (a *App) planPerson(change userChange, person changedPerson, targets []mode
 		case "rm":
 		default:
 			if parked != nil {
-				if after := change.apply(person, *parked, now); !sameUser(*parked, after) {
+				after := change.apply(person, *parked, now)
+				if change.turnsOn(*parked, after) {
+					plan.turnedOn = append(plan.turnedOn, person.username)
+				}
+				if !sameUser(*parked, after) {
 					changes.WithoutServer = append(changes.WithoutServer, after)
 				}
 			}
@@ -424,6 +492,12 @@ func (a *App) planPerson(change userChange, person changedPerson, targets []mode
 		return nil
 	}
 	updates := len(changes.Update)
+	turnedOn := false
+	again := func(srv model.Server) {
+		if waits[srv.ID] && !a.resumingChange {
+			plan.waitsFor(srv.ID)
+		}
+	}
 	unchanged := map[int]model.Server{}
 	pending := func(srv model.Server, u model.User, access bool) {
 		changes.Pending = append(changes.Pending, local.PendingUserChange{ServerID: srv.ID, Username: u.Username, UUID: u.UUID, Email: u.Email, Access: access, Quota: change.changesQuota()})
@@ -445,11 +519,13 @@ func (a *App) planPerson(change userChange, person changedPerson, targets []mode
 			if u.UUID != person.user.UUID {
 				return &codedError{code: "IDENTITY_CONFLICT", detail: fmt.Errorf("user %s on %s has another ID", person.username, srv.Name)}
 			}
+			again(srv)
 		case change.action == "rm" && u != nil:
 			changes.Delete = append(changes.Delete, *u)
 			pending(srv, *u, true)
 		case change.action == "rm":
 			// A server without a record may still run the user of an older partial removal.
+			again(srv)
 			for _, identity := range identities {
 				pending(srv, identity, true)
 			}
@@ -457,11 +533,17 @@ func (a *App) planPerson(change userChange, person changedPerson, targets []mode
 			after := change.apply(person, *u, now)
 			if sameUser(*u, after) {
 				unchanged[i] = srv
+				again(srv)
 				continue
 			}
+			turnedOn = turnedOn || change.turnsOn(*u, after)
+			plan.switched(srv.ID, *u, after)
 			changes.Update = append(changes.Update, &after)
 			pending(srv, after, effectiveUserEnabled(*u) != effectiveUserEnabled(after))
 		}
+	}
+	if turnedOn {
+		plan.turnedOn = append(plan.turnedOn, person.username)
 	}
 	if !a.resumingChange && (len(changes.Update) > updates || len(waiting) == 0) {
 		// The record can already say what the change wants while the server does not, for example
@@ -627,9 +709,19 @@ func (a *App) saveUserChanges(changes local.UserChanges) error {
 // previewUserChange prints what the change would do.
 func (a *App) previewUserChange(change userChange, plan changePlan) error {
 	if change.many {
-		printAccess(a.output(), plan.preview())
+		a.sayAccess(plan.preview())
 		a.dryRunSummary()
 		return nil
+	}
+	if a.result != nil {
+		a.sayAccess(plan.preview())
+	} else {
+		for _, note := range plan.notes {
+			// The servers that wait have their own line below.
+			if note.Code != api.NoteServerWaits {
+				fmt.Fprintln(a.output(), note.Text)
+			}
+		}
 	}
 	targets, changes := plan.targets, plan.changes
 	names := map[int64]string{}

@@ -37,10 +37,10 @@ func (a *App) newUserReconcileCmd() *cobra.Command {
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if strings.TrimSpace(reconcile.fromServer) == "" {
-				return fmt.Errorf("--from-server is required")
+				return usagef("--from-server is required")
 			}
 			if strings.TrimSpace(reconcile.toServer) != "" && reconcile.all {
-				return fmt.Errorf("cannot use --to-server and --all together")
+				return usagef("cannot use --to-server and --all together")
 			}
 			reconcile.fromServer = strings.TrimSpace(reconcile.fromServer)
 			reconcile.toServer = strings.TrimSpace(reconcile.toServer)

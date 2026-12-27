@@ -40,7 +40,7 @@ func (a *App) doctorCmd() *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if opts.tail <= 0 {
-				return errors.New("--tail must be > 0")
+				return usagef("--tail must be > 0")
 			}
 			report, err := a.runDoctor(args[0], opts)
 			verboseOutput := a.verbose || a.debug || strings.EqualFold(a.logLevel, "debug")

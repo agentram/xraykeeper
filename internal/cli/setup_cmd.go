@@ -68,7 +68,7 @@ it runs. You can stop it and start it again: it goes on where it was. Every ques
 	}
 	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
 		if a.dryRun {
-			return errors.New("setup has no --dry-run preview; `xraykeeper server test <server>` checks a server without changes")
+			return usagef("setup has no --dry-run preview; `xraykeeper server test <server>` checks a server without changes")
 		}
 		s := &setup{App: a, setupOptions: options, readPassword: readTerminalPassword}
 		if term.IsTerminal(int(os.Stdin.Fd())) {

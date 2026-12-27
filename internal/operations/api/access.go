@@ -9,6 +9,34 @@ type AccessPreview struct {
 	WithoutServerTotal int      `json:"withoutServerTotal,omitempty"`
 	// Notes are sentences that the operator has to read before the change.
 	Notes []string `json:"notes,omitempty"`
+	// NoteDetails has the same notes in the same order for a program, which compares the code.
+	NoteDetails []AccessNote `json:"noteDetails,omitempty"`
+}
+
+// Codes of the notes. A code keeps its meaning, while the text can change.
+const (
+	// NotePeopleCount has Total and Changed.
+	NotePeopleCount = "PEOPLE_COUNT"
+	// NoteWorkspaceRelease has the Release that every computer with this workspace needs after the change.
+	NoteWorkspaceRelease = "WORKSPACE_RELEASE"
+	// NoteAccessTurnedOn has the People who were disabled and get access by a new end date.
+	NoteAccessTurnedOn = "ACCESS_TURNED_ON"
+	// NoteServerWaits has the Servers that still wait for a change that is saved already and get it now.
+	NoteServerWaits = "SERVER_WAITS"
+)
+
+// AccessNote is one note. Only the fields that its code names are set.
+type AccessNote struct {
+	Code string `json:"code"`
+	Text string `json:"text"`
+	// Total counts the people of the list, and Changed those whose saved values change.
+	Total   *int   `json:"total,omitempty"`
+	Changed *int   `json:"changed,omitempty"`
+	Release string `json:"release,omitempty"`
+	// People has up to 100 names; PeopleTotal counts all of them.
+	People      []string `json:"people,omitempty"`
+	PeopleTotal int      `json:"peopleTotal,omitempty"`
+	Servers     []string `json:"servers,omitempty"`
 }
 
 // AccessChange lists up to 100 people; Total counts all of them.

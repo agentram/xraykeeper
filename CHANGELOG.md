@@ -40,6 +40,23 @@ Limits and end dates:
   day when the agent came back (#164).
 - The first day of the month or renewal closes the workspace to versions before 2.4.0, as the first group does.
 
+Previews:
+
+- A new end date enables users who were disabled, as before. The command and the plan for Desk now name them. They
+  also name the servers that still wait for a change which is saved already (#161).
+- `server disable`, `server backend attach` and `server backend detach` refuse to leave a person without a server
+  before the operation starts (#160).
+- A problem in a list of users names the line of your file, also when the file has empty lines (#161).
+
+Scripts:
+
+- Every command that lists or changes something has `--json`: one document with the result on each server, the
+  warnings and the error with its code. Commands that had `--json` before keep their own documents (#162).
+- The exit status tells a wrong command line (2), a server that does not answer (3), a conflict (4) and a partly
+  done change (5) from other failures (1). Before, every failure had status 1 (#162).
+- The [guide for scripts](docs/scripts.md) and the [protocol of `xraykeeper machine`](docs/machine.md) describe
+  both (#162).
+
 Privacy:
 
 - Full addresses of people and sites no longer stay on the disk of a server. The raw connection log is in memory,

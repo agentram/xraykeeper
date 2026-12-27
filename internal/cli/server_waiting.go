@@ -3,7 +3,6 @@ package cli
 import (
 	"context"
 	"fmt"
-	"io"
 	"maps"
 	"slices"
 	"strconv"
@@ -90,14 +89,14 @@ func (a *App) leftOut(plan operations.Plan) string {
 
 // sayLeftOut prints the note in the terminal, apart from the output, which can be a link for a script.
 // Desk gets it with the result.
-func (a *App) sayLeftOut(ctx context.Context, out io.Writer, plan operations.Plan) {
+func (a *App) sayLeftOut(ctx context.Context, plan operations.Plan) {
 	store, err := local.OpenReadOnly(ctx, a.dataDir)
 	if err != nil {
 		return
 	}
 	defer store.Close()
 	if note := (&App{ctx: ctx, store: store}).leftOut(plan); note != "" {
-		fmt.Fprintln(out, note)
+		a.note("%s", note)
 	}
 }
 

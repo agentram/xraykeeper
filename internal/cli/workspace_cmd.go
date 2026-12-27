@@ -94,7 +94,7 @@ password. With it the command asks nothing, so it can run on a schedule.`,
 		Annotations: map[string]string{"xraykeeper.local-state": "none"},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if a.dryRun {
-				return errors.New("workspace export has no --dry-run preview; it changes nothing but the new file")
+				return usagef("workspace export has no --dry-run preview; it changes nothing but the new file")
 			}
 			c := a.newWorkspaceCopy(cmd)
 			c.passwordFile, c.keep, c.withKeys = options.passwordFile, options.keep, options.withKeys
@@ -161,7 +161,7 @@ func (c *workspaceCopy) prepareExport(store *local.Store, dataDir string) (*work
 
 func (c *workspaceCopy) export(stdin io.Reader, destination string) error {
 	if c.keep < 0 {
-		return errors.New("--keep must be a positive number")
+		return usagef("--keep must be a positive number")
 	}
 	dataDir, err := filepath.Abs(c.dataDir)
 	if err != nil {
@@ -310,7 +310,7 @@ func (c *workspaceCopy) decideKeys(job *workspacecopy.Export) error {
 	for _, key := range keys {
 		c.say("  %s (%s)", key.Path, strings.Join(key.Servers, ", "))
 	}
-	fmt.Fprint(c.output(), "Include them? Without them you need your own copy of each key. [yes/no]: ")
+	fmt.Fprint(c.questions(), "Include them? Without them you need your own copy of each key. [yes/no]: ")
 	for {
 		line, err := c.answers.ReadString('\n')
 		switch strings.ToLower(strings.TrimSpace(line)) {
@@ -323,7 +323,7 @@ func (c *workspaceCopy) decideKeys(job *workspacecopy.Export) error {
 		if err != nil {
 			return errors.New("stopped; no copy was made")
 		}
-		fmt.Fprint(c.output(), "yes or no: ")
+		fmt.Fprint(c.questions(), "yes or no: ")
 	}
 }
 
@@ -365,7 +365,7 @@ func (c *workspaceCopy) askPassword(question string) ([]byte, error) {
 	if c.answers == nil {
 		return nil, errors.New("add --password-file: nobody can type a password here, because this is not a terminal")
 	}
-	fmt.Fprint(c.output(), question)
+	fmt.Fprint(c.questions(), question)
 	password, err := c.readPassword()
 	c.say("")
 	if err != nil || password == "" {

@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -44,12 +43,12 @@ func (a *App) newUserAddCmd(many bool) *cobra.Command {
 			}
 			add.uuid = strings.TrimSpace(add.uuid)
 			if add.quota < 0 {
-				return fmt.Errorf("--quota-bytes must be >= 0")
+				return usagef("--quota-bytes must be >= 0")
 			}
 			if add.uuid == "" {
 				add.uuid = uuid.NewString()
 			} else if _, err := uuid.Parse(add.uuid); err != nil {
-				return fmt.Errorf("--uuid must be a valid UUID")
+				return usagef("--uuid must be a valid UUID")
 			}
 			email := strings.TrimSpace(add.email)
 			if email == "" {
@@ -57,7 +56,7 @@ func (a *App) newUserAddCmd(many bool) *cobra.Command {
 			}
 			expiry, err := model.ParseExpiryDate(add.expiry)
 			if err != nil {
-				return err
+				return usageError{err}
 			}
 
 			var quota *int64
@@ -141,7 +140,7 @@ func (a *App) newUserExpirySetCmd(many bool) *cobra.Command {
 			}
 			expiry, err := model.ParseExpiryDate(set.date)
 			if err != nil {
-				return err
+				return usageError{err}
 			}
 			change := userChange{action: "expiry-set", people: people, many: many, expiry: expiry, found: &problems{}}
 			for i, person := range people {
@@ -149,13 +148,13 @@ func (a *App) newUserExpirySetCmd(many bool) *cobra.Command {
 				if people[i].expiry, err = model.ParseExpiryDate(own); err != nil {
 					change.found.add(person.row, fmt.Errorf("user %s: %q is not a date like 2030-12-31", person.username, own))
 				} else if own == "" && expiry == nil {
-					return errors.New("--date is required, or an end date for everybody in the column expiry of a file")
+					return usagef("--date is required, or an end date for everybody in the column expiry of a file")
 				}
 			}
 			if set.renew != "" {
 				period, err := model.ParsePeriod(set.renew)
 				if err != nil {
-					return fmt.Errorf("--renew: %w", err)
+					return usagef("--renew: %w", err)
 				}
 				change.renew = &period
 			}
@@ -274,13 +273,16 @@ func (a *App) newUserListCmd() *cobra.Command {
 					quotaByEmail[row.Email] = row
 				}
 			}
+			if quotaErr != nil {
+				a.note("quota runtime unavailable: %v", quotaErr)
+			}
+			if a.show(map[string]any{"server": srv.Name, "users": userList(users, quotaByEmail, now), "allowance": status.Allowance}) {
+				return nil
+			}
 			rows := buildUserAuditRows(users, quotaByEmail, now)
 			fmt.Fprintln(a.output(), renderUserAuditTable(rows))
 			if status.Allowance != nil {
 				fmt.Fprintf(a.output(), "all users together: %s\n", status.Allowance)
-			}
-			if quotaErr != nil {
-				fmt.Fprintf(os.Stderr, "quota runtime unavailable: %v\n", quotaErr)
 			}
 			return nil
 		},

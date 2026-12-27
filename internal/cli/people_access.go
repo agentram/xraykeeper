@@ -130,8 +130,12 @@ func dropNames(list, names []string) []string {
 	return slices.DeleteFunc(list, func(name string) bool { return drop[name] })
 }
 
+// maxNamedPeople keeps an error far below the limit of a message to Desk.
+const maxNamedPeople = 1000
+
+// withoutServerError has the names as its details, one each.
 func withoutServerError(people []string) error {
-	return groupError("PERSON_WITHOUT_SERVER", "%s would have no server in use after this change. Choose other servers or groups, or allow it with --allow-no-server; the person keeps the ID, the end date and the limit", nameList(people, len(people)))
+	return &listError{detailedError{code: "PERSON_WITHOUT_SERVER", detail: fmt.Errorf("%s would have no server in use after this change. Choose other servers or groups, or allow it with --allow-no-server; the person keeps the ID, the end date and the limit", nameList(people, len(people)))}, people[:min(len(people), maxNamedPeople)]}
 }
 
 // planAccess compares who may use which server before and after a change of the groups, the HA pools or
@@ -253,7 +257,10 @@ const accessPreviewNames = 100
 
 // preview is the plan as the terminal and Desk show it, or nil when nobody gets or loses a server.
 func (p changePlan) preview() *operations.AccessPreview {
-	preview := &operations.AccessPreview{Gains: accessLines(p.gains), Losses: accessLines(p.losses), WithoutServer: p.withoutServer, WithoutServerTotal: len(p.withoutServer), Notes: p.notes}
+	preview := &operations.AccessPreview{Gains: accessLines(p.gains), Losses: accessLines(p.losses), WithoutServer: p.withoutServer, WithoutServerTotal: len(p.withoutServer), NoteDetails: p.notes}
+	for _, note := range p.notes {
+		preview.Notes = append(preview.Notes, note.Text)
+	}
 	if len(preview.WithoutServer) > accessPreviewNames {
 		preview.WithoutServer = preview.WithoutServer[:accessPreviewNames]
 	}

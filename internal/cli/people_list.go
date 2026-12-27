@@ -28,8 +28,12 @@ const maxPeopleList = 4 << 20
 
 var peopleColumns = []string{"username", "email", "uuid", "expiry", "quota-bytes", "group", "notes", "tags"}
 
+// lineColumn keeps the line of the operator's own list when the operation gets the list written anew.
+const lineColumn = "xraykeeper-line"
+
 // personRow is one line of a list, with the values as they are written there.
 type personRow struct {
+	// line counts the lines of the input as given; 0 means that the person did not come from a list.
 	line   int
 	values map[string]string
 }
@@ -66,7 +70,7 @@ func parsePeople(text string) ([]personRow, error) {
 			columns, header, headerAllowed = nil, true, false
 			for _, name := range record {
 				name = strings.ReplaceAll(strings.ToLower(name), "_", "-")
-				if !slices.Contains(peopleColumns, name) || slices.Contains(columns, name) {
+				if !slices.Contains(peopleColumns, name) && name != lineColumn || slices.Contains(columns, name) {
 					return nil, fmt.Errorf("the list has a column %q; use each of these at most once: %s", name, strings.Join(peopleColumns, ", "))
 				}
 				columns = append(columns, name)
@@ -87,6 +91,10 @@ func parsePeople(text string) ([]personRow, error) {
 		for i, value := range record {
 			row.values[columns[i]] = value
 		}
+		if own, ok := row.values[lineColumn]; ok {
+			row.line, _ = strconv.Atoi(own)
+			delete(row.values, lineColumn)
+		}
 		rows = append(rows, row)
 	}
 }
@@ -95,12 +103,13 @@ func parsePeople(text string) ([]personRow, error) {
 func encodePeople(rows []personRow) string {
 	var b strings.Builder
 	w := csv.NewWriter(&b)
-	_ = w.Write(peopleColumns)
+	_ = w.Write(append(slices.Clone(peopleColumns), lineColumn))
 	for _, row := range rows {
 		record := make([]string, len(peopleColumns))
 		for i, column := range peopleColumns {
 			record[i] = row.values[column]
 		}
+		record = append(record, strconv.Itoa(row.line))
 		_ = w.Write(record)
 	}
 	w.Flush()
@@ -223,10 +232,10 @@ func (p *peopleFlags) register(cmd *cobra.Command) {
 	cmd.Args = func(cmd *cobra.Command, args []string) error {
 		names, flags := withoutUnit(cmd, args), cmd.Flags()
 		if len(names) > 0 && flags.Changed("username") {
-			return fmt.Errorf("unexpected argument %q; give the names as arguments or one name with --username", names[0])
+			return usagef("unexpected argument %q; give the names as arguments or one name with --username", names[0])
 		}
 		if len(names) == 0 && !flags.Changed("username") && !flags.Changed("file") && (action == "add" || !flags.Changed("group")) {
-			return errors.New("required flag \"username\" not set; it takes one name, and names can also be arguments or come from --file")
+			return usagef("required flag \"username\" not set; it takes one name, and names can also be arguments or come from --file")
 		}
 		return nil
 	}
@@ -272,7 +281,7 @@ func (p *peopleFlags) people(a *App) ([]changedPerson, error) {
 		}
 	}
 	if len(people) == 0 {
-		return nil, unreadableList(errors.New("the list has no people"))
+		return nil, unreadableList(usagef("the list has no people"))
 	}
 	return people, nil
 }
@@ -299,7 +308,7 @@ func (a *App) severalPeople(command *cobra.Command, args []string) (*cobra.Comma
 	}
 	links := add && flags.Changed("links")
 	if add && !links && flags.Changed("qr") {
-		return nil, errors.New("--qr needs --links with a folder")
+		return nil, usagef("--qr needs --links with a folder")
 	}
 	// The operation for one user knows neither of these.
 	period := strings.HasPrefix(command.Name(), "quota-period") || command.Name() == "extend" || flags.Changed("renew")
@@ -322,7 +331,7 @@ func (a *App) severalPeople(command *cobra.Command, args []string) (*cobra.Comma
 		rows = append(rows, listed...)
 	}
 	if len(rows) == 0 && group == "" {
-		return nil, fmt.Errorf("%s has no people", file)
+		return nil, usagef("%s has no people", file)
 	}
 	for _, name := range []string{"email", "uuid"} {
 		if !flags.Changed(name) {
@@ -331,7 +340,7 @@ func (a *App) severalPeople(command *cobra.Command, args []string) (*cobra.Comma
 		if len(rows) == 1 {
 			rows[0].values[name] = flags.Lookup(name).Value.String()
 		} else {
-			return nil, fmt.Errorf("--%s is for one user; give several users this value in a column of a file", name)
+			return nil, usagef("--%s is for one user; give several users this value in a column of a file", name)
 		}
 	}
 	target, _, err := command.Root().Find(strings.Fields(path))
@@ -503,11 +512,10 @@ func (d *deskControl) fixPeople(a *App, request *operations.Request) error {
 	if err != nil {
 		return err
 	}
-	names := make([]string, len(people))
+	rows := make([]personRow, len(people))
 	for i, p := range people {
-		names[i] = p.username
+		rows[i] = personRow{line: p.row.line, values: map[string]string{"username": p.username}}
 	}
-	rows := nameRows(names)
 	if request.Action == "user.many.expiry-set" {
 		for i, p := range people {
 			if value := p.row.values["expiry"]; value != "" {
@@ -522,7 +530,20 @@ func (d *deskControl) fixPeople(a *App, request *operations.Request) error {
 
 func (a *App) newUserManyCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "many", Short: "The operations for several users", Hidden: true}
+	several := map[string]string{
+		"add":          "Add several users from a list",
+		"rm":           "Remove several users",
+		"enable":       "Enable several users",
+		"disable":      "Disable several users",
+		"expiry-set":   "Set the end date of access of several users",
+		"expiry-clear": "Remove the end date of access of several users",
+		"quota-set":    "Set the traffic limit of several users",
+		"quota-period": "Count the traffic limit of several users from a day of the month, or for 30 days",
+	}
 	cmd.AddCommand(a.newUserAddCmd(true), a.newUserExpirySetCmd(true), a.newUserExpiryClearCmd(true), a.newUserQuotaSetCmd(true), a.newUserQuotaPeriodCmd(true), a.newUserSetEnabledCmd(true, true), a.newUserSetEnabledCmd(false, true), a.newUserRemoveCmd(true))
+	for _, child := range cmd.Commands() {
+		child.Short = several[child.Name()]
+	}
 	return cmd
 }
 

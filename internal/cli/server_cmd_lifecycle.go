@@ -55,7 +55,7 @@ func (a *App) newServerAddCmd() *cobra.Command {
 			}
 			add.role = model.NormalizeServerRole(add.role)
 			if add.role == "" {
-				return fmt.Errorf("role must be %q or %q", model.ServerRoleVPN, model.ServerRoleProxy)
+				return usagef("role must be %q or %q", model.ServerRoleVPN, model.ServerRoleProxy)
 			}
 			minClientVersion, err := parseRealityMinClientVersion(add.minClientVersion)
 			if err != nil {
@@ -117,7 +117,7 @@ func (a *App) newServerAddCmd() *cobra.Command {
 				}
 			} else {
 				if (add.privateKey == "") != (add.publicKey == "") {
-					return fmt.Errorf("reality-private-key and reality-public-key must be provided together")
+					return usagef("reality-private-key and reality-public-key must be provided together")
 				}
 				if add.privateKey == "" && add.publicKey == "" {
 					priv, pub, err := generateX25519Pair()
@@ -289,13 +289,13 @@ func normalizeRealityTarget(raw string) (string, string, error) {
 func validateRealityServerName(raw string) error {
 	name := strings.TrimSpace(raw)
 	if name == "" {
-		return errors.New("REALITY serverName is required")
+		return usagef("REALITY serverName is required")
 	}
 	if strings.ContainsAny(name, " \t\r\n") || strings.Contains(name, "*") || strings.Contains(name, "/") {
-		return fmt.Errorf("invalid REALITY serverName %q; use a concrete hostname without wildcards, spaces, or paths", raw)
+		return usagef("invalid REALITY serverName %q; use a concrete hostname without wildcards, spaces, or paths", raw)
 	}
 	if net.ParseIP(name) != nil {
-		return fmt.Errorf("invalid REALITY serverName %q; use the TLS hostname, not an IP address", raw)
+		return usagef("invalid REALITY serverName %q; use the TLS hostname, not an IP address", raw)
 	}
 	return nil
 }
@@ -332,6 +332,9 @@ func (a *App) newServerListCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if a.show(serverList(servers)) {
+				return nil
+			}
 			if len(servers) == 0 {
 				fmt.Fprintln(a.output(), "no servers")
 				return nil
@@ -352,7 +355,7 @@ func (a *App) newServerSetXrayVersionCmd() *cobra.Command {
 			serverName := strings.TrimSpace(args[0])
 			version := normalizeXrayVersionTag(strings.TrimSpace(args[1]))
 			if version == "" {
-				return errors.New("version is required")
+				return usagef("version is required")
 			}
 			srv, err := a.store.GetServerByName(a.ctx, serverName)
 			if err != nil {

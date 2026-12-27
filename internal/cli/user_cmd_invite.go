@@ -17,7 +17,7 @@ func (a *App) newUserInviteCmd() *cobra.Command {
 	var origin, dir, inviteDir string
 	cmd := &cobra.Command{Use: "invite", Short: "Create a one-time setup code with verified HTTPS delivery", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		if a.dryRun {
-			return fmt.Errorf("issuing access sends traffic and writes credentials; --dry-run is not supported")
+			return usagef("issuing access sends traffic and writes credentials; --dry-run is not supported")
 		}
 		if dir == "" {
 			dir = filepath.Join(a.dataDir, "delivery", "bundles")

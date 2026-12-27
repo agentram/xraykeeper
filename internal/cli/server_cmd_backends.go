@@ -90,7 +90,7 @@ func (a *App) newServerBackendAttachCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			printAccess(a.output(), plan.preview())
+			a.sayAccess(plan.preview())
 			if len(plan.withoutServer) > 0 && !opts.allow {
 				return withoutServerError(plan.withoutServer)
 			}
@@ -151,7 +151,7 @@ func (a *App) newServerBackendDetachCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			printAccess(a.output(), plan.preview())
+			a.sayAccess(plan.preview())
 			if len(plan.withoutServer) > 0 && !opts.allow {
 				return withoutServerError(plan.withoutServer)
 			}
@@ -203,6 +203,9 @@ func (a *App) newServerBackendListCmd() *cobra.Command {
 			mappings, err := a.store.ListProxyBackends(a.ctx, proxy.ID)
 			if err != nil {
 				return err
+			}
+			if a.show(backendList(proxy.Name, mappings)) {
+				return nil
 			}
 			if len(mappings) == 0 {
 				fmt.Fprintln(a.output(), "no backends")

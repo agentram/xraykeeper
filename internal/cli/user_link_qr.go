@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -44,7 +43,7 @@ func trimTerminalQRCodeQuietZone(qrText string, cells int) string {
 func writeQRCodePNG(link string, path string) error {
 	cleanPath := filepath.Clean(strings.TrimSpace(path))
 	if cleanPath == "." || cleanPath == "" {
-		return errors.New("qr file path is required")
+		return usagef("qr file path is required")
 	}
 	parent := filepath.Dir(cleanPath)
 	info, err := os.Stat(parent)

@@ -61,7 +61,7 @@ func (a *App) planServerAccess(change func(*accessState)) (changePlan, error) {
 }
 
 // serverActionAccess is planServerAccess for a planned operation.
-func (a *App) serverActionAccess(request operations.Request) (*operations.AccessPreview, error) {
+func (a *App) serverActionAccess(request operations.Request) (changePlan, error) {
 	name := func(i int) string {
 		if i < len(request.Arguments) {
 			return request.Arguments[i]
@@ -73,7 +73,7 @@ func (a *App) serverActionAccess(request operations.Request) (*operations.Access
 	case "server.disable", "server.remove", "server.cleanup":
 		srv, err := a.store.GetServerByName(a.ctx, name(0))
 		if err != nil {
-			return nil, err
+			return changePlan{}, err
 		}
 		gone, _ := strconv.ParseBool(request.Values["remove-local"])
 		change = func(s *accessState) { s.serverOut(srv.ID) }
@@ -83,11 +83,11 @@ func (a *App) serverActionAccess(request operations.Request) (*operations.Access
 	case "server.backend.attach", "server.backend.detach":
 		entry, err := a.store.GetServerByName(a.ctx, request.Values["proxy"])
 		if err != nil {
-			return nil, err
+			return changePlan{}, err
 		}
 		backend, err := a.store.GetServerByName(a.ctx, request.Values["backend"])
 		if err != nil {
-			return nil, err
+			return changePlan{}, err
 		}
 		link := model.PoolLink{Entry: entry.ID, Backend: backend.ID}
 		change = func(s *accessState) { s.attach(link) }
@@ -95,11 +95,11 @@ func (a *App) serverActionAccess(request operations.Request) (*operations.Access
 			change = func(s *accessState) { s.detach(link) }
 		}
 	default:
-		return nil, nil
+		return changePlan{}, nil
 	}
 	plan, err := a.planServerAccess(change)
 	if err != nil {
-		return nil, errors.Join(errors.New("find out who gets and who loses a server"), err)
+		return changePlan{}, errors.Join(errors.New("find out who gets and who loses a server"), err)
 	}
-	return plan.preview(), nil
+	return plan, nil
 }

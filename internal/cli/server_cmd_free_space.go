@@ -31,6 +31,9 @@ it needs no download. Images, containers and volumes of other programs stay too.
 			if err != nil {
 				return err
 			}
+			if a.show(imageList(srv.Name, images, !a.dryRun)) {
+				return nil
+			}
 			action := "removed"
 			if a.dryRun {
 				action = "would remove"

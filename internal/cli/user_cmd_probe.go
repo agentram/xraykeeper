@@ -23,18 +23,18 @@ func (a *App) newUserProbeCmd() *cobra.Command {
 		Use: "probe", Short: "Check HTTPS traffic through a user's client configuration", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if a.dryRun {
-				return fmt.Errorf("user probe sends traffic; --dry-run is not supported")
+				return usagef("user probe sends traffic; --dry-run is not supported")
 			}
 			if err := opts.Validate(); err != nil {
 				return err
 			}
 			if cmd.Flags().Changed("speed-url") {
 				if !allProfiles {
-					return fmt.Errorf("--speed-url works only with --all-profiles")
+					return usagef("--speed-url works only with --all-profiles")
 				}
 				if check := opts; speedURL != "" {
 					if check.URL = speedURL; check.Validate() != nil {
-						return fmt.Errorf("--speed-url must be an absolute HTTPS URL without credentials or a fragment")
+						return usagef("--speed-url must be an absolute HTTPS URL without credentials or a fragment")
 					}
 				}
 			}

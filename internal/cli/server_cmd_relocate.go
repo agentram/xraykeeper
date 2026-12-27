@@ -32,7 +32,7 @@ func (a *App) newServerSetHostCmd() *cobra.Command {
 		}
 		host = strings.TrimSpace(host)
 		if host == "" {
-			return fmt.Errorf("new address is required")
+			return usagef("new address is required")
 		}
 		if strings.EqualFold(host, srv.Host) {
 			return fmt.Errorf("server %s already uses %s", srv.Name, host)
@@ -94,12 +94,12 @@ func (a *App) newServerSetHostCmd() *cobra.Command {
 			return nil
 		}
 		if strings.TrimSpace(fingerprint) == "" {
-			return fmt.Errorf("--trust-fingerprint is required; get it with `xraykeeper server inspect --host %s`", host)
+			return usagef("--trust-fingerprint is required; get it with `xraykeeper server inspect --host %s`", host)
 		}
 
 		if cmd.Flags().Changed("ssh-port") {
 			if port < 1 || port > 65535 {
-				return fmt.Errorf("invalid SSH port")
+				return usagef("invalid SSH port")
 			}
 			candidate.SSHPort = port
 		}
@@ -200,7 +200,7 @@ func (a *App) newServerRemoveCmd() *cobra.Command {
 			fmt.Fprintf(out, "- users that exist only here and will be deleted: %s\n", strings.Join(onlyHere, ", "))
 			fmt.Fprintln(out, "  to keep them, add and deploy the replacement server first; deploy copies every user with the same credentials")
 		}
-		printAccess(out, plan.preview())
+		a.sayAccess(plan.preview())
 		fmt.Fprintf(out, "- published in subscriptions: %v\n", deps.SubscriptionNode)
 		if len(deps.Proxies) > 0 {
 			fmt.Fprintf(out, "- backend of HA proxies: %s\n", strings.Join(deps.Proxies, ", "))
@@ -220,7 +220,7 @@ func (a *App) newServerRemoveCmd() *cobra.Command {
 			return nil
 		}
 		if confirm != srv.Name {
-			return fmt.Errorf("type the server name to confirm: --confirm %s", srv.Name)
+			return usagef("type the server name to confirm: --confirm %s", srv.Name)
 		}
 		archive, _, err := backup.LocalBackup(a.dataDir, filepath.Join(a.dataDir, "backups"), backup.ReasonServer)
 		if err != nil {

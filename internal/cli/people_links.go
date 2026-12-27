@@ -72,7 +72,7 @@ func (l linkFiles) write(a *App, people []string) error {
 		}
 	}
 	taken := map[string]bool{}
-	written := 0
+	files := []linkFile{}
 	var without []string
 	for _, name := range people {
 		file := uniqueFile(taken, fileName(name))
@@ -100,13 +100,22 @@ func (l linkFiles) write(a *App, people []string) error {
 		if err := writePrivate(l.dir, file+".txt", func(path string) error { return os.WriteFile(path, []byte(text.String()), 0o600) }); err != nil {
 			return err
 		}
-		written++
+		files = append(files, linkFile{name, file + ".txt"})
 	}
-	fmt.Fprintf(a.output(), "links of %s are in %s; each file gives access, so send it only to its owner\n", counted(written, "user"), l.dir)
+	if a.show(map[string]any{"folder": l.dir, "files": files, "without_access": append([]string{}, without...)}) {
+		return nil
+	}
+	fmt.Fprintf(a.output(), "links of %s are in %s; each file gives access, so send it only to its owner\n", counted(len(files), "user"), l.dir)
 	if len(without) > 0 {
 		fmt.Fprintf(a.output(), "no links, because these users have no access now: %s\n", nameList(without, len(without)))
 	}
 	return nil
+}
+
+// linkFile is a file with the links of one person.
+type linkFile struct {
+	Username string `json:"username"`
+	File     string `json:"file"`
 }
 
 // writePrivate replaces a file in one step, so a link that is there leads nowhere else.
@@ -179,7 +188,12 @@ func (a *App) runSeveral(command, several *cobra.Command) error {
 		return cmp.Or(err, openErr)
 	}
 	defer store.Close()
-	reader := &App{ctx: command.Context(), dataDir: a.dataDir, store: store, writer: a.output()}
+	reader := &App{ctx: command.Context(), dataDir: a.dataDir, store: store, writer: a.output(), result: a.result}
+	defer func() {
+		if a.result != nil && reader.sharedData != nil {
+			a.sharedData = reader.sharedData
+		}
+	}()
 	if err != nil {
 		// A server can be down, but the change is saved, and its links are good.
 		if known, e := reader.canonicalGlobalUsers(); e != nil || slices.ContainsFunc(names, func(name string) bool { _, ok := known[name]; return !ok }) {
@@ -198,7 +212,7 @@ func (a *App) newUserLinksCmd() *cobra.Command {
 		Short: "Write the connection links of several users into a folder",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if links.dir == "" {
-				return errors.New("--out is required")
+				return usagef("--out is required")
 			}
 			rows := nameRows(args)
 			if file != "" {

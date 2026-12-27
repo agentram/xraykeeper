@@ -25,6 +25,7 @@ New here? Follow the [quick start](../README.md#quick-start). It goes from a cle
 - [High availability](ha.md): one entry server in front of several VPN servers
 - [Traffic probes](probes.md): check real HTTPS traffic through a user's access
 - [Automatic observation](observation.md): scheduled checks from your computer
+- [Scripts](scripts.md): JSON output and exit status of every command, and the [protocol](machine.md) for programs
 - [Security model](security.md): what is open, what is stored, what is blocked
 
 ## For developers

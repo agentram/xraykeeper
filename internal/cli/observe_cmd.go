@@ -21,7 +21,7 @@ func (a *App) observeCmd() *cobra.Command {
 	command := func(use, short string, fn func(*cobra.Command, *app.DesktopService, []string) error) *cobra.Command {
 		return &cobra.Command{Use: use, Short: short, Annotations: map[string]string{"xraykeeper.local-state": "none"}, RunE: func(cmd *cobra.Command, args []string) error {
 			if a.dryRun {
-				return fmt.Errorf("observe does not support --dry-run; status reads without starting checks")
+				return usagef("observe does not support --dry-run; status reads without starting checks")
 			}
 			service := app.NewDesktopService(cmd.Context(), a.dataDir)
 			defer service.Close()

@@ -27,7 +27,7 @@ func (a *App) subscriptionServeCmd() *cobra.Command {
 		Annotations: map[string]string{"xraykeeper.local-state": "none"},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if a.dryRun {
-				return fmt.Errorf("subscription serve starts a listener; --dry-run is not supported")
+				return usagef("subscription serve starts a listener; --dry-run is not supported")
 			}
 			ctx, cancel := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer cancel()
@@ -51,7 +51,7 @@ func (a *App) subscriptionRevokeCmd() *cobra.Command {
 		Annotations: map[string]string{"xraykeeper.local-state": "none"},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if a.dryRun {
-				return fmt.Errorf("subscription revoke removes a bundle; --dry-run is not supported")
+				return usagef("subscription revoke removes a bundle; --dry-run is not supported")
 			}
 			store, err := subscription.Open(dir)
 			if err != nil {
@@ -88,7 +88,7 @@ func (a *App) subscriptionInviteCmd() *cobra.Command {
 		Annotations: map[string]string{"xraykeeper.local-state": "none"},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if a.dryRun {
-				return fmt.Errorf("subscription invite writes credentials; --dry-run is not supported")
+				return usagef("subscription invite writes credentials; --dry-run is not supported")
 			}
 			bundles, err := subscription.Open(dir)
 			if err != nil {

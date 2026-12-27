@@ -31,7 +31,7 @@ func validateCleanupConfirm(confirm string, dryRun bool, writers ...io.Writer) e
 		fmt.Fprintln(out, "dry-run: --confirm CLEANUP is not required for preview mode")
 		return nil
 	}
-	return errors.New("refusing destructive cleanup without explicit confirmation; pass --confirm CLEANUP")
+	return usagef("refusing destructive cleanup without explicit confirmation; pass --confirm CLEANUP")
 }
 
 // latestServerBackupRecord returns the most recent backup record for a server, or nil when none exist.

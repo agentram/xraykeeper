@@ -135,7 +135,7 @@ func (a *App) newSubscriptionSetInfoCmd() *cobra.Command {
 		Long: "Apps show the support contact, the web page and the announcement next to the profiles, and the\nsubscription page shows them too. A value that is not given stays; an empty value (\"\") removes it.",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if a.dryRun {
-				return errors.New("subscription set-info does not support --dry-run")
+				return usagef("subscription set-info does not support --dry-run")
 			}
 			info, err := a.readSubscriptionInfo()
 			if err != nil {

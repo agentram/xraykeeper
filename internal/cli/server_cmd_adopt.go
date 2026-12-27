@@ -68,7 +68,7 @@ The server needs XrayKeeper 2.0 or later.`,
 			}
 			if accept != "" {
 				if options.host != "" {
-					return errors.New("use --accept alone, with the name of an adopted server")
+					return usagef("use --accept alone, with the name of an adopted server")
 				}
 				return d.acceptDifferences(a.dryRun)
 			}

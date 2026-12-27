@@ -58,7 +58,7 @@ func TestConnectionErrorsNameTheirCause(t *testing.T) {
 			failingSSH(t, tt.stderr, tt.status)
 			for _, args := range [][]string{{"deploy", "main"}, {"server", "test", "main"}, {"restart", "main"}} {
 				status, text := runCLI(t, dir, args...)
-				if status != 1 || !strings.Contains(text, tt.says) || !strings.Contains(text, "\nNext: ") || !strings.HasSuffix(text, "\nCode: "+tt.code+"\n") {
+				if status != exitConnection || !strings.Contains(text, tt.says) || !strings.Contains(text, "\nNext: ") || !strings.HasSuffix(text, "\nCode: "+tt.code+"\n") {
 					t.Errorf("%v: exit %d:\n%s", args, status, text)
 				}
 				if strings.Count(text, "Error: ") != 1 || strings.Contains(text, "Usage:") {
@@ -85,7 +85,11 @@ func TestErrorsWithoutAConnection(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			status, text := runCLI(t, dir, tt.args...)
-			if status != 1 || strings.Count(text, "Error: ") != 1 || strings.Contains(text, "Usage:") {
+			wanted := exitUsage
+			if strings.HasPrefix(name, "unknown server") {
+				wanted = exitConflict
+			}
+			if status != wanted || strings.Count(text, "Error: ") != 1 || strings.Contains(text, "Usage:") {
 				t.Fatalf("exit %d:\n%s", status, text)
 			}
 			for _, want := range tt.want {

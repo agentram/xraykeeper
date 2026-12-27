@@ -183,7 +183,7 @@ the server now.`,
 			}
 			a.printUserDifference(*srv)
 			if confirm != "" && confirm != srv.Name {
-				return fmt.Errorf("--confirm must be the name of the server, %s", srv.Name)
+				return usagef("--confirm must be the name of the server, %s", srv.Name)
 			}
 			if confirm == "" || a.dryRun {
 				fmt.Fprintf(a.output(), "nothing changed. The other computer may have newer users, keys and settings. To drop them and go on from here, run `xraykeeper server take-over %s --confirm %s`\n", srv.Name, srv.Name)

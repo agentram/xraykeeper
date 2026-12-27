@@ -27,8 +27,10 @@ import (
 )
 
 type App struct {
-	serverArch      map[string]string // processor types that this command has read
-	sharedContent   string
+	serverArch    map[string]string // processor types that this command has read
+	sharedContent string
+	// result collects the document of --json; nil without it.
+	result          *commandResult
 	sharedData      json.RawMessage
 	internal        bool
 	writer          io.Writer
@@ -141,7 +143,7 @@ func newRootCmd(app *App) *cobra.Command {
 			}
 			level, err := logx.ParseLevel(app.logLevel)
 			if err != nil {
-				return err
+				return usageError{err}
 			}
 			app.logger = logx.NewTextLogger(level).With("component", "xraykeeper-cli")
 			slog.SetDefault(app.logger)
@@ -235,11 +237,12 @@ func newRootCmd(app *App) *cobra.Command {
 			app.closeOwnedMux()
 			app.removeTempDir()
 			app.stopSignalCleanup()
-			return err
+			return setupError{err}
 		}
 		return nil
 	}
 	wrapCommands(cmd, app)
+	attachResults(cmd, app)
 	refuseUnknownCommands(cmd)
 	// Execute prints errors, and usage only belongs to a command that was typed wrong.
 	cmd.SilenceErrors, cmd.SilenceUsage = true, true
@@ -260,15 +263,26 @@ func execute(root *cobra.Command, stderr io.Writer) int {
 	if err == nil {
 		return 0
 	}
+	status := exitOf(cmd, err)
+	var reported reportedError
+	if errors.As(err, &reported) {
+		return status
+	}
+	// The command did not start, so nothing printed the document yet.
+	if flag := cmd.Flags().Lookup(jsonFlag); flag != nil && flag.Changed && flag.Annotations[terminalFlag] != nil {
+		if (&commandResult{}).print(cmd.OutOrStdout(), cmd, err) == nil {
+			return status
+		}
+	}
 	if cmd.Annotations[ownErrors] != "" {
 		fmt.Fprintln(stderr, err)
-		return 1
+		return exitFailed
 	}
 	fmt.Fprintln(stderr, errtext.Format(err))
 	if cmd.Annotations[startedAnnotation] == "" && errtext.Code(err) == "" {
 		fmt.Fprintf(stderr, "Help: %s --help\n", cmd.CommandPath())
 	}
-	return 1
+	return status
 }
 
 const (

@@ -67,7 +67,7 @@ func (a *App) newServerCleanupCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			printAccess(a.output(), plan.preview())
+			a.sayAccess(plan.preview())
 			fmt.Fprintf(a.output(), "- dry-run mode: %v\n", a.dryRun)
 			if err := a.deliveryHostGuard(*srv, "cleanup"); err != nil {
 				return err

@@ -14,6 +14,7 @@ import (
 	"xraykeeper/internal/app/dto"
 	"xraykeeper/internal/model"
 	"xraykeeper/internal/operations"
+	"xraykeeper/internal/operations/api"
 	"xraykeeper/internal/store/local"
 )
 
@@ -82,7 +83,8 @@ func (a *App) runGroupChange(allowNoServer bool, change func(*accessState) error
 	if closes, err := a.store.GroupsCloseToOlder(a.ctx); err != nil {
 		return err
 	} else if closes && len(after.groups) > 0 {
-		plan.notes = append(plan.notes, fmt.Sprintf("From now on this workspace opens only in XrayKeeper %[1]s or later, also after the last group is removed. The command line and XrayKeeper Desk before %[1]s refuse it, so update them on every computer that uses it.", model.GroupsRelease))
+		plan.notes = append(plan.notes, operations.AccessNote{Code: api.NoteWorkspaceRelease, Release: model.GroupsRelease,
+			Text: fmt.Sprintf("From now on this workspace opens only in XrayKeeper %[1]s or later, also after the last group is removed. The command line and XrayKeeper Desk before %[1]s refuse it, so update them on every computer that uses it.", model.GroupsRelease)})
 	}
 	if a.planning != nil {
 		*a.planning = plan
@@ -93,14 +95,14 @@ func (a *App) runGroupChange(allowNoServer bool, change func(*accessState) error
 		if preview == nil {
 			fmt.Fprintln(a.output(), "nobody gets or loses a server")
 		}
-		printAccess(a.output(), preview)
+		a.sayAccess(preview)
 		a.dryRunSummary()
 		return nil
 	}
 	if a.savingUserChange {
 		return a.saveUserChanges(plan.changes)
 	}
-	printAccess(a.output(), plan.preview())
+	a.sayAccess(plan.preview())
 	if err := a.saveUserChanges(plan.changes); err != nil {
 		return err
 	}
@@ -132,8 +134,10 @@ func (a *App) addWaiting(plan *changePlan, before, after accessState) error {
 		known := slices.ContainsFunc(plan.targets, func(s model.Server) bool { return s.ID == srv.ID })
 		if srv.Enabled && !known && slices.ContainsFunc(pending, func(p local.PendingUserChange) bool { return p.ServerID == srv.ID && members[p.Username] }) {
 			plan.targets = append(plan.targets, srv)
+			plan.waitsFor(srv.ID)
 		}
 	}
+	plan.noteWaiting(after.servers)
 	return nil
 }
 
@@ -326,16 +330,15 @@ func (a *App) changeGroupPeople(state *accessState, name, add, remove string) er
 }
 
 func (a *App) newGroupListCmd() *cobra.Command {
-	var asJSON bool
-	cmd := &cobra.Command{Use: "list", Short: "List the groups", Args: cobra.NoArgs,
+	return &cobra.Command{Use: "list", Short: "List the groups", Args: cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
 			state, err := a.accessState()
 			if err != nil {
 				return err
 			}
 			views := app.GroupViews(state.groups, state.links, state.servers)
-			if asJSON {
-				return printJSON(a.output(), views)
+			if a.show(map[string]any{"groups": views}) {
+				return nil
 			}
 			if len(views) == 0 {
 				fmt.Fprintln(a.output(), "no groups; everybody can use every server in use")
@@ -349,13 +352,10 @@ func (a *App) newGroupListCmd() *cobra.Command {
 			return table.Flush()
 		},
 	}
-	cmd.Flags().BoolVar(&asJSON, "json", false, "Print JSON")
-	return cmd
 }
 
 func (a *App) newGroupShowCmd() *cobra.Command {
-	var asJSON bool
-	cmd := &cobra.Command{Use: "show <group>", Short: "Show the servers and the people of a group", Args: cobra.ExactArgs(1),
+	return &cobra.Command{Use: "show <group>", Short: "Show the servers and the people of a group", Args: cobra.ExactArgs(1),
 		RunE: func(_ *cobra.Command, args []string) error {
 			state, err := a.accessState()
 			if err != nil {
@@ -366,15 +366,13 @@ func (a *App) newGroupShowCmd() *cobra.Command {
 				return err
 			}
 			view := app.GroupViews([]model.Group{*group}, state.links, state.servers)[0]
-			if asJSON {
-				return printJSON(a.output(), view)
+			if a.show(view) {
+				return nil
 			}
 			fmt.Fprintf(a.output(), "group: %s\nservers: %s\npeople (%d): %s\n", view.Name, groupServerNames(view), view.PeopleTotal, strings.Join(view.People, ", "))
 			return nil
 		},
 	}
-	cmd.Flags().BoolVar(&asJSON, "json", false, "Print JSON")
-	return cmd
 }
 
 func groupServerNames(view dto.Group) string {

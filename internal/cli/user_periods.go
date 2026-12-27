@@ -54,9 +54,12 @@ func parseMonthDay(raw string) (int, error) {
 	}
 	day, err := strconv.Atoi(raw)
 	if err != nil || day == 0 {
-		return 0, fmt.Errorf("--day takes a day of the month from 1 to %d, or rolling", model.MaxMonthDay)
+		return 0, usagef("--day takes a day of the month from 1 to %d, or rolling", model.MaxMonthDay)
 	}
-	return day, model.CheckMonthDay(day)
+	if err := model.CheckMonthDay(day); err != nil {
+		return 0, usageError{err}
+	}
+	return day, nil
 }
 
 // newUserExtendCmd builds `user extend`. It works out the new end date of everybody and sets it, so an
@@ -70,7 +73,7 @@ func (a *App) newUserExtendCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			by, err := model.ParsePeriod(period)
 			if err != nil {
-				return fmt.Errorf("--period: %w", err)
+				return usagef("--period: %w", err)
 			}
 			several, err := a.severalPeople(cmd, args)
 			if err != nil {
