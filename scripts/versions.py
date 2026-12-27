@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare the pinned versions with upstream and update them.
+"""Compare the pinned versions and image digests with upstream and update them.
 
 Usage:
   versions.py check [--scan] [--markdown FILE]   compare; --scan needs Docker or Trivy
@@ -10,6 +10,7 @@ covers them. `check` always exits with 0 when upstream could be read.
 """
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -23,6 +24,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 IMAGES = "internal/defaults/images.go"
+EARLIER = "internal/defaults/earlier_images.go"
+PLATFORMS = {"linux/amd64", "linux/arm64"}
 ENV_FILES = (".env.example", "examples/.env.example")
 INVENTORY = "ansible/inventories/example/group_vars/all.yml"
 CLIENT_TEST = "internal/cli/client_compatibility_integration_test.go"
@@ -37,28 +40,30 @@ class Component:
     group: str  # public: open to the Internet; service: private on the server; tool: tests and CI
     source: str  # registry:<image>, github:<repo>, goproxy:<module> or go
     pattern: str  # versions this pin may move to; the groups are compared as numbers
-    # Each place is (file, text with {v}); the first one holds the current version.
+    # Each place is (file, text with {v} for the version and {d} for the digest of the image).
     places: tuple = field(default_factory=tuple)
     image: str = ""  # scanned for known vulnerabilities, with {v}
     note: str = ""
 
 
-def image_places(reference, extra=()):
+def image_places(image, extra=()):
+    reference = image + "@{d}"
     return ((IMAGES, f'"{reference}"'), *((f, f"={reference}\n") for f in ENV_FILES), *extra)
 
 
 SEMVER = r"(\d+)\.(\d+)\.(\d+)"
 COMPONENTS = (
     Component("xray", "public", "github:XTLS/Xray-core", rf"v?{SEMVER}",
-              ((IMAGES, 'DefaultXrayVersion       = "{v}"'), *((f, "xray-core:{v}\n") for f in ENV_FILES),
+              ((IMAGES, 'DefaultXrayVersion       = "{v}"'), (IMAGES, 'defaultXrayDigest        = "{d}"'),
+               *((f, "xray-core:{v}@{d}\n") for f in ENV_FILES),
                (INVENTORY, 'xraykeeper_xray_version: "{v}"')),
               "ghcr.io/xtls/xray-core:{v}", "read the upstream changes; the Go module moves too"),
     Component("haproxy", "public", "registry:docker.io/library/haproxy", r"(3)\.(2)\.(\d+)-alpine3\.(\d+)",
-              ((IMAGES, '"haproxy:{v}"'),), "haproxy:{v}", "3.2 LTS line"),
+              ((IMAGES, '"haproxy:{v}@{d}"'),), "haproxy:{v}", "3.2 LTS line"),
     Component("nginx", "public", "registry:docker.io/library/nginx", r"(1)\.(30)\.(\d+)-alpine",
               image_places("nginx:{v}"), "nginx:{v}", "1.30 stable line"),
     Component("alpine", "service", "registry:docker.io/library/alpine", r"(3)\.(\d+)\.(\d+)",
-              image_places("alpine:{v}", ((INVENTORY, '"alpine:{v}"'),)), "alpine:{v}", "agent and Telegram bot"),
+              image_places("alpine:{v}", ((INVENTORY, '"alpine:{v}@{d}"'),)), "alpine:{v}", "agent and Telegram bot"),
     Component("prometheus", "service", "registry:docker.io/prom/prometheus", rf"v{SEMVER}",
               image_places("prom/prometheus:{v}"), "prom/prometheus:{v}"),
     Component("alertmanager", "service", "registry:docker.io/prom/alertmanager", rf"v{SEMVER}",
@@ -97,30 +102,45 @@ def version_key(component, version):
 
 
 def place_regex(text):
-    before, after = text.split("{v}")
-    return re.compile(re.escape(before) + r"([0-9A-Za-z.\-]+)" + re.escape(after))
+    pattern = re.escape(text)
+    return re.compile(pattern.replace(re.escape("{v}"), r"(?P<v>[0-9A-Za-z.\-]+)")
+                      .replace(re.escape("{d}"), r"(?P<d>sha256:[0-9a-f]{64})"))
+
+
+def current(component, root=ROOT):
+    """Return the pinned version and digest; every place must hold the same ones."""
+    found = {"v": {}, "d": {}}
+    for name, text in component.places:
+        matches = list(place_regex(text).finditer((root / name).read_text()))
+        for key, values in found.items():
+            if "{" + key + "}" not in text:
+                continue
+            seen = {match[key] for match in matches}
+            if len(seen) != 1:
+                raise SystemExit(f"{component.name}: expected one pin in {name}, found {sorted(seen)}")
+            values[name + " " + text] = seen.pop()
+    for values in found.values():
+        if len(set(values.values())) > 1:
+            raise SystemExit(f"{component.name}: the pins differ: {values}")
+    version = next(iter(found["v"].values()))
+    if version_key(component, version) is None:
+        raise SystemExit(f"{component.name}: {version} does not match its release line")
+    return version, next(iter(found["d"].values()), "")
 
 
 def current_version(component, root=ROOT):
-    """Return the pinned version; every place must hold the same one."""
-    found = {}
-    for name, text in component.places:
-        versions = set(place_regex(text).findall((root / name).read_text()))
-        if len(versions) != 1:
-            raise SystemExit(f"{component.name}: expected one version in {name}, found {sorted(versions)}")
-        found[name] = versions.pop()
-    if len(set(found.values())) != 1:
-        raise SystemExit(f"{component.name}: the pins differ: {found}")
-    version = next(iter(found.values()))
-    if version_key(component, version) is None:
-        raise SystemExit(f"{component.name}: {version} does not match its release line")
-    return version
+    return current(component, root)[0]
+
+
+def fetch_raw(url, headers=None):
+    request = urllib.request.Request(url, headers={"User-Agent": "version-check", **(headers or {})})
+    with urllib.request.urlopen(request, timeout=30) as response:
+        return response.read(), response.headers
 
 
 def fetch(url, headers=None):
-    request = urllib.request.Request(url, headers={"User-Agent": "version-check", **(headers or {})})
-    with urllib.request.urlopen(request, timeout=30) as response:
-        return json.load(response), response.headers
+    body, response_headers = fetch_raw(url, headers)
+    return json.loads(body), response_headers
 
 
 def github(path):
@@ -131,14 +151,34 @@ def github(path):
     return fetch(f"https://api.github.com/{path}", headers)[0]
 
 
-def registry_tags(image):
-    host, repository = image.split("/", 1)
-    if host == "docker.io":
+def registry(image):
+    """Return the host, the repository and the headers of an anonymous reader."""
+    first, _, rest = image.partition("/")
+    if "." not in first:  # the short names of Docker Hub
+        first, rest = "docker.io", image if rest else "library/" + image
+    if first == "docker.io":
         host = "registry-1.docker.io"
-        auth = f"https://auth.docker.io/token?service=registry.docker.io&scope=repository:{repository}:pull"
+        auth = f"https://auth.docker.io/token?service=registry.docker.io&scope=repository:{rest}:pull"
     else:
-        auth = f"https://{host}/token?scope=repository:{repository}:pull"
-    headers = {"Authorization": "Bearer " + fetch(auth)[0]["token"]}
+        host = first
+        auth = f"https://{host}/token?scope=repository:{rest}:pull"
+    return host, rest, {"Authorization": "Bearer " + fetch(auth)[0]["token"]}
+
+
+def image_digest(image):
+    """Return the digest that a tag has now. It names the list of platforms, so one digest fits every server."""
+    name, _, tag = image.rpartition(":")
+    host, repository, headers = registry(name)
+    headers["Accept"] = "application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json"
+    body, _ = fetch_raw(f"https://{host}/v2/{repository}/manifests/{tag}", headers)
+    platforms = {"{os}/{architecture}".format(**m["platform"]) for m in json.loads(body).get("manifests") or [] if "platform" in m}
+    if not PLATFORMS <= platforms:
+        raise RuntimeError(f"{image} is not there for {', '.join(sorted(PLATFORMS - platforms))}")
+    return "sha256:" + hashlib.sha256(body).hexdigest()
+
+
+def registry_tags(image):
+    host, repository, headers = registry(image)
     url, tags = f"https://{host}/v2/{repository}/tags/list?n=1000", []
     while url:
         page, response_headers = fetch(url, headers)
@@ -194,15 +234,17 @@ def trivy_version():
 def check(with_scan):
     rows = []
     for component in COMPONENTS:
-        row = {"component": component, "current": current_version(component), "error": "", "fixed": [], "left": None}
+        version, digest = current(component)
+        row = {"component": component, "current": version, "error": "", "fixed": [], "left": None, "rebuilt": False}
         try:
-            row["newest"] = newest(component, row["current"], upstream_versions(component))
+            row["newest"] = newest(component, version, upstream_versions(component))
+            row["rebuilt"] = bool(digest) and row["newest"] == version and image_digest(component.image.format(v=version)) != digest
         except (OSError, RuntimeError, ValueError, KeyError) as error:
-            row["newest"], row["error"] = row["current"], f"upstream not read ({type(error).__name__})"
+            row["newest"], row["error"] = version, f"upstream not read ({type(error).__name__})"
         if with_scan and component.image:
             try:
-                before = scan(component.image.format(v=row["current"]))
-                after = before if row["newest"] == row["current"] else scan(component.image.format(v=row["newest"]))
+                before = scan(component.image.format(v=version) + (f"@{digest}" if digest else ""))
+                after = before if not outdated(row) else scan(component.image.format(v=row["newest"]))
                 row["fixed"], row["left"] = sorted(before - after), len(after)
             except (OSError, subprocess.CalledProcessError, ValueError, KeyError) as error:
                 row["error"] = f"image not scanned ({type(error).__name__})"
@@ -210,19 +252,23 @@ def check(with_scan):
     return rows
 
 
+def outdated(row):
+    return row["newest"] != row["current"] or row.get("rebuilt", False)
+
+
 GROUPS = {"public": "Open to the Internet", "service": "Private services on the server", "tool": "Tests and CI"}
 
 
 def markdown(rows, scanned):
-    outdated = [r for r in rows if r["newest"] != r["current"]]
-    lines = [f"{len(outdated)} of {len(rows)} pinned versions have an update.", ""]
+    behind = [r for r in rows if outdated(r)]
+    lines = [f"{len(behind)} of {len(rows)} pinned versions have an update.", ""]
     for group, title in GROUPS.items():
         lines += [f"### {title}", "", "| Component | Pinned | Available | Known problems fixed | Note |", "|---|---|---|---|---|"]
         for row in rows:
             component = row["component"]
             if component.group != group:
                 continue
-            available = f"**{row['newest']}**" if row in outdated else "current"
+            available = f"**{row['newest']}**" + (" (new build)" if row.get("rebuilt") else "") if outdated(row) else "current"
             fixed = ", ".join(row["fixed"][:5]) + (f" and {len(row['fixed']) - 5} more" if len(row["fixed"]) > 5 else "")
             if not fixed and row["left"]:
                 fixed = f"none; {row['left']} wait for upstream"
@@ -236,15 +282,24 @@ def markdown(rows, scanned):
               "see [Maintainer updates](https://github.com/agentram/xraykeeper/blob/main/docs/upgrades.md#for-maintainers)."]
     # The Issue script comments on new entries here, so only the exposed components count.
     security = sorted(f"{r['component'].name}:{i}" for r in rows if r["component"].group == "public" for i in r["fixed"])
-    lines += ["", f"<!-- outdated: {len(outdated)} -->", f"<!-- security: {' '.join(security)} -->",
+    lines += ["", f"<!-- outdated: {len(behind)} -->", f"<!-- security: {' '.join(security)} -->",
               f"<!-- unread: {' '.join(r['component'].name for r in rows if r['error'])} -->"]
     return "\n".join(lines) + "\n"
 
 
 def replace(component, old, new, root=ROOT):
+    """Rewrite the pins; old and new are a version and a digest."""
     for name, text in component.places:
         path = root / name
-        path.write_text(path.read_text().replace(text.format(v=old), text.format(v=new)))
+        path.write_text(path.read_text().replace(text.format(v=old[0], d=old[1]), text.format(v=new[0], d=new[1])))
+
+
+def note_earlier(image, root=ROOT):
+    """Remember an image that was a default, so nobody takes it for the choice of an operator."""
+    path = root / EARLIER
+    text = path.read_text()
+    if f'"{image}"' not in text:
+        path.write_text(text.replace("\n}\n", f'\n\t"{image}",\n}}\n', 1))
 
 
 def update_archives(engine, repository, old, new, root=ROOT):
@@ -279,18 +334,21 @@ def update(names):
     for component in COMPONENTS:
         if names and component.name not in names:
             continue
-        old = current_version(component)
+        old, old_digest = current(component)
         new = newest(component, old, upstream_versions(component))
-        if new == old:
+        new_digest = image_digest(component.image.format(v=new)) if old_digest else ""
+        if (new, new_digest) == (old, old_digest):
             print(f"{component.name}: {old} is current")
             continue
         if component.name in ("xray-checker", "xray-knife"):
             engine = component.name.removeprefix("xray-")
             update_archives(engine, component.source.partition(":")[2], old, new)
-        replace(component, old, new)
-        if component.name == "xray":
+        replace(component, (old, old_digest), (new, new_digest))
+        if old_digest:
+            note_earlier(component.image.format(v=old) + "@" + old_digest)
+        if component.name == "xray" and new != old:
             update_xray_module(new)
-        print(f"{component.name}: {old} -> {new}  {component.note}".rstrip())
+        print(f"{component.name}: {old} -> {new if new != old else 'a new build'}  {component.note}".rstrip())
 
 
 def main():
@@ -308,7 +366,7 @@ def main():
     if args.markdown:
         args.markdown.write_text(markdown(rows, args.scan))
     for row in rows:
-        state = "current" if row["newest"] == row["current"] else f"-> {row['newest']}"
+        state = "current" if not outdated(row) else "new build" if row["rebuilt"] else f"-> {row['newest']}"
         fixed = f"  fixes {len(row['fixed'])} known problems" if row["fixed"] else ""
         print(f"{row['component'].name:14} {row['current']:20} {state}{fixed}  {row['error']}".rstrip())
     if all(row["error"].startswith("upstream") for row in rows):

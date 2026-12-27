@@ -196,13 +196,15 @@ Telegram <-> xraykeeper-telegram-bot (long polling)
 ./xraykeeper server monitor status <server>
 ```
 
-If a fresh host cannot pull the monitoring images because of public-registry rate limits, preload the required images from an existing xraykeeper host or redeploy with explicit image overrides before running `xraykeeper server monitor up`.
+Images are pinned by digest, so a server gets exactly the tested ones. If a host cannot pull them because of public-registry rate limits, name a mirror before `xraykeeper server monitor up`, for example `xraykeeper server set-settings <server> GRAFANA_IMAGE=registry.example.com/grafana/grafana:12.4.18`. An image that you set stays through updates. Images copied with `docker save` lose the digest, so set them by tag too.
 
 Monitoring runtime defaults:
 
 - Prometheus scrape/evaluation interval: `60s`
 - Prometheus retention: `10d` with a `512MB` size cap
 - Prometheus WAL compression: enabled
+- One Prometheus query loads at most 5 million samples, and 4 run at once, so a large query cannot take the memory of the server
+- Memory of a server with every profile and subscription delivery, Docker included, without file cache: `194 MB`, with monitoring `518 MB`. Measured with 1 GB of memory and few users; each 1,000 open connections add about `90 MB`. When memory runs out, monitoring stops first; see [limits](security.md#what-the-containers-can-do)
 - cAdvisor housekeeping: `60s` (max `5m`)
 - Critical host memory guard: `MemAvailable < 64MiB` for `2m`
 - Container OOM events: alerted from cAdvisor

@@ -14,10 +14,12 @@ on:
       - .github/workflows/release-files.yml
       - scripts/package_release.py
       - scripts/release_notes.py
+      - scripts/sbom.py
       - scripts/third_party_notices.py
       - go.mod
       - go.sum
       - internal/ssh/**
+      - internal/defaults/images.go
       - internal/deploy/bundle.go
       - internal/backup/**
 

@@ -63,8 +63,6 @@ type deploySetting struct {
 	// remote is the name in the .env of the server; empty when the server keeps it elsewhere.
 	remote string
 	secret bool
-	// earlier are the default images of releases that did not save settings.
-	earlier string
 }
 
 var deploySettingList = []deploySetting{
@@ -89,13 +87,13 @@ var deploySettingList = []deploySetting{
 	{name: setGrafanaUser, fallback: "xraykeeper", remote: "GRAFANA_ADMIN_USER"},
 	{name: setGrafanaPassword, fallback: "change-me-now", remote: "GRAFANA_ADMIN_PASSWORD", secret: true},
 	{name: setGrafanaPort, fallback: "3000", remote: "GRAFANA_PORT"},
-	{name: setHAProxyImage, fallback: defaults.DefaultHAProxyImage, remote: "HAPROXY_IMAGE", earlier: "haproxy:3.2.29-alpine3.25"},
-	{name: setBotImage, fallback: defaults.DefaultTelegramBotImage, remote: setBotImage, earlier: "alpine:3.25.1"},
-	{name: setPrometheusImage, fallback: defaults.DefaultPrometheusImage, remote: "PROMETHEUS_IMAGE", earlier: "prom/prometheus:v3.17.0"},
-	{name: setAlertmanagerImg, fallback: defaults.DefaultAlertmanagerImage, remote: "ALERTMANAGER_IMAGE", earlier: "prom/alertmanager:v0.35.1"},
-	{name: setGrafanaImage, fallback: defaults.DefaultGrafanaImage, remote: "GRAFANA_IMAGE", earlier: "grafana/grafana:12.4.18"},
-	{name: setNodeExporterImg, fallback: defaults.DefaultNodeExporterImage, remote: "NODE_EXPORTER_IMAGE", earlier: "prom/node-exporter:v1.13.1"},
-	{name: setCAdvisorImage, fallback: defaults.DefaultCAdvisorImage, remote: "CADVISOR_IMAGE", earlier: "ghcr.io/google/cadvisor:0.61.1"},
+	{name: setHAProxyImage, fallback: defaults.DefaultHAProxyImage, remote: "HAPROXY_IMAGE"},
+	{name: setBotImage, fallback: defaults.DefaultTelegramBotImage, remote: setBotImage},
+	{name: setPrometheusImage, fallback: defaults.DefaultPrometheusImage, remote: "PROMETHEUS_IMAGE"},
+	{name: setAlertmanagerImg, fallback: defaults.DefaultAlertmanagerImage, remote: "ALERTMANAGER_IMAGE"},
+	{name: setGrafanaImage, fallback: defaults.DefaultGrafanaImage, remote: "GRAFANA_IMAGE"},
+	{name: setNodeExporterImg, fallback: defaults.DefaultNodeExporterImage, remote: "NODE_EXPORTER_IMAGE"},
+	{name: setCAdvisorImage, fallback: defaults.DefaultCAdvisorImage, remote: "CADVISOR_IMAGE"},
 }
 
 // findSetting accepts the name with or without XRAYKEEPER_.
@@ -444,7 +442,7 @@ func settingsFrom(found map[string]string, config []byte) (map[string]string, er
 	values := map[string]string{setBotToken: found["BOT_TOKEN"], setAdminToken: found["ADMIN_TOKEN"]}
 	for _, s := range deploySettingList {
 		// A default image is not a choice, and must follow the next release.
-		if value := found[s.remote]; s.remote != "" && value != s.earlier {
+		if value := found[s.remote]; s.remote != "" && !slices.Contains(defaults.EarlierImages, value) {
 			values[s.name] = value
 		}
 	}

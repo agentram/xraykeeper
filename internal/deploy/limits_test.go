@@ -68,6 +68,10 @@ func TestEveryContainerHasLimits(t *testing.T) {
 				if first := strings.Contains(text, "    oom_score_adj: "); first == vpn {
 					t.Errorf("%s, %s: stops before the VPN: %v", role, name, first)
 				}
+				// The raw connection log belongs to the user of Xray, and the agent erases it.
+				if name == "xraykeeper-agent" && !strings.Contains(text, "    cap_add:\n      - DAC_OVERRIDE\n") {
+					t.Errorf("%s: the agent cannot change the files of others", role)
+				}
 				if name == "prometheus" && (!strings.Contains(text, "--query.max-samples=5000000\n") || !strings.Contains(text, "--query.max-concurrency=4\n")) {
 					t.Errorf("%s: a large query can take more memory than Prometheus has", role)
 				}

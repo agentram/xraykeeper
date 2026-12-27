@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"xraykeeper/internal/defaults"
 	"xraykeeper/internal/deploy"
 	"xraykeeper/internal/model"
 	"xraykeeper/internal/stats"
@@ -362,7 +363,8 @@ func (p *adoptPlan) compareEnv(before, after map[string]string) {
 	for _, name := range slices.Sorted(maps.Keys(names)) {
 		was, had := before[name]
 		next, stays := after[name]
-		if was == next || name == "XRAYKEEPER_AGENT_LOG_LEVEL" || strings.HasSuffix(name, "_IMAGE") && name != "XRAY_IMAGE" {
+		if was == next || name == "XRAYKEEPER_AGENT_LOG_LEVEL" || strings.HasSuffix(name, "_IMAGE") && name != "XRAY_IMAGE" ||
+			name == "XRAY_IMAGE" && had && stays && defaults.SameImage(was, next) {
 			continue
 		}
 		if strings.HasPrefix(name, "GRAFANA_") {
