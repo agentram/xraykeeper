@@ -90,6 +90,12 @@ func (s *Invites) Issue(bundle Bundle, origin string, now time.Time, ttl time.Du
 	return prefix + code, nil
 }
 
+// Withdraw removes a code that nobody got.
+func (s *Invites) Withdraw(code string) error {
+	_, secret, _ := strings.Cut(code, "#")
+	return s.root.Remove(tokenHash(secret) + ".invite")
+}
+
 func (s *Invites) bundle(id string, bundles *Store) (Bundle, invitation, error) {
 	if !validDigest(id) {
 		return Bundle{}, invitation{}, ErrNotFound
@@ -108,7 +114,7 @@ func (s *Invites) bundle(id string, bundles *Store) (Bundle, invitation, error) 
 }
 
 func (s *Invites) redeem(bundles *Store, code, session string, now time.Time) error {
-	if !validToken(code) || !validToken(session) || code == session {
+	if !validToken(code) || !validToken(session) {
 		return ErrNotFound
 	}
 	id := tokenHash(code)
@@ -118,6 +124,13 @@ func (s *Invites) redeem(bundles *Store, code, session string, now time.Time) er
 	}
 	if _, err := Encode(vlessOnly(bundle.Entries), now, "base64"); err != nil {
 		return err
+	}
+	if code == session {
+		// VerifyInvite asks whether the code works, and nobody has used it yet.
+		if record.Version == 0 || !now.Before(record.ExpiresAt) {
+			return ErrNotFound
+		}
+		return nil
 	}
 	receipt := []byte(tokenHash(session))
 	name := id + ".claim"

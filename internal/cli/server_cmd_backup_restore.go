@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -47,7 +46,10 @@ func (a *App) newServerBackupListCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			fmt.Fprintf(a.output(), "Workspace backups in %s, with all servers and users:\n%s\n", dir, renderBackupTable(workspace))
+			listed := map[string]any{"workspace": backupList(workspace)}
+			if !a.show(listed) {
+				fmt.Fprintf(a.output(), "Workspace backups in %s, with all servers and users:\n%s\n", dir, renderBackupTable(workspace))
+			}
 			// The server comes last: when it is gone, the workspace backups are still listed.
 			remote, err := backup.ListRemote(a.ctx, a.newRunner("server.backup.list"), sshFromServer(*srv), *srv)
 			if err != nil {
@@ -55,6 +57,10 @@ func (a *App) newServerBackupListCmd() *cobra.Command {
 			}
 			if a.dryRun {
 				fmt.Fprintf(a.output(), "dry-run: backups on %s were not read\n", srv.Name)
+				return nil
+			}
+			listed["server"] = backupList(remote)
+			if a.show(listed) {
 				return nil
 			}
 			fmt.Fprintf(a.output(), "Backups on %s:\n%s\n", srv.Name, renderBackupTable(remote))
@@ -81,7 +87,7 @@ func renderBackupTable(archives []backup.Archive) string {
 
 // backupReason names the change that an operation makes a backup for.
 func backupReason(action string) backup.Reason {
-	if userGlobalMutation(subscriptionUserAction(action)) || action == "user.reconcile" {
+	if accessMutation(action) || action == "user.reconcile" {
 		return backup.ReasonUser
 	}
 	switch action {
@@ -172,7 +178,7 @@ func (a *App) newServerRestoreCmd() *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) (err error) {
 			if remotePath == "" {
-				return errors.New("--remote-path is required")
+				return usagef("--remote-path is required")
 			}
 			srv, err := a.store.GetServerByName(a.ctx, args[0])
 			if err != nil {

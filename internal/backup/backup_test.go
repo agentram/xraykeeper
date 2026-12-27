@@ -202,12 +202,13 @@ func TestBackupNamesAndRestoreOrderingProtectExistingRuntime(t *testing.T) {
 	stopped := strings.Index(script, "docker-compose.yml down")
 	replaced := strings.Index(script, "sudo rm -rf /opt/xraykeeper")
 	staged := strings.Index(script, "sudo tar -xzf")
+	pulled := strings.Index(script, "docker pull")
 	snapshot := strings.Index(script, "if sudo test -d /opt/xraykeeper; then snapshot ")
 	started := strings.Index(script, "up -d --force-recreate")
 	listed := strings.Index(script, "ARCHIVE")
-	if verified < 0 || staged <= verified || snapshot <= staged || stopped <= snapshot ||
+	if verified < 0 || staged <= verified || pulled <= staged || snapshot <= pulled || stopped <= snapshot ||
 		replaced <= stopped || started <= replaced || listed <= started {
-		t.Fatal("restore did not verify, stop, replace and restart in that order")
+		t.Fatal("restore did not verify, download, stop, replace and restart in that order")
 	}
 	if !strings.Contains(script, "*.db-wal") {
 		t.Fatal("stale WAL files can override the restored snapshot")
@@ -273,6 +274,7 @@ if [ "$1" = "-T" ]; then shift; fi
 exec /bin/mv "$@"
 `, 0o700)
 			write(filepath.Join(source, "stack", "docker-compose.yml"), "fixture restored version", 0o600)
+			write(filepath.Join(source, "stack", ".env"), "", 0o600)
 			if live {
 				if err := os.Mkdir(runtime, 0o700); err != nil {
 					t.Fatal(err)

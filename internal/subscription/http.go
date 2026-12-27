@@ -40,36 +40,30 @@ func (h *Handler) Close() error {
 	return h.store.Close()
 }
 
+// ServeHTTP gives everybody without a valid link or code the same empty 404, whatever they ask and
+// however they ask it. Nothing may tell them that this address serves subscriptions.
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "no-store, private")
-	w.Header().Set("Pragma", "no-cache")
-	w.Header().Set("Referrer-Policy", "no-referrer")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	if r.URL.Path == "/activate" && h.invites != nil {
-		h.activate(w, r)
+	// Every request is read the same way, so an unfinished one waits on every path. It is read to its end,
+	// because nginx reports an error when the answer comes while it still sends.
+	body, _ := io.ReadAll(io.LimitReader(r.Body, maxActivation+1))
+	_, _ = io.Copy(io.Discard, r.Body)
+	if r.URL.Path == "/health" && fromInside(r) {
+		_, _ = io.WriteString(w, "ok\n")
 		return
 	}
-	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		w.Header().Set("Allow", "GET, HEAD")
-		w.WriteHeader(http.StatusMethodNotAllowed)
+	if r.URL.Path == "/activate" && r.Method == http.MethodPost && h.invites != nil {
+		h.activate(w, body)
 		return
-	}
-	if r.URL.Path == "/health" {
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		if r.Method != http.MethodHead {
-			_, _ = io.WriteString(w, "ok\n")
-		}
-		return
-	}
-	if strings.HasPrefix(r.URL.Path, "/sub/") {
-		w.Header().Set(deliveryHeader, deliveryVersion)
-	}
-	if h.invites != nil && strings.HasPrefix(r.URL.Path, "/device/") {
-		w.Header().Set(deviceHeader, deliveryVersion)
 	}
 	bundle, err := h.lookup(r.URL.Path)
 	if err != nil {
 		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	setPrivate(w.Header())
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
 	format := formatList
@@ -145,6 +139,19 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func setPrivate(header http.Header) {
+	header.Set("Cache-Control", "no-store, private")
+	header.Set("Pragma", "no-cache")
+	header.Set("Referrer-Policy", "no-referrer")
+	header.Set("X-Content-Type-Options", "nosniff")
+}
+
+// fromInside tells a check on the server itself from a request that a web server passed on.
+func fromInside(r *http.Request) bool {
+	peer, err := netip.ParseAddrPort(r.RemoteAddr)
+	return err == nil && peer.Addr().Unmap().IsLoopback() && r.TLS == nil && r.Header.Get("X-Forwarded-For") == ""
+}
+
 // extValue encodes text for a header parameter such as filename* (RFC 8187): everything but
 // attr-char is escaped, so the text cannot end the parameter.
 func extValue(text string) string {
@@ -213,38 +220,29 @@ func (h *Handler) lookup(path string) (Bundle, error) {
 	return Bundle{}, ErrNotFound
 }
 
-const (
-	deliveryHeader   = "OVPN-Delivery-Version"
-	deviceHeader     = "OVPN-Device-Version"
-	activationHeader = "OVPN-Activation-Version"
-	deliveryVersion  = "1"
-)
+// maxActivation is the most that an activation request has.
+const maxActivation = 512
 
-func (h *Handler) activate(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		w.Header().Set("Allow", "POST")
-		w.WriteHeader(http.StatusMethodNotAllowed)
-		return
-	}
-	w.Header().Set(activationHeader, deliveryVersion)
+func (h *Handler) activate(w http.ResponseWriter, body []byte) {
 	var request struct {
 		Code    string `json:"code"`
 		Session string `json:"session"`
 	}
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 512))
-	if decoder.Decode(&request) != nil || decoder.Decode(new(any)) != io.EOF {
-		w.WriteHeader(http.StatusBadRequest)
+	if len(body) > maxActivation || json.Unmarshal(body, &request) != nil {
+		w.WriteHeader(http.StatusNotFound)
 		return
 	}
-	status := http.StatusNoContent
 	err := h.invites.redeem(h.store, request.Code, request.Session, h.now())
-	switch {
-	case errors.Is(err, ErrNotFound):
-		status = http.StatusNotFound
-	case err != nil:
-		status = http.StatusServiceUnavailable
+	if errors.Is(err, ErrNotFound) {
+		w.WriteHeader(http.StatusNotFound)
+		return
 	}
-	w.WriteHeader(status)
+	setPrivate(w.Header())
+	if err != nil {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 type ServeOptions struct {
@@ -298,7 +296,7 @@ func Serve(ctx context.Context, opts ServeOptions) error {
 		}
 	}
 	server := &http.Server{
-		Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second,
+		Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 20 * time.Second,
 		IdleTimeout: 30 * time.Second, MaxHeaderBytes: 8192,
 		ErrorLog: log.New(io.Discard, "", 0),
 	}

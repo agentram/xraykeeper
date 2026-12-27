@@ -18,6 +18,8 @@ type Request struct {
 type Error struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
+	// Details are the problems of a list that the request brought, one in a line.
+	Details []string `json:"details,omitempty"`
 }
 
 func (e *Error) Error() string { return e.Code }

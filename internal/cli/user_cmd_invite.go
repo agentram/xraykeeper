@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"time"
@@ -16,7 +17,7 @@ func (a *App) newUserInviteCmd() *cobra.Command {
 	var origin, dir, inviteDir string
 	cmd := &cobra.Command{Use: "invite", Short: "Create a one-time setup code with verified HTTPS delivery", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		if a.dryRun {
-			return fmt.Errorf("issuing access sends traffic and writes credentials; --dry-run is not supported")
+			return usagef("issuing access sends traffic and writes credentials; --dry-run is not supported")
 		}
 		if dir == "" {
 			dir = filepath.Join(a.dataDir, "delivery", "bundles")
@@ -24,7 +25,7 @@ func (a *App) newUserInviteCmd() *cobra.Command {
 		if inviteDir == "" {
 			inviteDir = filepath.Join(a.dataDir, "delivery", "invites")
 		}
-		if err := subscription.VerifyActivation(cmd.Context(), origin); err != nil {
+		if err := subscription.VerifyRoute(cmd.Context(), origin); err != nil {
 			return err
 		}
 		entries, err := a.subscriptionEntries(selection)
@@ -69,6 +70,9 @@ func (a *App) newUserInviteCmd() *cobra.Command {
 		code, err := invites.Issue(bundle, origin, time.Now(), 30*time.Minute)
 		if err != nil {
 			return err
+		}
+		if err := subscription.VerifyInvite(cmd.Context(), code); err != nil {
+			return errors.Join(err, invites.Withdraw(code))
 		}
 		keep = true
 		a.sharedContent = code

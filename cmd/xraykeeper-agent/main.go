@@ -59,7 +59,7 @@ func main() {
 	flag.Int64Var(&spikeDeltaBytes, "spike-delta-bytes", envInt64("XRAYKEEPER_AGENT_SPIKE_DELTA_BYTES", stats.DefaultUserSpikeDeltaBytes), "Per-user delta threshold for spike events")
 	flag.StringVar(&connectionDiagnostics, "connection-diagnostics", strings.TrimSpace(os.Getenv("XRAYKEEPER_CONNECTION_DIAGNOSTICS")), "Connection diagnostics mode: off|basic|debug")
 	flag.StringVar(&xrayAccessLogPath, "xray-access-log", envOr("XRAYKEEPER_XRAY_ACCESS_LOG", diagnostics.DefaultAccessLogPath), "Xray access log path for connection diagnostics")
-	flag.Int64Var(&accessLogMaxBytes, "access-log-max-bytes", envInt64("XRAYKEEPER_XRAY_ACCESS_LOG_MAX_BYTES", 30*1024*1024), "Maximum raw Xray access log size before truncation")
+	flag.Int64Var(&accessLogMaxBytes, "access-log-max-bytes", envInt64("XRAYKEEPER_XRAY_ACCESS_LOG_MAX_BYTES", 30*1024*1024), "Most of the raw Xray access log that is still counted after a stop of the agent")
 	flag.BoolVar(&debug, "debug", false, "Enable debug logging (shorthand for --log-level=debug)")
 	flag.Parse()
 
@@ -143,6 +143,13 @@ func main() {
 		Observer:        metrics,
 		Quota:           quotaEnforcer,
 		Expiry:          expiryEnforcer,
+		Allowance: &stats.AllowanceWatcher{
+			Store:    store,
+			OnStatus: metrics.setAllowance,
+			OnNotify: func(event, message string) error {
+				return postNotifyEvent(ctx, telegrambot.NotifyEvent{Event: event, Status: "warning", Severity: "warning", Source: "xraykeeper-agent", Message: message})
+			},
+		},
 	}
 	go func() {
 		if err := collector.Run(ctx); err != nil && err != context.Canceled {
@@ -150,24 +157,22 @@ func main() {
 		}
 	}()
 
-	if diagnostics.DiagnosticsEnabled(connectionDiagnostics) {
-		tailer := &diagnostics.Tailer{
-			Store:         store,
-			Path:          xrayAccessLogPath,
-			Mode:          connectionDiagnostics,
-			MaxBytes:      accessLogMaxBytes,
-			Logger:        logger,
-			Observer:      metrics,
-			DebugEventCap: remote.DefaultDebugEventCap,
-		}
-		go func() {
-			if err := tailer.Run(ctx); err != nil && err != context.Canceled {
-				logger.Warn("connection diagnostics tailer stopped with error", "error", err)
-			}
-		}()
-	} else {
-		logger.Info("connection diagnostics disabled")
+	tailer := &diagnostics.Tailer{
+		Store:         store,
+		Path:          xrayAccessLogPath,
+		Mode:          connectionDiagnostics,
+		MaxBytes:      accessLogMaxBytes,
+		Logger:        logger,
+		Observer:      metrics,
+		DebugEventCap: remote.DefaultDebugEventCap,
 	}
+	tailerDone := make(chan struct{})
+	go func() {
+		defer close(tailerDone)
+		if err := tailer.Run(ctx); err != nil && err != context.Canceled {
+			logger.Warn("connection diagnostics tailer stopped with error", "error", err)
+		}
+	}()
 
 	go func() {
 		ticker := time.NewTicker(10 * time.Minute)
@@ -245,4 +250,5 @@ func main() {
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		logger.Warn("graceful shutdown failed", "error", err)
 	}
+	<-tailerDone // it counts what is left in the raw connection log
 }

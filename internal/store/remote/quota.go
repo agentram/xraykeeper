@@ -65,9 +65,9 @@ func (s *Store) ReplaceQuotaPolicies(ctx context.Context, users []model.QuotaUse
 		}
 		email := strings.TrimSpace(u.Email)
 		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO quota_policy (email, uuid, inbound_tag, quota_enabled, monthly_quota_byte, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?)
-		`, email, strings.TrimSpace(u.UUID), inboundTag, boolToInt(u.QuotaEnabled), nullableInt64(u.MonthlyQuotaByte), now); err != nil {
+			INSERT INTO quota_policy (email, uuid, inbound_tag, quota_enabled, monthly_quota_byte, quota_day, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?)
+		`, email, strings.TrimSpace(u.UUID), inboundTag, boolToInt(u.QuotaEnabled), nullableInt64(u.MonthlyQuotaByte), u.QuotaDay, now); err != nil {
 			return err
 		}
 		emails = append(emails, email)
@@ -93,7 +93,7 @@ func (s *Store) ReplaceQuotaPolicies(ctx context.Context, users []model.QuotaUse
 // ListQuotaPolicies returns all stored quota policies.
 func (s *Store) ListQuotaPolicies(ctx context.Context) ([]model.QuotaUserPolicy, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT email, uuid, inbound_tag, quota_enabled, monthly_quota_byte
+		SELECT email, uuid, inbound_tag, quota_enabled, monthly_quota_byte, quota_day
 		FROM quota_policy
 		ORDER BY email
 	`)
@@ -106,7 +106,7 @@ func (s *Store) ListQuotaPolicies(ctx context.Context) ([]model.QuotaUserPolicy,
 		var u model.QuotaUserPolicy
 		var enabled int
 		var quota sql.NullInt64
-		if err := rows.Scan(&u.Email, &u.UUID, &u.InboundTag, &enabled, &quota); err != nil {
+		if err := rows.Scan(&u.Email, &u.UUID, &u.InboundTag, &enabled, &quota, &u.QuotaDay); err != nil {
 			return nil, err
 		}
 		u.QuotaEnabled = enabled == 1
@@ -125,10 +125,10 @@ func (s *Store) GetQuotaPolicy(ctx context.Context, email string) (model.QuotaUs
 	var enabled int
 	var quota sql.NullInt64
 	err := s.db.QueryRowContext(ctx, `
-		SELECT email, uuid, inbound_tag, quota_enabled, monthly_quota_byte
+		SELECT email, uuid, inbound_tag, quota_enabled, monthly_quota_byte, quota_day
 		FROM quota_policy
 		WHERE email=?
-	`, strings.TrimSpace(email)).Scan(&u.Email, &u.UUID, &u.InboundTag, &enabled, &quota)
+	`, strings.TrimSpace(email)).Scan(&u.Email, &u.UUID, &u.InboundTag, &enabled, &quota, &u.QuotaDay)
 	if err == sql.ErrNoRows {
 		return model.QuotaUserPolicy{}, false, nil
 	}
@@ -219,6 +219,29 @@ func (s *Store) ListUsageBetween(ctx context.Context, start time.Time, end time.
 	return out, rows.Err()
 }
 
+// ListQuotaUsage returns the bytes that count for the limit of each user: of the last window, or since
+// the user's day of the month.
+func (s *Store) ListQuotaUsage(ctx context.Context, policies []model.QuotaUserPolicy, now time.Time, window time.Duration) (map[string]int64, error) {
+	out, err := s.ListUsageBetween(ctx, now.Add(-window), now)
+	if err != nil {
+		return nil, err
+	}
+	since := map[int]map[string]int64{}
+	for _, p := range policies {
+		if p.QuotaDay == 0 {
+			continue
+		}
+		if since[p.QuotaDay] == nil {
+			// The present day began at its midnight, which is before now also at midnight.
+			if since[p.QuotaDay], err = s.ListUsageBetween(ctx, model.MonthStart(p.QuotaDay, now), now.Add(time.Second)); err != nil {
+				return nil, err
+			}
+		}
+		out[p.Email] = since[p.QuotaDay][p.Email]
+	}
+	return out, nil
+}
+
 // QuotaStatus computes each user's rolling-window usage against their quota, optionally filtered by email.
 func (s *Store) QuotaStatus(ctx context.Context, now time.Time, window time.Duration, defaultQuotaByte int64, email string) (model.QuotaStatusResponse, error) {
 	policies, err := s.ListQuotaPolicies(ctx)
@@ -234,7 +257,7 @@ func (s *Store) QuotaStatus(ctx context.Context, now time.Time, window time.Dura
 		window = 30 * 24 * time.Hour
 	}
 	start := end.Add(-window)
-	usage, err := s.ListUsageBetween(ctx, start, end)
+	usage, err := s.ListQuotaUsage(ctx, policies, end, window)
 	if err != nil {
 		return model.QuotaStatusResponse{}, err
 	}
@@ -274,6 +297,7 @@ func (s *Store) QuotaStatus(ctx context.Context, now time.Time, window time.Dura
 			QuotaEnabled:       p.QuotaEnabled,
 			Window30DQuotaByte: quota,
 			Window30DUsageByte: usage[p.Email],
+			QuotaDay:           p.QuotaDay,
 			BlockedByQuota:     st.Blocked,
 			BlockedAt:          st.BlockedAt,
 			InboundTag:         strings.Join(uniqueStrings(inboundTagsByEmail[p.Email]), ","),

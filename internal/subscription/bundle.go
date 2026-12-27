@@ -47,6 +47,8 @@ type Status struct {
 	QuotaBytes *int64     `json:"quota_bytes,omitempty"`
 	UsedBytes  *int64     `json:"used_bytes,omitempty"`
 	UsageAt    *time.Time `json:"usage_at,omitempty"`
+	// QuotaDay is the day of the month from which the usage counts. 0 means the last 30 days.
+	QuotaDay int `json:"quota_day,omitempty"`
 	// NodeID is the server the quota and usage belong to.
 	NodeID int64 `json:"node_id,omitempty"`
 }

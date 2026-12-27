@@ -16,7 +16,11 @@ import (
 )
 
 // Error exposes a stable code, never raw database, path or tunnel diagnostics.
-type Error struct{ Code string }
+type Error struct {
+	Code string
+	// Details say what is wrong with a list that Desk sent.
+	Details []string
+}
 
 func (e *Error) Error() string { return e.Code }
 

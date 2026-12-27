@@ -13,11 +13,19 @@ import (
 )
 
 type fakeXrayStatsClient struct {
-	stats map[string]int64
-	err   error
+	stats  map[string]int64
+	err    error
+	uptime time.Duration
 }
 
 func (f fakeXrayStatsClient) Close() error { return nil }
+
+func (f fakeXrayStatsClient) Uptime(context.Context) (time.Duration, error) {
+	if f.uptime == 0 {
+		return 0, errors.New("not known")
+	}
+	return f.uptime, nil
+}
 
 func (f fakeXrayStatsClient) QueryStats(context.Context, string, bool) (map[string]int64, error) {
 	if f.err != nil {
@@ -48,6 +56,40 @@ func (o *collectorObserver) OnXrayAPIReachable(v bool) { o.reachable = append(o.
 func (o *collectorObserver) OnUsersActive(count int)   { o.active = count }
 func (o *collectorObserver) OnUserSpike(deltaBytes int64) {
 	o.spikeDeltas = append(o.spikeDeltas, deltaBytes)
+}
+
+func TestCollectorRemovesOldHourlyRows(t *testing.T) {
+	ctx := context.Background()
+	store, err := remote.Open(ctx, filepath.Join(t.TempDir(), "data"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	defer replaceXrayStatsClient(func(context.Context, string) (xrayStatsClient, error) { return fakeXrayStatsClient{}, nil })()
+	c := &Collector{Store: store, APIAddr: "fake"}
+	old := time.Now().UTC().Add(-remote.HourlyTrafficRetention - 2*time.Hour)
+	rows := func() int64 {
+		t.Helper()
+		traffic, err := store.UserTrafficBetween(ctx, "anna@global", old.Add(-time.Hour), old.Add(time.Hour))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return traffic.UplinkBytes
+	}
+	for run, want := range []int64{0, 5} { // the second run is in the same hour, so it has nothing to do
+		if err := store.AddDelta(ctx, "anna@global", 5, 5, old); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.CollectOnce(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if got := rows(); got != want {
+			t.Errorf("run %d leaves %d bytes in old rows, want %d", run+1, got, want)
+		}
+	}
+	if totals, err := store.ListTotals(ctx); err != nil || len(totals) != 1 || totals[0].UplinkBytes != 10 {
+		t.Errorf("totals %+v, %v", totals, err)
+	}
 }
 
 func TestCollectorCollectOnceSuccessWithObserverAndSpike(t *testing.T) {
@@ -305,6 +347,10 @@ type inboundFailingStatsClient struct {
 }
 
 func (inboundFailingStatsClient) Close() error { return nil }
+
+func (inboundFailingStatsClient) Uptime(context.Context) (time.Duration, error) {
+	return 0, errors.New("not known")
+}
 
 func (f inboundFailingStatsClient) QueryStats(_ context.Context, prefix string, _ bool) (map[string]int64, error) {
 	if strings.HasPrefix(prefix, "inbound>>>") {

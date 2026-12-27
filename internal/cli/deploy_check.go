@@ -33,6 +33,9 @@ func returnsToBackup(action string) bool {
 // server returns it to the backup of the same operation. Without such a backup there is nothing to
 // return to: a preview and the first installation.
 func (a *App) initOrDeployServer(srv model.Server, bootstrap bool) error {
+	if a.dryRun {
+		a.sayAccess(a.deployedAccess(srv, false).preview())
+	}
 	if err := a.checkedDeploy(srv, bootstrap); err != nil {
 		return err
 	}
@@ -68,6 +71,9 @@ func (a *App) checkedDeploy(srv model.Server, bootstrap bool) error {
 		return fmt.Errorf("the deploy of %s failed: %w; Xray or xraykeeper-agent did not answer before it, so the server was not returned to that state. To return to it, run `xraykeeper server restore %s --remote-path %s`", srv.Name, err, srv.Name, point.archive)
 	}
 	if err == nil {
+		if before.works {
+			a.removeOldImages(srv)
+		}
 		return nil
 	}
 	return a.returnToBackup("deploy", srv, point, err, nil)

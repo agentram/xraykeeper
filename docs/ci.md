@@ -40,8 +40,8 @@ Automatic release flow:
 5. `release.yml` validates both files
 6. if both files changed together and the release is absent,
    `release-files.yml` builds the archives and the Linux packages and tries each one on its own system
-7. the tag and the release are published with the archives, `checksums.txt` and
-   the short changelog
+7. the tag and the release are published with the archives, the list of parts
+   (`xraykeeper-sbom.cdx.json`), `checksums.txt` and the short changelog
 
 A published release is immutable. If a run fails before publishing, run it
 again. When `main` has moved on and the tag exists, start the workflow from the

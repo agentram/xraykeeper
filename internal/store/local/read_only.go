@@ -51,13 +51,14 @@ func OpenReadOnly(ctx context.Context, dataDir string) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
-	// The migration adds this column last.
+	// The migration adds these columns last.
 	hasCountry, err := s.hasColumn(ctx, "servers", "country_manual")
-	if err != nil {
+	hasLimits, limitsErr := s.hasColumn(ctx, "users", "renewal")
+	if err = errors.Join(err, limitsErr); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
-	s.noCountry = !hasCountry
+	s.noCountry, s.noLimits = !hasCountry, !hasLimits
 	return s, nil
 }
 
@@ -65,7 +66,15 @@ func OpenReadOnly(ctx context.Context, dataDir string) (*Store, error) {
 func (s *Store) InventorySummary(ctx context.Context) (servers, enabled, users int, err error) {
 	err = s.db.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(enabled=1),0),
 		(SELECT COUNT(DISTINCT username) FROM users) FROM servers`).Scan(&servers, &enabled, &users)
-	return
+	if err != nil {
+		return
+	}
+	if exists, err := s.hasGroups(ctx); err != nil || !exists {
+		return servers, enabled, users, err
+	}
+	var without int
+	err = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM people_without_server WHERE username NOT IN (SELECT username FROM users)`).Scan(&without)
+	return servers, enabled, users + without, err
 }
 
 // ListServerInventory projects only non-credential columns and supports keyset paging.

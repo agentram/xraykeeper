@@ -200,7 +200,7 @@ func (a *App) managedEntries(bundle subscription.Bundle, nodes []subscriptionNod
 				return nil, err
 			}
 			parsed.Fragment = labels.fragment(srv, profile)
-			entries = append(entries, subscription.Entry{Link: parsed.String(), ExpiresAt: user.ExpiryDate, NodeID: srv.ID})
+			entries = append(entries, subscription.Entry{Link: parsed.String(), ExpiresAt: user.ServerExpiry(), NodeID: srv.ID})
 		}
 	}
 	return entries, nil
@@ -215,12 +215,13 @@ func (a *App) managedStatus(bundle subscription.Bundle, nodes []subscriptionNode
 		published[entry.NodeID] = true
 	}
 	status := &subscription.Status{}
-	report := func(nodeID, quota, used int64, at time.Time) {
+	report := func(nodeID, quota, used int64, day int, at time.Time) {
 		if len(entries) > 0 && !published[nodeID] ||
 			status.QuotaBytes != nil && quota-used >= *status.QuotaBytes-*status.UsedBytes {
 			return
 		}
 		status.NodeID, status.QuotaBytes, status.UsedBytes, status.UsageAt = nodeID, &quota, &used, &at
+		status.QuotaDay = day
 	}
 	var expiry *time.Time
 	assigned, unlimited, blocked := false, false, false
@@ -236,10 +237,10 @@ func (a *App) managedStatus(bundle subscription.Bundle, nodes []subscriptionNode
 			continue
 		}
 		assigned = true
-		if user.ExpiryDate == nil {
+		if end := user.ServerExpiry(); end == nil {
 			unlimited = true
-		} else if expiry == nil || user.ExpiryDate.After(*expiry) {
-			at := user.ExpiryDate.UTC()
+		} else if expiry == nil || end.After(*expiry) {
+			at := end.UTC()
 			expiry = &at
 		}
 		if !node.known {
@@ -247,7 +248,7 @@ func (a *App) managedStatus(bundle subscription.Bundle, nodes []subscriptionNode
 			blocked = blocked || user.QuotaBlocked || last != nil && last.State == subscription.StateQuota
 			if last != nil && last.NodeID == node.server.ID &&
 				last.QuotaBytes != nil && last.UsedBytes != nil && last.UsageAt != nil {
-				report(node.server.ID, *last.QuotaBytes, *last.UsedBytes, *last.UsageAt)
+				report(node.server.ID, *last.QuotaBytes, *last.UsedBytes, last.QuotaDay, *last.UsageAt)
 			}
 			continue
 		}
@@ -257,7 +258,7 @@ func (a *App) managedStatus(bundle subscription.Bundle, nodes []subscriptionNode
 		}
 		blocked = blocked || row.BlockedByQuota
 		if row.QuotaPolicyKnown && row.QuotaEnabled && row.Window30DQuotaByte > 0 {
-			report(node.server.ID, row.Window30DQuotaByte, max(row.Window30DUsageByte, 0), now.UTC().Truncate(time.Second))
+			report(node.server.ID, row.Window30DQuotaByte, max(row.Window30DUsageByte, 0), row.QuotaDay, now.UTC().Truncate(time.Second))
 		}
 	}
 	if !assigned {
@@ -299,7 +300,7 @@ func compareStatus(previous, next *subscription.Status) statusChange {
 		}
 		return statusSignificant
 	}
-	sameQuota := sameInt(previous.QuotaBytes, next.QuotaBytes)
+	sameQuota := sameInt(previous.QuotaBytes, next.QuotaBytes) && previous.QuotaDay == next.QuotaDay
 	switched := previous.NodeID != 0 && next.NodeID != 0 && previous.NodeID != next.NodeID
 	if previous.State != next.State || !sameTime(previous.ExpiresAt, next.ExpiresAt) ||
 		!sameQuota && !switched || usageBand(next) > usageBand(previous) {
@@ -451,7 +452,7 @@ func (a *App) newSubscriptionSyncCmd() *cobra.Command {
 	return &cobra.Command{Use: "sync", Short: "Refresh managed subscriptions from verified server state", Args: cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
 			if a.dryRun {
-				return errors.New("subscription sync does not support --dry-run")
+				return usagef("subscription sync does not support --dry-run")
 			}
 			return a.syncManagedSubscriptionsAndPush(true)
 		},
@@ -463,7 +464,7 @@ func (a *App) newServerSubscriptionCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "subscription <server>", Short: "Include a server in subscriptions after a verified deploy", Args: cobra.ExactArgs(1),
 		RunE: func(_ *cobra.Command, args []string) error {
 			if a.dryRun {
-				return errors.New("server subscription does not support --dry-run")
+				return usagef("server subscription does not support --dry-run")
 			}
 			srv, err := a.store.GetServerByName(a.ctx, args[0])
 			if err != nil {
@@ -483,7 +484,7 @@ func (a *App) newServerSubscriptionCmd() *cobra.Command {
 }
 
 func (a *App) newManagedSubscriptionCmd(create bool) *cobra.Command {
-	var username, origin, format, expiry, uuid string
+	var username, origin, format, expiry, uuid, groups string
 	var share subscriptionShareOptions
 	var quota int64
 	var plain bool
@@ -494,7 +495,7 @@ func (a *App) newManagedSubscriptionCmd(create bool) *cobra.Command {
 	cmd := &cobra.Command{Use: name, Short: title, Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if a.dryRun {
-				return errors.New("issuing a subscription does not support --dry-run")
+				return usagef("issuing a subscription does not support --dry-run")
 			}
 			if a.operationTarget != 0 || !a.internal {
 				return errors.New("managed subscriptions require the operation coordinator")
@@ -521,6 +522,7 @@ func (a *App) newManagedSubscriptionCmd(create bool) *cobra.Command {
 		_ = cmd.Flags().MarkHidden("uuid")
 		cmd.Flags().StringVar(&expiry, "expiry", "", "Expiry date YYYY-MM-DD")
 		cmd.Flags().Int64Var(&quota, "quota-bytes", 0, "Rolling 30-day traffic quota per server in bytes")
+		cmd.Flags().StringVar(&groups, "group", "", groupsUsage)
 	}
 	return cmd
 }
@@ -543,6 +545,7 @@ func (d *deskControl) BeforeApply(ctx context.Context, plan operations.Plan) err
 		return err
 	}
 	defer a.store.Close()
+	a.allowOlder = d.allowsOlder(plan)
 	for _, target := range plan.Targets {
 		if raw, ok := strings.CutPrefix(target.ID, "node-"); ok {
 			id, err := strconv.ParseInt(raw, 10, 64)
@@ -554,7 +557,7 @@ func (d *deskControl) BeforeApply(ctx context.Context, plan operations.Plan) err
 	}
 	// Refuse before the first of several servers changes. Each one is checked again under its lock.
 	if savedUserChange(plan.Action) || len(a.changeTargets) > 1 {
-		if err := a.refuseOutdatedServers(a.changeTargets); err != nil {
+		if err := a.refuseServers(a.changeTargets); err != nil {
 			return err
 		}
 	}
@@ -621,14 +624,10 @@ func (a *App) verifyManagedDelivery(ctx context.Context, origin, format string) 
 	if a.deliveryCheckHook != nil {
 		return a.deliveryCheckHook(origin, "")
 	}
-	switch format {
-	case "", "code":
-		return subscription.VerifyActivation(ctx, origin)
-	case "link":
-		return subscription.VerifySubscriptionRoute(ctx, origin)
-	default:
+	if format != "" && format != "code" && format != "link" {
 		return errors.New("DELIVERY_UNAVAILABLE")
 	}
+	return subscription.VerifyRoute(ctx, origin)
 }
 
 // publishedSubscription saves the wanted settings and reads back what the link delivers.
@@ -758,14 +757,19 @@ func (a *App) issueManagedSubscription(username, uuid, origin, format string, cr
 			return err
 		}
 		defer invites.Close()
-		a.sharedContent, err = invites.Issue(published, origin, time.Now(), 30*time.Minute)
+		code, err := invites.Issue(published, origin, time.Now(), 30*time.Minute)
 		if err != nil {
 			return err
 		}
 		if err := a.pushSubscriptionDelivery(); err != nil {
-			a.sharedContent = ""
 			return err
 		}
+		if a.deliveryCheckHook == nil {
+			if err := subscription.VerifyInvite(a.ctx, code); err != nil {
+				return errors.Join(err, invites.Withdraw(code))
+			}
+		}
+		a.sharedContent = code
 	}
 	a.sharedData, _ = json.Marshal(map[string]string{"subscriptionId": id})
 	fmt.Fprintf(a.output(), "subscription id: %s\nprofiles: %d\n", id, len(entries))
@@ -838,6 +842,8 @@ func (a *App) newSubscriptionListCmd() *cobra.Command {
 	var username string
 	cmd := &cobra.Command{Use: "list", Short: "Show managed subscriptions and their support IDs", Args: cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
+			rows := []subscriptionData{}
+			a.show(map[string]any{"subscriptions": rows})
 			store, err := subscription.Open(a.managedBundleDir())
 			if errors.Is(err, os.ErrNotExist) {
 				return nil
@@ -867,6 +873,10 @@ func (a *App) newSubscriptionListCmd() *cobra.Command {
 				updated := "—"
 				if bundle.UpdatedAt != nil {
 					updated = bundle.UpdatedAt.Format(time.RFC3339)
+				}
+				rows = append(rows, subscriptionData{bundle.Owner, bundle.ID, state, len(bundle.Entries), revision, bundle.UpdatedAt})
+				if a.show(map[string]any{"subscriptions": rows}) {
+					continue
 				}
 				fmt.Fprintf(a.output(), "%s  %s  %s  %d profiles  %s  %s\n", bundle.Owner, bundle.ID, state, len(bundle.Entries), revision, updated)
 			}

@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/skip2/go-qrcode"
+
+	"xraykeeper/internal/model"
 )
 
 // The page is made on request by the delivery program: only the request holds the token, so the
@@ -148,6 +150,9 @@ func (d *pageData) addStatus(status *Status) {
 	d.LeftShare = int(float64(max(quota-used, 0)) / float64(quota) * 100)
 	d.LeftNote = d.Text.LeftNote
 	if status.UsageAt != nil {
+		if status.QuotaDay > 0 {
+			d.LeftNote = fmt.Sprintf(d.Text.Since, d.Text.date(model.MonthStart(status.QuotaDay, *status.UsageAt)))
+		}
 		d.LeftNote += " " + fmt.Sprintf(d.Text.Measured, d.Text.date(status.UsageAt.UTC()))
 	}
 }

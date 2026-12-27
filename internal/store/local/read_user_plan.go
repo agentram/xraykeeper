@@ -24,18 +24,32 @@ func (s *Store) UserPlanSnapshot(ctx context.Context, username string) ([]dto.Us
 	}
 	defer func() { _ = tx.Rollback() }()
 	hash := sha256.New()
+	limits := "quota_day,renewal"
+	if s.noLimits {
+		limits = "0 AS quota_day,'' AS renewal"
+	}
+	groups, err := s.groupsIn(ctx, tx)
+	if err != nil {
+		return nil, "", false, "", err
+	}
 	// Hash identity values as well as policy: updated_at has second precision and
 	// cannot detect two changes made during the same second.
-	for _, query := range []string{
+	queries := []string{
 		`SELECT id,name,role,host,domain,enabled,primary_profile,enabled_profiles,xray_version,reality_public_key,reality_short_ids,reality_server_name,reality_target,reality_min_client_version,updated_at FROM servers ORDER BY id`,
-		`SELECT id,server_id,username,uuid,email,enabled,expiry_date,traffic_limit_byte,quota_enabled,quota_blocked,notes,tags_csv,updated_at FROM users ORDER BY id`,
-	} {
+		`SELECT id,server_id,username,uuid,email,enabled,expiry_date,traffic_limit_byte,quota_enabled,quota_blocked,notes,tags_csv,updated_at,` + limits + ` FROM users ORDER BY id`,
+	}
+	if groups {
+		queries = append(queries, `SELECT group_id,server_id FROM access_group_servers ORDER BY 1,2`, `SELECT group_id,username FROM access_group_people ORDER BY 1,2`,
+			`SELECT proxy_server_id,backend_server_id FROM proxy_backends WHERE enabled=1 ORDER BY 1,2`,
+			`SELECT username,uuid,email,enabled,expiry_date,traffic_limit_byte,quota_enabled,quota_day,renewal FROM people_without_server ORDER BY 1`)
+	}
+	for _, query := range queries {
 		if err := hashPlanRows(ctx, tx, query, hash); err != nil {
 			return nil, "", false, "", err
 		}
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT s.id,s.name,s.role,s.primary_profile,s.enabled_profiles,
-		u.id,u.enabled,u.expiry_date,u.traffic_limit_byte,u.quota_enabled,u.quota_blocked
+		u.id,u.enabled,u.expiry_date,u.traffic_limit_byte,u.quota_enabled,u.quota_blocked,COALESCE(`+s.renewal()+`,'')
 		FROM servers s LEFT JOIN users u ON u.server_id=s.id AND u.username=?
 		WHERE s.enabled=1 ORDER BY s.name,s.id LIMIT 101`, username)
 	if err != nil {
@@ -47,12 +61,20 @@ func (s *Store) UserPlanSnapshot(ctx context.Context, username string) ([]dto.Us
 		var srv model.Server
 		var id, enabled, quota, quotaEnabled, blocked sql.NullInt64
 		var expiry sql.NullString
+		var renewal model.Renewal
 		if err := rows.Scan(&srv.ID, &srv.Name, &srv.Role, &srv.PrimaryProfile, &srv.EnabledProfiles,
-			&id, &enabled, &expiry, &quota, &quotaEnabled, &blocked); err != nil {
+			&id, &enabled, &expiry, &quota, &quotaEnabled, &blocked, &renewal); err != nil {
 			return nil, "", false, "", err
 		}
 		target := dto.UserPlanTarget{ServerID: fmt.Sprintf("node-%d", srv.ID), Name: srv.Name,
 			Role: srv.NormalizedRole(), Profiles: srv.NormalizedEnabledProfiles(), Issues: []string{}}
+		if renewal != "" {
+			end, err := renewal.End(time.Now())
+			if err != nil {
+				return nil, "", false, "", err
+			}
+			expiry.String = end.Format(time.RFC3339)
+		}
 		if id.Valid {
 			target.Before = &dto.UserPolicy{Enabled: enabled.Int64 == 1, ExpiresAt: expiry.String,
 				QuotaEnabled: quotaEnabled.Int64 == 1, QuotaBlocked: blocked.Int64 == 1}
@@ -79,7 +101,7 @@ func (s *Store) UserPlanSnapshot(ctx context.Context, username string) ([]dto.Us
 	if err != nil {
 		return nil, "", false, "", err
 	}
-	like, err := planUserLike(ctx, tx, username)
+	like, err := planUserLike(ctx, tx, username, groups)
 	if err != nil {
 		return nil, "", false, "", err
 	}
@@ -89,9 +111,12 @@ func (s *Store) UserPlanSnapshot(ctx context.Context, username string) ([]dto.Us
 	return targets, hex.EncodeToString(hash.Sum(nil)), conflict, like, nil
 }
 
-func planUserLike(ctx context.Context, tx *sql.Tx, username string) (string, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT u.username,u.email FROM users u JOIN servers s ON s.id=u.server_id
-		WHERE s.enabled=1 ORDER BY s.name,u.username`)
+func planUserLike(ctx context.Context, tx *sql.Tx, username string, groups bool) (string, error) {
+	query := `SELECT username,email FROM (SELECT u.username,u.email,s.name FROM users u JOIN servers s ON s.id=u.server_id WHERE s.enabled=1`
+	if groups {
+		query += ` UNION ALL SELECT username,email,'' FROM people_without_server`
+	}
+	rows, err := tx.QueryContext(ctx, query+`) ORDER BY name,username`)
 	if err != nil {
 		return "", err
 	}

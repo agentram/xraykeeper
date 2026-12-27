@@ -32,8 +32,12 @@ func (s *Store) AddProxyBackend(ctx context.Context, pb *model.ProxyBackend) err
 
 // UpsertProxyBackend inserts or updates a proxy-to-backend attachment.
 func (s *Store) UpsertProxyBackend(ctx context.Context, pb *model.ProxyBackend) error {
+	return upsertProxyBackend(ctx, s.db, pb)
+}
+
+func upsertProxyBackend(ctx context.Context, db execer, pb *model.ProxyBackend) error {
 	now := util.NowUTC().Format(time.RFC3339)
-	_, err := s.db.ExecContext(ctx, `
+	_, err := db.ExecContext(ctx, `
 		INSERT INTO proxy_backends (
 			proxy_server_id, backend_server_id, enabled, priority, created_at, updated_at
 		) VALUES (?, ?, ?, ?, ?, ?)
@@ -47,7 +51,11 @@ func (s *Store) UpsertProxyBackend(ctx context.Context, pb *model.ProxyBackend) 
 
 // DeleteProxyBackend removes a proxy-to-backend attachment.
 func (s *Store) DeleteProxyBackend(ctx context.Context, proxyServerID, backendServerID int64) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM proxy_backends WHERE proxy_server_id=? AND backend_server_id=?`, proxyServerID, backendServerID)
+	return deleteProxyBackend(ctx, s.db, proxyServerID, backendServerID)
+}
+
+func deleteProxyBackend(ctx context.Context, db execer, proxyServerID, backendServerID int64) error {
+	_, err := db.ExecContext(ctx, `DELETE FROM proxy_backends WHERE proxy_server_id=? AND backend_server_id=?`, proxyServerID, backendServerID)
 	return err
 }
 

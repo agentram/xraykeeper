@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -49,11 +50,14 @@ const (
 	setGrafanaImage     = "XRAYKEEPER_GRAFANA_IMAGE"
 	setNodeExporterImg  = "XRAYKEEPER_NODE_EXPORTER_IMAGE"
 	setCAdvisorImage    = "XRAYKEEPER_CADVISOR_IMAGE"
+	setAllowance        = "XRAYKEEPER_TRAFFIC_ALLOWANCE_GB"
+	setAllowanceDay     = "XRAYKEEPER_TRAFFIC_ALLOWANCE_DAY"
 	settingPrefix       = "XRAYKEEPER_"
 	limitAfterBytes     = "_AFTER_BYTES"
 	limitBytesPerSec    = "_BYTES_PER_SEC"
 	limitBurstPerSec    = "_BURST_BYTES_PER_SEC"
 	settingsReadTimeout = 25 * time.Second
+	accessLogDir        = "/var/log/xraykeeper"
 )
 
 // deploySetting is one setting of a deploy that is not part of the server record. Its name is also
@@ -63,8 +67,6 @@ type deploySetting struct {
 	// remote is the name in the .env of the server; empty when the server keeps it elsewhere.
 	remote string
 	secret bool
-	// earlier are the default images of releases that did not save settings.
-	earlier string
 }
 
 var deploySettingList = []deploySetting{
@@ -73,8 +75,10 @@ var deploySettingList = []deploySetting{
 	{name: setLimitUpload + limitAfterBytes}, {name: setLimitUpload + limitBytesPerSec}, {name: setLimitUpload + limitBurstPerSec},
 	{name: setLimitDownload + limitAfterBytes}, {name: setLimitDownload + limitBytesPerSec}, {name: setLimitDownload + limitBurstPerSec},
 	{name: setDiagnostics, fallback: "basic", remote: setDiagnostics},
-	{name: setAccessLog, fallback: "/var/log/xraykeeper/xray-access.log", remote: setAccessLog},
+	{name: setAccessLog, fallback: accessLogDir + "/xray-access.log", remote: setAccessLog},
 	{name: setAccessLogMax, fallback: "31457280", remote: setAccessLogMax},
+	// The agent gets these with the limits of the users.
+	{name: setAllowance}, {name: setAllowanceDay, fallback: "1"},
 	{name: setAgentPort, fallback: "19000", remote: setAgentPort},
 	{name: setBotPort, fallback: "19001", remote: setBotPort},
 	{name: setAgentCertFile, fallback: "/tmp/xraykeeper-agent-cert.pem", remote: setAgentCertFile},
@@ -89,13 +93,13 @@ var deploySettingList = []deploySetting{
 	{name: setGrafanaUser, fallback: "xraykeeper", remote: "GRAFANA_ADMIN_USER"},
 	{name: setGrafanaPassword, fallback: "change-me-now", remote: "GRAFANA_ADMIN_PASSWORD", secret: true},
 	{name: setGrafanaPort, fallback: "3000", remote: "GRAFANA_PORT"},
-	{name: setHAProxyImage, fallback: defaults.DefaultHAProxyImage, remote: "HAPROXY_IMAGE", earlier: "haproxy:3.2.29-alpine3.25"},
-	{name: setBotImage, fallback: defaults.DefaultTelegramBotImage, remote: setBotImage, earlier: "alpine:3.25.1"},
-	{name: setPrometheusImage, fallback: defaults.DefaultPrometheusImage, remote: "PROMETHEUS_IMAGE", earlier: "prom/prometheus:v3.17.0"},
-	{name: setAlertmanagerImg, fallback: defaults.DefaultAlertmanagerImage, remote: "ALERTMANAGER_IMAGE", earlier: "prom/alertmanager:v0.35.1"},
-	{name: setGrafanaImage, fallback: defaults.DefaultGrafanaImage, remote: "GRAFANA_IMAGE", earlier: "grafana/grafana:12.4.18"},
-	{name: setNodeExporterImg, fallback: defaults.DefaultNodeExporterImage, remote: "NODE_EXPORTER_IMAGE", earlier: "prom/node-exporter:v1.13.1"},
-	{name: setCAdvisorImage, fallback: defaults.DefaultCAdvisorImage, remote: "CADVISOR_IMAGE", earlier: "ghcr.io/google/cadvisor:0.61.1"},
+	{name: setHAProxyImage, fallback: defaults.DefaultHAProxyImage, remote: "HAPROXY_IMAGE"},
+	{name: setBotImage, fallback: defaults.DefaultTelegramBotImage, remote: setBotImage},
+	{name: setPrometheusImage, fallback: defaults.DefaultPrometheusImage, remote: "PROMETHEUS_IMAGE"},
+	{name: setAlertmanagerImg, fallback: defaults.DefaultAlertmanagerImage, remote: "ALERTMANAGER_IMAGE"},
+	{name: setGrafanaImage, fallback: defaults.DefaultGrafanaImage, remote: "GRAFANA_IMAGE"},
+	{name: setNodeExporterImg, fallback: defaults.DefaultNodeExporterImage, remote: "NODE_EXPORTER_IMAGE"},
+	{name: setCAdvisorImage, fallback: defaults.DefaultCAdvisorImage, remote: "CADVISOR_IMAGE"},
 }
 
 // findSetting accepts the name with or without XRAYKEEPER_.
@@ -203,8 +207,34 @@ func (s deploySettings) port(name string) string {
 	return setting.fallback
 }
 
+// allowance is the monthly traffic that the provider gives the server; GB is 0 without one.
+func (s deploySettings) allowance() (model.TrafficAllowance, error) {
+	out := model.TrafficAllowance{}
+	var err error
+	if raw := s.get(setAllowance); raw != "" {
+		if out.GB, err = strconv.ParseInt(raw, 10, 64); err != nil {
+			return out, fmt.Errorf("%s must be a whole number of GB", setAllowance)
+		}
+	}
+	if out.Day, err = strconv.Atoi(s.get(setAllowanceDay)); err != nil || out.Day == 0 {
+		return out, fmt.Errorf("%s must be a day of the month from 1 to %d", setAllowanceDay, model.MaxMonthDay)
+	}
+	if err := out.Check(); err != nil {
+		return out, fmt.Errorf("%s: %w", setAllowance, err)
+	}
+	return out, nil
+}
+
 func (s deploySettings) accessLogPath() string {
 	return deploy.AccessLogPath(s.get(setDiagnostics), s.get(setAccessLog))
+}
+
+// checkAccessLog refuses a file that Xray could not open: only this folder of its container can be written.
+func (s deploySettings) checkAccessLog() error {
+	if file := s.accessLogPath(); file != "none" && (path.Clean(file) != file || path.Dir(file) != accessLogDir) {
+		return fmt.Errorf("%s must be a file in %s, because Xray can write nowhere else; without a value it is %s/xray-access.log", setAccessLog, accessLogDir, accessLogDir)
+	}
+	return nil
 }
 
 // check refuses values that a deploy could not use.
@@ -224,6 +254,12 @@ func (s deploySettings) check() error {
 	if mode := strings.ToLower(s.get(setDiagnostics)); !slices.Contains([]string{"off", "basic", "debug"}, mode) {
 		return fmt.Errorf("%s must be \"basic\", \"debug\" or \"off\"", setDiagnostics)
 	}
+	if _, err := s.allowance(); err != nil {
+		return err
+	}
+	if err := s.checkAccessLog(); err != nil {
+		return err
+	}
 	for _, name := range []string{setAgentPort, setBotPort, setGrafanaPort} {
 		if port, err := strconv.Atoi(s.get(name)); err != nil || port <= 0 || port > 65535 {
 			return fmt.Errorf("%s must be a port number", name)
@@ -240,7 +276,7 @@ func checkSettingText(name, value string) error {
 	return deploy.CheckEnvValue(name, value)
 }
 
-// checkEnv refuses values that the deploy would not write into the .env of the server. A server of
+// checkEnv refuses values that the deploy would not write into the .env of the server, or that Xray could not use. A server of
 // version 2.1 can have such a value, and this workspace read it there.
 func (s deploySettings) checkEnv(server string) error {
 	for _, setting := range deploySettingList {
@@ -252,6 +288,10 @@ func (s deploySettings) checkEnv(server string) error {
 			value = s.port(setting.name)
 		}
 		err := deploy.CheckEnvValue(setting.name, value)
+		if err == nil && setting.name == setAccessLog {
+			// Versions before 2.4.0 accepted any path.
+			err = s.checkAccessLog()
+		}
 		if err == nil {
 			continue
 		}
@@ -444,7 +484,7 @@ func settingsFrom(found map[string]string, config []byte) (map[string]string, er
 	values := map[string]string{setBotToken: found["BOT_TOKEN"], setAdminToken: found["ADMIN_TOKEN"]}
 	for _, s := range deploySettingList {
 		// A default image is not a choice, and must follow the next release.
-		if value := found[s.remote]; s.remote != "" && value != s.earlier {
+		if value := found[s.remote]; s.remote != "" && !slices.Contains(defaults.EarlierImages, value) {
 			values[s.name] = value
 		}
 	}

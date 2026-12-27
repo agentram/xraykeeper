@@ -47,7 +47,7 @@ If it is opened on a regular VPN host, the HAProxy scrape target is shown as not
 Container presence cards use a two-minute cAdvisor freshness window and display `1` for present or `0` for missing.
 Generated Grafana provisioning includes empty `alerting` and `plugins` directories so Grafana starts without missing-provisioning-directory noise.
 
-Quota-related metrics are rolling-window semantics:
+Quota-related metrics count the last 30 days, or from the day of the month that `user quota-period` set for the user (UTC):
 
 - `xraykeeper_agent_user_window_30d_usage_bytes`
 - `xraykeeper_agent_user_window_30d_quota_bytes`
@@ -55,6 +55,25 @@ Quota-related metrics are rolling-window semantics:
 - `xraykeeper_agent_user_quota_blocked`
 
 The agent applies a traffic block again in every collection cycle, so a restart of Xray or of the server gives access back for one cycle at most. The notification comes only when a block starts or ends.
+
+### Monthly allowance of a server
+
+Many plans include a limited amount of traffic for a month. Tell XrayKeeper how much:
+
+```bash
+./xraykeeper server set-settings <server> TRAFFIC_ALLOWANCE_GB=1000 TRAFFIC_ALLOWANCE_DAY=5
+./xraykeeper deploy <server>
+```
+
+- The agent adds up the traffic of all users, also removed ones, from that day at 00:00 UTC. It blocks nobody.
+- The Telegram bot sends a warning at 80% and at 100%, each once a month. From 80% on `doctor` warns too, and
+  `user list --server <server>` shows the sum.
+- 1 GB is 10^9 bytes here, as providers count. The sum has what users sent and received. A provider that counts
+  incoming and outgoing traffic of the server sees each byte twice: enter half of the plan then. Updates and
+  other programs on the server are not in the sum, so leave some room.
+- Metrics: `xraykeeper_agent_traffic_allowance_bytes` and `xraykeeper_agent_traffic_allowance_used_bytes`.
+
+### End dates
 
 Expiry-related metrics:
 
@@ -79,13 +98,16 @@ Expiry semantics:
 The default mode is `basic`; disable it with `xraykeeper server set-settings <server> CONNECTION_DIAGNOSTICS=off` and a deploy.
 This default collects per-user connection metadata for support, so operators who do not want that posture should set it to `off` explicitly.
 
-The raw access log is a bounded scratch file in the runtime log directory:
+The raw access log has full addresses of people and sites, so it lives only for a short time:
 
-- max size: `30 MiB` by default (setting `XRAY_ACCESS_LOG_MAX_BYTES`)
-- no backup/export
-- periodically truncated by `xraykeeper-agent`
+- it stays in the memory of the server, not in a file on its disk or in a backup; only a server with swap can move a part of its memory to the disk
+- the agent reads it every 30 seconds and erases the lines that it counted
+- when the agent does not run, the log stops growing at 16 MiB; the agent counts it and erases it when it starts
+- a deploy removes the file of versions before 2.4.0, also from the snapshots of earlier deploys
 
-The agent stores only aggregates by default: last seen, accepted/rejected counts, destination family counts, top destination ports, and hashed source-network buckets (`IPv4 /24`, `IPv6 /56`).
+With `off`, Xray writes no access log at all.
+
+The agent stores only aggregates by default, for 7 days: last seen, accepted/rejected counts, destination family counts, top destination ports, and hashed source-network buckets (`IPv4 /24`, `IPv6 /56`).
 It does not store payloads, URLs, full source IPs, real UUIDs, or raw access-log lines in SQLite.
 Source-network counts are troubleshooting hints, not exact device counts, especially when one user profile is shared across several people or devices.
 
@@ -165,7 +187,7 @@ Bot metrics exported by `xraykeeper-telegram-bot`:
   - Button taps are handled via `callback_query` + `answerCallbackQuery`
   - Default mode is read-only audit (`Status`, `Services`, `Doctor`, `Users`, `Traffic`, `Quota`)
   - Optional owner-only mutating actions (`/restart`, `/heal`) are enabled only when `monitoring/secrets/telegram_admin_token` is non-empty
-  - Mutating actions use Docker socket access from bot container and require two-step confirmation in chat
+  - Mutating actions need the Docker socket and require two-step confirmation in chat. The bot container has the socket only while the token is set; a deploy or `server monitor up` applies a change
   - Bot reads only internal endpoints (`xraykeeper-agent`, `prometheus`, `alertmanager`, `grafana`, `node-exporter`, `cadvisor`, optional `haproxy`)
   - No public Telegram webhook endpoint is exposed
   - Bot surfaces local server traffic/quota view; global user identity mirroring is handled by CLI/state layer
@@ -184,7 +206,7 @@ Telegram <-> xraykeeper-telegram-bot (long polling)
                   +-> node_exporter (/metrics)
                   +-> cAdvisor (/healthz)
                   +-> optional HAProxy (/metrics on proxy nodes)
-                  +-> Docker API (/var/run/docker.sock, optional)
+                  +-> Docker API (/var/run/docker.sock, only with an admin token)
                   +-> local clients.pdf + clients-ru.pdf (Guide PDF sendDocument, generated from docs/clients*.md)
 ```
 
@@ -196,13 +218,15 @@ Telegram <-> xraykeeper-telegram-bot (long polling)
 ./xraykeeper server monitor status <server>
 ```
 
-If a fresh host cannot pull the monitoring images because of public-registry rate limits, preload the required images from an existing xraykeeper host or redeploy with explicit image overrides before running `xraykeeper server monitor up`.
+Images are pinned by digest, so a server gets exactly the tested ones. If a host cannot pull them because of public-registry rate limits, name a mirror before `xraykeeper server monitor up`, for example `xraykeeper server set-settings <server> GRAFANA_IMAGE=registry.example.com/grafana/grafana:12.4.18`. An image that you set stays through updates. Images copied with `docker save` lose the digest, so set them by tag too.
 
 Monitoring runtime defaults:
 
 - Prometheus scrape/evaluation interval: `60s`
 - Prometheus retention: `10d` with a `512MB` size cap
 - Prometheus WAL compression: enabled
+- One Prometheus query loads at most 5 million samples, and 4 run at once, so a large query cannot take the memory of the server
+- Memory of a server with every profile and subscription delivery, Docker included, without file cache: `194 MB`, with monitoring `518 MB`. Measured with 1 GB of memory and few users; each 1,000 open connections add about `90 MB`. When memory runs out, monitoring stops first; see [limits](security.md#what-the-containers-can-do)
 - cAdvisor housekeeping: `60s` (max `5m`)
 - Critical host memory guard: `MemAvailable < 64MiB` for `2m`
 - Container OOM events: alerted from cAdvisor
@@ -211,7 +235,7 @@ Monitoring runtime defaults:
 
 If `monitoring/secrets/telegram_bot_token` is empty, `xraykeeper server monitor up` now starts the monitoring stack with `xraykeeper-telegram-bot` scaled to `0` (no restart loop).
 
-Security note: enabling `telegram_admin_token` grants the bot container controlled Docker restart capability via `/var/run/docker.sock`. Keep owner account and token protected.
+Security note: with `telegram_admin_token` the bot container gets `/var/run/docker.sock`, which is as good as root on the server. Keep the owner account and the token protected. To take the access back, remove `TELEGRAM_ADMIN_TOKEN` with `set-settings`, delete `/opt/xraykeeper/monitoring/secrets/telegram_admin_token` on the server, and deploy.
 
 ## Telegram setup
 

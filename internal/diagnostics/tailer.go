@@ -1,7 +1,9 @@
 package diagnostics
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -15,17 +17,20 @@ import (
 )
 
 const (
-	defaultReadInterval      = 5 * time.Second
-	defaultFlushInterval     = 30 * time.Second
+	// defaultInterval is how long a line of the raw log lives: it is counted and then erased.
+	defaultInterval          = 30 * time.Second
 	defaultCleanupInterval   = time.Hour
-	defaultBatchSize         = 1000
 	defaultMaxAccessLogBytes = 30 * 1024 * 1024
-	offsetMetaKey            = "connection_access_log_offset"
-	DefaultAccessLogPath     = "/var/log/xraykeeper/xray-access.log"
-	DefaultDiagnosticsMode   = "basic"
-	DiagnosticsModeOff       = "off"
-	DiagnosticsModeBasic     = "basic"
-	DiagnosticsModeDebug     = "debug"
+	// quietTime is how long nothing was written before the empty shell of the file is cut.
+	quietTime = time.Minute
+	// cutBusyBytes is how much of the log stays when it can be erased only by cutting it and Xray never pauses.
+	cutBusyBytes         = 4 << 20
+	readChunk            = 1 << 20
+	finalReadTimeout     = 3 * time.Second
+	DefaultAccessLogPath = "/var/log/xraykeeper/xray-access.log"
+	DiagnosticsModeOff   = "off"
+	DiagnosticsModeBasic = "basic"
+	DiagnosticsModeDebug = "debug"
 )
 
 type Observer interface {
@@ -34,96 +39,74 @@ type Observer interface {
 	OnConnectionTailerError(operation string)
 }
 
+// Tailer counts the connections of the raw access log of Xray and erases the lines that it counted.
 type Tailer struct {
-	Store             *remote.Store
-	Path              string
-	Mode              string
-	MaxBytes          int64
-	ReadInterval      time.Duration
-	FlushInterval     time.Duration
-	CleanupInterval   time.Duration
-	BatchSize         int
-	SourceBucketCap   int
-	DebugEventCap     int
-	Retention         time.Duration
-	Logger            *slog.Logger
-	Observer          Observer
-	offset            int64
-	partial           string
-	offsetInitialized bool
+	Store *remote.Store
+	Path  string
+	Mode  string
+	// MaxBytes bounds what is read after a long stop: older lines are erased without being counted.
+	MaxBytes        int64
+	Interval        time.Duration
+	CleanupInterval time.Duration
+	SourceBucketCap int
+	DebugEventCap   int
+	Retention       time.Duration
+	Logger          *slog.Logger
+	Observer        Observer
+
+	offset      int64
+	started     bool
+	lastWritten time.Time
+	erase       func(f *os.File, size int64) error // tests replace it
 }
 
+// Run works until ctx ends, and then counts what is left.
 func (t *Tailer) Run(ctx context.Context) error {
+	if strings.TrimSpace(t.Path) == "" {
+		t.Path = DefaultAccessLogPath
+	}
 	if !DiagnosticsEnabled(t.Mode) {
+		// Xray does not write the file any more.
+		if err := os.Remove(t.Path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("remove the raw connection log: %w", err)
+		}
 		return nil
 	}
 	if t.Store == nil {
 		return fmt.Errorf("diagnostics tailer store is nil")
 	}
-	if strings.TrimSpace(t.Path) == "" {
-		t.Path = DefaultAccessLogPath
-	}
-	if t.MaxBytes <= 0 {
-		t.MaxBytes = defaultMaxAccessLogBytes
-	}
-	if t.ReadInterval <= 0 {
-		t.ReadInterval = defaultReadInterval
-	}
-	if t.FlushInterval <= 0 {
-		t.FlushInterval = defaultFlushInterval
+	if t.Interval <= 0 {
+		t.Interval = defaultInterval
 	}
 	if t.CleanupInterval <= 0 {
 		t.CleanupInterval = defaultCleanupInterval
-	}
-	if t.BatchSize <= 0 {
-		t.BatchSize = defaultBatchSize
 	}
 	if t.Retention <= 0 {
 		t.Retention = remote.DefaultConnectionRetention
 	}
 	log := t.logger().With("component", "connection-diagnostics", "path", t.Path, "mode", NormalizeMode(t.Mode))
 	log.Info("connection diagnostics tailer started")
-	readTicker := time.NewTicker(t.ReadInterval)
-	flushTicker := time.NewTicker(t.FlushInterval)
+	collect := func(ctx context.Context) {
+		if err := t.collect(ctx, time.Now()); err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.observeTailerError("collect")
+			log.Warn("counting the raw connection log failed; it is tried again", "error", err)
+		}
+	}
+	collect(ctx)
+	readTicker := time.NewTicker(t.Interval)
 	cleanupTicker := time.NewTicker(t.CleanupInterval)
 	defer readTicker.Stop()
-	defer flushTicker.Stop()
 	defer cleanupTicker.Stop()
-
-	batch := make([]model.ConnectionEvent, 0, t.BatchSize)
-	flush := func() {
-		if len(batch) == 0 {
-			return
-		}
-		if err := t.Store.RecordConnectionEvents(ctx, batch, t.SourceBucketCap, t.DebugEventCap, time.Now().UTC()); err != nil {
-			t.observeTailerError("record_events")
-			log.Warn("record connection events failed", "events", len(batch), "error", err)
-			return
-		}
-		t.observeEvents(len(batch))
-		batch = batch[:0]
-	}
 	for {
 		select {
 		case <-ctx.Done():
-			flush()
+			final, cancel := context.WithTimeout(context.WithoutCancel(ctx), finalReadTimeout)
+			collect(final)
+			cancel()
 			log.Info("connection diagnostics tailer stopped", "reason", ctx.Err())
 			return ctx.Err()
 		case <-readTicker.C:
-			events, err := t.readNewEvents(ctx)
-			if err != nil {
-				t.observeTailerError("read_access_log")
-				log.Debug("read access log skipped", "error", err)
-				continue
-			}
-			for _, ev := range events {
-				batch = append(batch, ev)
-				if len(batch) >= t.BatchSize {
-					flush()
-				}
-			}
-		case <-flushTicker.C:
-			flush()
+			collect(ctx)
 		case <-cleanupTicker.C:
 			if err := t.Store.CleanupConnectionDiagnostics(ctx, time.Now().UTC(), t.Retention); err != nil {
 				t.observeTailerError("cleanup")
@@ -150,105 +133,142 @@ func DiagnosticsEnabled(mode string) bool {
 	return NormalizeMode(mode) != DiagnosticsModeOff
 }
 
-func (t *Tailer) readNewEvents(ctx context.Context) ([]model.ConnectionEvent, error) {
-	st, err := os.Stat(t.Path)
+// collect counts the new whole lines of the log and erases them.
+//
+// Xray keeps the file open and appends to it all the time. Cutting the file would lose the lines that
+// Xray writes after the last read, so the counted part is erased in place: the file keeps its length and
+// loses its content and its disk space. It is cut only when Xray has been quiet for a while.
+func (t *Tailer) collect(ctx context.Context, now time.Time) error {
+	f, err := os.OpenFile(t.Path, os.O_RDWR, 0) // #nosec G304 -- operator-controlled local path from deployment config.
 	if err != nil {
-		return nil, err
-	}
-	if !t.offsetInitialized {
-		if err := t.initOffset(ctx, st.Size()); err != nil {
-			return nil, err
-		}
-	}
-	size := st.Size()
-	if size < t.offset {
-		t.offset = 0
-		t.partial = ""
-	}
-	if size == t.offset {
-		if t.MaxBytes > 0 && size > t.MaxBytes {
-			if err := t.truncateScratchLog(ctx); err != nil {
-				return nil, err
-			}
-		}
-		return nil, nil
-	}
-	f, err := os.Open(t.Path) // #nosec G304 -- operator-controlled local path from deployment config.
-	if err != nil {
-		return nil, err
+		return err
 	}
 	defer f.Close()
-	if _, err := f.Seek(t.offset, io.SeekStart); err != nil {
-		return nil, err
-	}
-	raw, err := io.ReadAll(io.LimitReader(f, t.MaxBytes+1))
+	size, err := fileSize(f)
 	if err != nil {
-		return nil, err
-	}
-	chunk := string(raw)
-	t.offset += int64(len(raw))
-	if t.MaxBytes > 0 && size > t.MaxBytes {
-		if err := t.truncateScratchLog(ctx); err != nil {
-			return nil, err
-		}
-	}
-	if err := t.Store.SetMeta(ctx, offsetMetaKey, strconv.FormatInt(t.offset, 10)); err != nil {
-		return nil, err
-	}
-	if chunk == "" {
-		return nil, nil
-	}
-	return t.parseChunk(chunk), nil
-}
-
-func (t *Tailer) truncateScratchLog(ctx context.Context) error {
-	// The Xray access log is bounded scratch data, not authoritative state.
-	// Truncation assumes Xray opens the file for append-style writes; bytes
-	// written between our read window and this truncate may be dropped. That is
-	// acceptable for best-effort diagnostics and keeps disk usage bounded.
-	if err := os.Truncate(t.Path, 0); err != nil {
 		return err
 	}
+	if !t.started {
+		if t.offset, err = t.savedOffset(ctx, f, size); err != nil {
+			return err
+		}
+		t.started, t.lastWritten = true, now
+	}
+	if size < t.offset {
+		t.offset = 0 // another file, or it was cut
+	}
+	if t.MaxBytes > 0 && size-t.offset > t.MaxBytes {
+		t.offset = size - t.MaxBytes
+	}
+	buf := make([]byte, readChunk)
+	for {
+		n, err := f.ReadAt(buf, t.offset)
+		if err != nil && !errors.Is(err, io.EOF) {
+			return err
+		}
+		part := buf[:n]
+		used := bytes.LastIndexByte(part, '\n') + 1
+		if used == 0 && n == len(buf) {
+			used = n // no line is that long
+		}
+		if used == 0 {
+			break // Xray is still writing the line
+		}
+		events := t.parse(part[:used])
+		if err := t.Store.RecordConnectionLog(ctx, events, t.offset+int64(used), t.SourceBucketCap, t.DebugEventCap, now.UTC()); err != nil {
+			return err
+		}
+		t.offset += int64(used)
+		t.lastWritten = now
+		t.observeEvents(len(events))
+	}
+	if t.offset == 0 {
+		return nil
+	}
+	erase := t.erase
+	if erase == nil {
+		erase = eraseRange
+	}
+	erased := erase(f, t.offset)
+	if erased == nil && now.Sub(t.lastWritten) < quietTime {
+		return nil
+	}
+	if size, err = fileSize(f); err != nil || erased == nil && size != t.offset {
+		return err
+	}
+	if size != t.offset && t.offset < cutBusyBytes {
+		// The counted lines cannot be erased while Xray writes. Their text goes at once, and their space
+		// when Xray pauses.
+		return overwrite(f, t.offset)
+	}
+	// Xray can write a line between the last look at the size and the cut. It is lost: after a quiet time
+	// that is very rare, and a busy log that cannot be erased must not fill its volume.
+	if err := f.Truncate(0); err != nil {
+		return errors.Join(erased, err)
+	}
+	uncounted := size - t.offset
 	t.offset = 0
-	t.partial = ""
-	return t.Store.SetMeta(ctx, offsetMetaKey, "0")
-}
-
-func (t *Tailer) initOffset(ctx context.Context, size int64) error {
-	if raw, ok, err := t.Store.GetMeta(ctx, offsetMetaKey); err != nil {
+	if err := t.Store.SetMeta(ctx, remote.ConnectionLogOffsetKey, "0"); err != nil {
 		return err
-	} else if ok {
-		if offset, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64); err == nil && offset >= 0 && offset <= size {
-			t.offset = offset
-		} else {
-			t.offset = size
-		}
-	} else {
-		t.offset = size
 	}
-	t.offsetInitialized = true
+	if uncounted > 0 {
+		return fmt.Errorf("the counted lines cannot be erased in place, so the log was cut with %d bytes that were not counted: %w", uncounted, erased)
+	}
 	return nil
 }
 
-func (t *Tailer) parseChunk(chunk string) []model.ConnectionEvent {
-	text := t.partial + chunk
-	lines := strings.Split(text, "\n")
-	if !strings.HasSuffix(text, "\n") {
-		t.partial = lines[len(lines)-1]
-		lines = lines[:len(lines)-1]
-	} else {
-		t.partial = ""
+// overwrite writes zeros over the first bytes of the file.
+func overwrite(f *os.File, length int64) error {
+	zeros := make([]byte, readChunk)
+	for at := int64(0); at < length; at += readChunk {
+		if _, err := f.WriteAt(zeros[:min(readChunk, length-at)], at); err != nil {
+			return fmt.Errorf("overwrite the counted lines: %w", err)
+		}
 	}
-	events := make([]model.ConnectionEvent, 0, len(lines))
-	for _, line := range lines {
-		ev, ok := ParseAccessLine(line)
-		if !ok {
-			if strings.TrimSpace(line) != "" {
-				t.observeParseError()
-			}
+	return nil
+}
+
+func fileSize(f *os.File) (int64, error) {
+	st, err := f.Stat()
+	if err != nil {
+		return 0, err
+	}
+	return st.Size(), nil
+}
+
+// savedOffset is where the last agent stopped. The file can be a new one, for example after a restart of
+// the server: then it is shorter, or its beginning is not erased.
+func (t *Tailer) savedOffset(ctx context.Context, f *os.File, size int64) (int64, error) {
+	raw, _, err := t.Store.GetMeta(ctx, remote.ConnectionLogOffsetKey)
+	if err != nil {
+		return 0, err
+	}
+	offset, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
+	if err != nil || offset <= 0 || offset > size {
+		return 0, nil
+	}
+	first := make([]byte, 1)
+	if _, err := f.ReadAt(first, 0); err != nil {
+		return 0, err
+	}
+	if erasesInPlace && first[0] != 0 {
+		return 0, nil
+	}
+	return offset, nil
+}
+
+func (t *Tailer) parse(text []byte) []model.ConnectionEvent {
+	var events []model.ConnectionEvent
+	for line := range strings.Lines(string(text)) {
+		line = strings.Trim(line, "\x00\r\n ") // an erased part reads as zeros
+		if line == "" {
 			continue
 		}
-		events = append(events, ev)
+		if ev, ok := ParseAccessLine(line); ok {
+			events = append(events, ev)
+		} else {
+			t.observeParseError()
+		}
 	}
 	return events
 }

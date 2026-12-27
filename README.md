@@ -21,7 +21,7 @@ Xray is the VPN server program. VLESS is its protocol, and REALITY makes the tra
 
 There is no web panel to expose and no account to create: servers, users and keys are kept on your computer.
 
-[Quick start](#quick-start) · [Try it in the browser](https://agentram.github.io/xraykeeper/demo/) · [Documentation](docs/README.md) · [Client setup](docs/clients.md) · [Project site](https://agentram.github.io/xraykeeper/) · [Release 2.3.0](https://github.com/agentram/xraykeeper/releases/tag/2.3.0)
+[Quick start](#quick-start) · [Try it in the browser](https://agentram.github.io/xraykeeper/demo/) · [Documentation](docs/README.md) · [Client setup](docs/clients.md) · [Project site](https://agentram.github.io/xraykeeper/) · [Release 2.4.0](https://github.com/agentram/xraykeeper/releases/tag/2.4.0)
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/images/quick-start-light.svg">
@@ -168,10 +168,11 @@ Many commands, such as `deploy` and user changes, accept `--dry-run` and show wh
 
 ## Good to know
 
-- **Limits.** Each person gets 300 GB per server in a rolling 30-day window unless you set another limit.
+- **Limits.** Each person gets 300 GB per server in a rolling 30-day window unless you set another limit or a day of the month from which it counts.
 - **Users are shared between servers.** `user add` creates the person on every enabled server. Links are made per server.
 - **Blocked by default.** BitTorrent and public trackers do not work through the VPN. See the [security model](docs/security.md).
 - **Back up your computer too.** `~/.xraykeeper` holds the keys and the user list, and you cannot manage your servers without it. `xraykeeper workspace export` saves it to one encrypted file.
+- **Little is recorded.** The server keeps traffic totals and connection counts. Addresses of people and sites stay in its memory, usually for less than a minute, to count them; `CONNECTION_DIAGNOSTICS=off` [turns that off](docs/monitoring.md#connection-diagnostics).
 - **No profile is unblockable.** Keep a second profile ready if your network interferes with VPN traffic.
 
 ## Documentation

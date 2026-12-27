@@ -19,7 +19,18 @@ func (a *App) canonicalGlobalUsers() (map[string]model.User, error) {
 	if err != nil {
 		return nil, err
 	}
-	return a.canonicalUsersFromServers(servers, nil)
+	canonical, err := a.canonicalUsersFromServers(servers, nil)
+	if err != nil {
+		return nil, err
+	}
+	without, err := a.store.ListPeopleWithoutServer(a.ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, u := range without {
+		canonical[u.Username] = u
+	}
+	return canonical, nil
 }
 
 // canonicalUsersFromServers resolves canonical users from provided server list. A difference
@@ -136,13 +147,14 @@ func realityParityDiff(base model.Server, srv model.Server, includeProxyServiceU
 }
 
 // resolveUserMutationServers resolves target servers for mutating user operations.
-// Users are always distributed across all enabled servers.
+// It leaves out those that the user may not use.
 func (a *App) resolveUserMutationServers() ([]model.Server, error) {
-	return a.resolveChangeServers("", nil)
+	return a.resolveChangeServers(nil, nil)
 }
 
-// resolveChangeServers also accepts differences of the changed user that the change repairs.
-func (a *App) resolveChangeServers(username string, repairs func(field string) bool) ([]model.Server, error) {
+// resolveChangeServers returns the servers in use, and accepts differences of the changed people that the
+// change repairs.
+func (a *App) resolveChangeServers(usernames []string, repairs func(field string) bool) ([]model.Server, error) {
 	if a.operationTarget != 0 {
 		srv, err := a.store.GetServerByID(a.ctx, a.operationTarget)
 		if err != nil {
@@ -162,7 +174,7 @@ func (a *App) resolveChangeServers(username string, repairs func(field string) b
 			return nil, err
 		}
 		if _, err := a.canonicalUsersFromServers(servers, func(name, field string) bool {
-			return repairs != nil && name == username && repairs(field)
+			return repairs != nil && slices.Contains(usernames, name) && repairs(field)
 		}); err != nil {
 			return nil, err
 		}
@@ -220,7 +232,18 @@ func (a *App) materializeCanonicalUsersOnServer(target model.Server) error {
 		}
 		fmt.Fprintf(a.output(), "users added to %s, because another server in use has them: %s\nif you removed one of them before, remove it again with `xraykeeper user rm --username <name>`\n", target.Name, strings.Join(names, ", "))
 	}
+	if target.LastDeployAt != nil && len(wanted.outside) > 0 {
+		fmt.Fprintf(a.output(), "users taken off %s, because their groups do not have it: %s\n", target.Name, userNames(wanted.outside))
+	}
 	return a.store.SaveUserChanges(a.ctx, wanted.changes)
+}
+
+func userNames(users []model.User) string {
+	names := make([]string, len(users))
+	for i, u := range users {
+		names[i] = u.Username
+	}
+	return nameList(names, len(names))
 }
 
 // What to do with users of a disabled server that no server in use has.
@@ -242,6 +265,8 @@ func (e *extraUsersError) Error() string {
 type serverUsers struct {
 	users   []model.User
 	changes local.UserChanges
+	// outside are the people who lose the server, because their groups do not have it.
+	outside []model.User
 }
 
 // canonicalUsersOnServer returns the target's users as materialization would leave them,
@@ -260,17 +285,58 @@ func (a *App) canonicalUsersOnServer(target model.Server) (serverUsers, error) {
 	if err != nil {
 		return out, err
 	}
-	return mergeCanonicalUsers(target, users, canonical, len(peers) > 0, a.extraUsers)
+	access, err := a.store.Access(a.ctx)
+	if err != nil {
+		return out, err
+	}
+	out, err = mergeCanonicalUsers(target, users, canonical, len(peers) > 0, a.extraUsers, access)
+	if err != nil {
+		return out, err
+	}
+	if len(out.outside) == 0 {
+		return out, nil
+	}
+	without, err := a.store.ListPeopleWithoutServer(a.ctx)
+	if err != nil {
+		return out, err
+	}
+	// Whoever loses the last server in use here keeps the ID, the end date and the limit.
+	for _, u := range out.outside {
+		elsewhere := false
+		for _, peer := range peers {
+			if peer.ID == target.ID || elsewhere {
+				continue
+			}
+			_, err := a.store.GetUser(a.ctx, peer.ID, u.Username)
+			if err != nil && !isNotFoundErr(err) {
+				return out, err
+			}
+			elsewhere = err == nil
+		}
+		if !elsewhere && !slices.ContainsFunc(without, func(kept model.User) bool { return kept.Username == u.Username }) {
+			out.changes.WithoutServer = append(out.changes.WithoutServer, u)
+		}
+	}
+	return out, nil
 }
 
 // mergeCanonicalUsers gives the users of a server what the servers in use have; peers tells whether
-// there are any.
-func mergeCanonicalUsers(target model.Server, users []model.User, canonical map[string]model.User, peers bool, extraUsers string) (serverUsers, error) {
+// there are any, and access who may use the target.
+func mergeCanonicalUsers(target model.Server, users []model.User, canonical map[string]model.User, peers bool, extraUsers string, access *model.Access) (serverUsers, error) {
 	var out serverUsers
 	users = slices.Clone(users)
 	pending := func(u model.User, access bool) {
 		out.changes.Pending = append(out.changes.Pending, local.PendingUserChange{ServerID: target.ID, Username: u.Username, UUID: u.UUID, Email: u.Email, Access: access})
 	}
+	users = slices.DeleteFunc(users, func(u model.User) bool {
+		if access.Allows(u.Username, target.ID) {
+			return false
+		}
+		out.outside = append(out.outside, u)
+		out.changes.Delete = append(out.changes.Delete, u)
+		pending(u, true)
+		return true
+	})
 	if !target.Enabled {
 		// Removals are saved for disabled servers too, so an extra user has no known reason:
 		// only the operator can tell a user to keep from one that an older version removed.
@@ -306,7 +372,9 @@ func mergeCanonicalUsers(target model.Server, users []model.User, canonical map[
 
 	usernames := make([]string, 0, len(canonical))
 	for username := range canonical {
-		usernames = append(usernames, username)
+		if access.Allows(username, target.ID) {
+			usernames = append(usernames, username)
+		}
 	}
 	sort.Strings(usernames)
 
@@ -335,20 +403,7 @@ func mergeCanonicalUsers(target model.Server, users []model.User, canonical map[
 			out.changes.Update = append(out.changes.Update, &have)
 			continue
 		}
-		add := &model.User{
-			ServerID:         target.ID,
-			Username:         want.Username,
-			UUID:             want.UUID,
-			Email:            want.Email,
-			Enabled:          want.Enabled,
-			ExpiryDate:       cloneTimePtr(want.ExpiryDate),
-			TrafficLimitByte: cloneInt64Ptr(want.TrafficLimitByte),
-			QuotaEnabled:     want.QuotaEnabled,
-			QuotaBlocked:     false,
-			QuotaBlockedAt:   nil,
-			Notes:            want.Notes,
-			TagsCSV:          want.TagsCSV,
-		}
+		add := newServerUser(target, want)
 		if err := add.Validate(); err != nil {
 			return out, err
 		}
@@ -376,6 +431,8 @@ func diffGlobalIdentityFields(left model.User, right model.User) []string {
 	}
 	if normalizeTimePtr(left.ExpiryDate) != normalizeTimePtr(right.ExpiryDate) {
 		out = append(out, "expiry_date")
+	} else if left.Renewal != right.Renewal {
+		out = append(out, "renewal")
 	}
 	if strings.TrimSpace(left.Notes) != strings.TrimSpace(right.Notes) {
 		out = append(out, "notes")
@@ -400,6 +457,8 @@ func globalIdentityFieldValue(u model.User, field string) string {
 		return "false"
 	case "expiry_date":
 		return normalizeTimePtr(u.ExpiryDate)
+	case "renewal":
+		return string(u.Renewal)
 	case "notes":
 		return strings.TrimSpace(u.Notes)
 	case "tags":
@@ -424,8 +483,8 @@ func applyCanonicalIdentity(dst *model.User, src model.User) bool {
 		dst.Enabled = src.Enabled
 		changed = true
 	}
-	if normalizeTimePtr(dst.ExpiryDate) != normalizeTimePtr(src.ExpiryDate) {
-		dst.ExpiryDate = cloneTimePtr(src.ExpiryDate)
+	if normalizeTimePtr(dst.ExpiryDate) != normalizeTimePtr(src.ExpiryDate) || dst.Renewal != src.Renewal {
+		dst.ExpiryDate, dst.Renewal = cloneTimePtr(src.ExpiryDate), src.Renewal
 		changed = true
 	}
 	if strings.TrimSpace(dst.Notes) != strings.TrimSpace(src.Notes) {
@@ -441,10 +500,10 @@ func applyCanonicalIdentity(dst *model.User, src model.User) bool {
 
 // applyQuota copies the traffic limit and reports whether it changed.
 func applyQuota(dst *model.User, src model.User) bool {
-	if dst.QuotaEnabled == src.QuotaEnabled && limitOf(*dst) == limitOf(src) {
+	if dst.QuotaEnabled == src.QuotaEnabled && limitOf(*dst) == limitOf(src) && dst.QuotaDay == src.QuotaDay {
 		return false
 	}
-	dst.QuotaEnabled, dst.TrafficLimitByte = src.QuotaEnabled, cloneInt64Ptr(src.TrafficLimitByte)
+	dst.QuotaEnabled, dst.TrafficLimitByte, dst.QuotaDay = src.QuotaEnabled, cloneInt64Ptr(src.TrafficLimitByte), src.QuotaDay
 	if !dst.QuotaEnabled {
 		dst.QuotaBlocked, dst.QuotaBlockedAt = false, nil
 	}

@@ -51,6 +51,8 @@ type Plan struct {
 	Destructive   bool      `json:"destructive"`
 	Mutation      bool      `json:"mutation"`
 	CreatedAt     time.Time `json:"createdAt"`
+	// Access is set when people get or lose servers.
+	Access *AccessPreview `json:"access,omitempty"`
 	// Request and snapshots stay in the private journal, outside wire projections.
 	Request  Request         `json:"-"`
 	Revision string          `json:"-"`

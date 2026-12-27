@@ -155,6 +155,14 @@ func (u User) Validate() error {
 	if u.TrafficLimitByte != nil && *u.TrafficLimitByte < 0 {
 		errs = append(errs, "traffic_limit_byte must be >= 0")
 	}
+	if u.Renewal != "" {
+		if _, err := u.Renewal.First(); err != nil {
+			errs = append(errs, err.Error())
+		}
+	}
+	if err := CheckMonthDay(u.QuotaDay); err != nil {
+		errs = append(errs, err.Error())
+	}
 
 	if len(errs) == 0 {
 		return nil

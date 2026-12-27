@@ -3,7 +3,6 @@ package cli
 import (
 	"context"
 	"fmt"
-	"io"
 	"maps"
 	"slices"
 	"strconv"
@@ -78,7 +77,7 @@ func (a *App) leftOut(plan operations.Plan) string {
 	switch {
 	case plan.Action == "update.apply" && all:
 		effect = "it is not updated"
-	case !userGlobalMutation(subscriptionUserAction(plan.Action)):
+	case !accessMutation(plan.Action):
 		return ""
 	}
 	names, err := a.waitingNames()
@@ -90,14 +89,14 @@ func (a *App) leftOut(plan operations.Plan) string {
 
 // sayLeftOut prints the note in the terminal, apart from the output, which can be a link for a script.
 // Desk gets it with the result.
-func (a *App) sayLeftOut(ctx context.Context, out io.Writer, plan operations.Plan) {
+func (a *App) sayLeftOut(ctx context.Context, plan operations.Plan) {
 	store, err := local.OpenReadOnly(ctx, a.dataDir)
 	if err != nil {
 		return
 	}
 	defer store.Close()
 	if note := (&App{ctx: ctx, store: store}).leftOut(plan); note != "" {
-		fmt.Fprintln(out, note)
+		a.note("%s", note)
 	}
 }
 
@@ -126,7 +125,7 @@ func refuseWaiting(waiting map[string]error, action *operations.Action, request 
 		return waiting[firstName(waiting)]
 	case id == "server.add", id == "user.reconcile" && request.Values["to-server"] == "" && all:
 		return waiting[firstName(waiting)]
-	case id == "server.remove", id == "server.backup", id == "stats.sync", strings.HasPrefix(id, "server.set-"), strings.HasPrefix(id, "server.profile."), strings.HasPrefix(id, "observe."),
+	case id == "server.remove", id == "server.backup", id == "server.free-space", id == "stats.sync", strings.HasPrefix(id, "server.set-"), strings.HasPrefix(id, "server.profile."), plannedMutation(id), strings.HasPrefix(id, "observe."),
 		strings.HasPrefix(id, "user.") && id != "user.reconcile" && !strings.HasPrefix(id, "user.debug."):
 		return nil
 	}

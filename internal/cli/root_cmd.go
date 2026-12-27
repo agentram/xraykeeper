@@ -27,8 +27,10 @@ import (
 )
 
 type App struct {
-	serverArch      map[string]string // processor types that this command has read
-	sharedContent   string
+	serverArch    map[string]string // processor types that this command has read
+	sharedContent string
+	// result collects the document of --json; nil without it.
+	result          *commandResult
 	sharedData      json.RawMessage
 	internal        bool
 	writer          io.Writer
@@ -93,7 +95,9 @@ type App struct {
 	// steer the step of the coordinator that saves a user change for all its servers.
 	changeTargets    []int64
 	savingUserChange bool
-	resumingChange   bool
+	// planning receives what a change of people or groups would do, which is then not saved.
+	planning       *changePlan
+	resumingChange bool
 	// changedSincePlan is set when a resumed change finds a workspace that is not the one of its
 	// plan: either the change is saved already, or somebody changed something else later.
 	changedSincePlan bool
@@ -109,6 +113,8 @@ type App struct {
 	workspaceArchive *workspaceArchive
 	skipMissingUsers bool
 	beforeUserSave   func() error
+	// allowOlder lets this version change a server that a newer one deployed.
+	allowOlder bool
 	// appliedUsers are the waiting user changes that the last apply or deploy carried. They
 	// are forgotten after the server is verified.
 	appliedUsers []local.PendingUserChange
@@ -139,7 +145,7 @@ func newRootCmd(app *App) *cobra.Command {
 			}
 			level, err := logx.ParseLevel(app.logLevel)
 			if err != nil {
-				return err
+				return usageError{err}
 			}
 			app.logger = logx.NewTextLogger(level).With("component", "xraykeeper-cli")
 			slog.SetDefault(app.logger)
@@ -213,6 +219,7 @@ func newRootCmd(app *App) *cobra.Command {
 	cmd.AddCommand(app.serverCmd())
 	cmd.AddCommand(app.doctorCmd())
 	cmd.AddCommand(app.userCmd())
+	cmd.AddCommand(app.newGroupCmd())
 	cmd.AddCommand(app.subscriptionCmd())
 	cmd.AddCommand(app.statsCmd())
 	cmd.AddCommand(app.configCmd())
@@ -223,6 +230,7 @@ func newRootCmd(app *App) *cobra.Command {
 	cmd.AddCommand(app.versionCmd())
 	cmd.AddCommand(app.machineCmd())
 	cmd.AddCommand(app.observeCmd())
+	app.olderVersionFlags(cmd)
 	attachOperationHandlers(cmd, app)
 	// A setup failure skips RunE and its cleanup, so undo the setup here.
 	setup := cmd.PersistentPreRunE
@@ -232,11 +240,12 @@ func newRootCmd(app *App) *cobra.Command {
 			app.closeOwnedMux()
 			app.removeTempDir()
 			app.stopSignalCleanup()
-			return err
+			return setupError{err}
 		}
 		return nil
 	}
 	wrapCommands(cmd, app)
+	attachResults(cmd, app)
 	refuseUnknownCommands(cmd)
 	// Execute prints errors, and usage only belongs to a command that was typed wrong.
 	cmd.SilenceErrors, cmd.SilenceUsage = true, true
@@ -257,15 +266,26 @@ func execute(root *cobra.Command, stderr io.Writer) int {
 	if err == nil {
 		return 0
 	}
+	status := exitOf(cmd, err)
+	var reported reportedError
+	if errors.As(err, &reported) {
+		return status
+	}
+	// The command did not start, so nothing printed the document yet.
+	if flag := cmd.Flags().Lookup(jsonFlag); flag != nil && flag.Changed && flag.Annotations[terminalFlag] != nil {
+		if (&commandResult{}).print(cmd.OutOrStdout(), cmd, err) == nil {
+			return status
+		}
+	}
 	if cmd.Annotations[ownErrors] != "" {
 		fmt.Fprintln(stderr, err)
-		return 1
+		return exitFailed
 	}
 	fmt.Fprintln(stderr, errtext.Format(err))
 	if cmd.Annotations[startedAnnotation] == "" && errtext.Code(err) == "" {
 		fmt.Fprintf(stderr, "Help: %s --help\n", cmd.CommandPath())
 	}
-	return 1
+	return status
 }
 
 const (

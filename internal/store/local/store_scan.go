@@ -3,6 +3,7 @@ package local
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"time"
 
 	"xraykeeper/internal/model"
@@ -69,7 +70,7 @@ func scanUser(row scanner) (*model.User, error) {
 	var expiry sql.NullString
 	var limit sql.NullInt64
 	var quotaBlockedAt sql.NullString
-	if err := row.Scan(&u.ID, &u.ServerID, &u.Username, &u.UUID, &u.Email, &enabled, &expiry, &limit, &quotaEnabled, &quotaBlocked, &quotaBlockedAt, &u.Notes, &u.TagsCSV, &created, &updated); err != nil {
+	if err := row.Scan(&u.ID, &u.ServerID, &u.Username, &u.UUID, &u.Email, &enabled, &expiry, &limit, &quotaEnabled, &quotaBlocked, &quotaBlockedAt, &u.Notes, &u.TagsCSV, &created, &updated, &u.QuotaDay, &u.Renewal); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
@@ -83,6 +84,13 @@ func scanUser(row scanner) (*model.User, error) {
 	if expiry.Valid {
 		t, _ := time.Parse(time.RFC3339, expiry.String)
 		u.ExpiryDate = &t
+	}
+	if u.Renewal != "" {
+		end, err := u.Renewal.End(time.Now())
+		if err != nil {
+			return nil, fmt.Errorf("user %s: %w", u.Username, err)
+		}
+		u.ExpiryDate = &end
 	}
 	if limit.Valid {
 		v := limit.Int64

@@ -88,21 +88,25 @@ func (s Server) IsVPN() bool {
 }
 
 type User struct {
-	ID               int64      `json:"id"`
-	ServerID         int64      `json:"server_id"`
-	Username         string     `json:"username"`
-	UUID             string     `json:"uuid"`
-	Email            string     `json:"email"`
-	Enabled          bool       `json:"enabled"`
-	ExpiryDate       *time.Time `json:"expiry_date,omitempty"`
-	TrafficLimitByte *int64     `json:"traffic_limit_byte,omitempty"`
-	QuotaEnabled     bool       `json:"quota_enabled"`
-	QuotaBlocked     bool       `json:"quota_blocked"`
-	QuotaBlockedAt   *time.Time `json:"quota_blocked_at,omitempty"`
-	Notes            string     `json:"notes"`
-	TagsCSV          string     `json:"tags_csv"`
-	CreatedAt        time.Time  `json:"created_at"`
-	UpdatedAt        time.Time  `json:"updated_at"`
+	ID         int64      `json:"id"`
+	ServerID   int64      `json:"server_id"`
+	Username   string     `json:"username"`
+	UUID       string     `json:"uuid"`
+	Email      string     `json:"email"`
+	Enabled    bool       `json:"enabled"`
+	ExpiryDate *time.Time `json:"expiry_date,omitempty"`
+	// Renewal moves ExpiryDate on by itself. The store returns the end of the period that is running.
+	Renewal          Renewal `json:"renewal,omitempty"`
+	TrafficLimitByte *int64  `json:"traffic_limit_byte,omitempty"`
+	QuotaEnabled     bool    `json:"quota_enabled"`
+	// QuotaDay is the day of the month on which the traffic starts from zero. 0 means the last 30 days.
+	QuotaDay       int        `json:"quota_day,omitempty"`
+	QuotaBlocked   bool       `json:"quota_blocked"`
+	QuotaBlockedAt *time.Time `json:"quota_blocked_at,omitempty"`
+	Notes          string     `json:"notes"`
+	TagsCSV        string     `json:"tags_csv"`
+	CreatedAt      time.Time  `json:"created_at"`
+	UpdatedAt      time.Time  `json:"updated_at"`
 }
 
 type DeployRevision struct {
@@ -256,6 +260,8 @@ type QuotaUserPolicy struct {
 	InboundTag       string `json:"inbound_tag"`
 	QuotaEnabled     bool   `json:"quota_enabled"`
 	MonthlyQuotaByte *int64 `json:"monthly_quota_byte,omitempty"`
+	// QuotaDay is the day of the month on which the traffic starts from zero. 0 means the last 30 days.
+	QuotaDay int `json:"quota_day,omitempty"`
 }
 
 type UserPolicy struct {
@@ -268,10 +274,12 @@ type UserPolicy struct {
 }
 
 type QuotaUserStatus struct {
-	Email              string     `json:"email"`
-	QuotaEnabled       bool       `json:"quota_enabled"`
-	Window30DQuotaByte int64      `json:"window_30d_quota_byte"`
-	Window30DUsageByte int64      `json:"window_30d_usage_byte"`
+	Email              string `json:"email"`
+	QuotaEnabled       bool   `json:"quota_enabled"`
+	Window30DQuotaByte int64  `json:"window_30d_quota_byte"`
+	Window30DUsageByte int64  `json:"window_30d_usage_byte"`
+	// With a day of the month, the usage counts from the last such day and not for 30 days.
+	QuotaDay           int        `json:"quota_day,omitempty"`
 	BlockedByQuota     bool       `json:"blocked_by_quota"`
 	BlockedAt          *time.Time `json:"blocked_at,omitempty"`
 	InboundTag         string     `json:"inbound_tag,omitempty"`
@@ -279,12 +287,14 @@ type QuotaUserStatus struct {
 }
 
 type QuotaStatusResponse struct {
-	Window30DStart    string            `json:"window_30d_start"`
-	Window30DEnd      string            `json:"window_30d_end"`
-	DefaultQuotaByte  int64             `json:"default_quota_byte"`
-	QuotaEnabledUsers int               `json:"quota_enabled_users"`
-	BlockedUsers      int               `json:"blocked_users"`
-	Users             []QuotaUserStatus `json:"users"`
+	Window30DStart    string `json:"window_30d_start"`
+	Window30DEnd      string `json:"window_30d_end"`
+	DefaultQuotaByte  int64  `json:"default_quota_byte"`
+	QuotaEnabledUsers int    `json:"quota_enabled_users"`
+	// Allowance is missing when the server has no monthly allowance.
+	Allowance    *AllowanceStatus  `json:"allowance,omitempty"`
+	BlockedUsers int               `json:"blocked_users"`
+	Users        []QuotaUserStatus `json:"users"`
 }
 
 type UserAccessStatus struct {
@@ -303,6 +313,7 @@ type UserAccessStatus struct {
 	QuotaEnabled       bool       `json:"quota_enabled"`
 	Window30DQuotaByte int64      `json:"window_30d_quota_byte"`
 	Window30DUsageByte int64      `json:"window_30d_usage_byte"`
+	QuotaDay           int        `json:"quota_day,omitempty"`
 	BlockedByQuota     bool       `json:"blocked_by_quota"`
 	BlockedAt          *time.Time `json:"blocked_at,omitempty"`
 	HasRuntimeIdentity bool       `json:"has_runtime_identity"`

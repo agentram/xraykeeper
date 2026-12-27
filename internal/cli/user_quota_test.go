@@ -58,7 +58,7 @@ func TestQuotaBytesFromFlagsRejectsMonthlyGBOverflow(t *testing.T) {
 func TestQuotaSetAllowsTrailingGBUnit(t *testing.T) {
 	t.Parallel()
 
-	cmd := (&App{}).newUserQuotaSetCmd()
+	cmd := (&App{}).newUserQuotaSetCmd(false)
 	if err := cmd.ParseFlags([]string{"--username", "alice", "--monthly-gb", "400"}); err != nil {
 		t.Fatalf("parse flags: %v", err)
 	}
@@ -80,7 +80,7 @@ func TestQuotaSetRejectsUnexpectedTrailingUnit(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			cmd := (&App{}).newUserQuotaSetCmd()
+			cmd := (&App{}).newUserQuotaSetCmd(false)
 			if err := cmd.ParseFlags(tc.args); err != nil {
 				t.Fatalf("parse flags: %v", err)
 			}
@@ -125,7 +125,7 @@ func TestUserCommandsRejectUnexpectedArgs(t *testing.T) {
 			cmd := (&App{}).userCmd()
 			cmd.SetArgs(args)
 			err := cmd.Execute()
-			if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("unknown command %q", "extra")) && !strings.Contains(err.Error(), "accepts 0 arg(s)") {
+			if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("unknown command %q", "extra")) && !strings.Contains(err.Error(), "accepts 0 arg(s)") && !strings.Contains(err.Error(), `unexpected argument "extra"`) {
 				t.Fatalf("expected unexpected arg error for %v, got %v", args, err)
 			}
 		})

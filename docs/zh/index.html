@@ -603,7 +603,7 @@ curl -fL https://github.com/agentram/xraykeeper/releases/latest/download/xraykee
           <h2>常见问题</h2>
           <div class="answers">
             <details><summary>这是 OpenVPN 吗？</summary><p>不是。XrayKeeper 运行的是采用 VLESS 协议的 Xray。OpenVPN 客户端和 <code>.ovpn</code> 文件都不适用。</p></details>
-            <details><summary>服务器会记录用户的哪些信息？</summary><p>流量总量、谁在线，以及用于排查问题的连接计数。统计中不保存网页地址或内容，计数也可以关闭。<a href="doc.html?doc=monitoring.md#connection-diagnostics">监控指南</a>列出了保存的内容。</p></details>
+            <details><summary>服务器会记录用户的哪些信息？</summary><p>流量总量、谁在线，以及用于排查问题的连接计数。为了计数，服务器会把用户和网站的地址留在内存中，通常不到一分钟，然后清除。计数可以关闭。<a href="doc.html?doc=monitoring.md#connection-diagnostics">监控指南</a>列出了保存的内容。</p></details>
             <details><summary>默认屏蔽什么？</summary><p>BitTorrent、公共 tracker，以及直接连接 IPv6 地址。<a href="doc.html?doc=security.md">安全模型</a>说明了原因和修改方法。</p></details>
             <details><summary>它会连接本项目的任何服务吗？</summary><p>不会。没有账号，也没有遥测。服务器会向公共服务查询自己地址所在的国家，以便显示国旗；用 <code>server set-country</code> 可以关闭。</p></details>
             <details><summary>它能让我匿名吗？</summary><p>不会。它向你所在的网络隐藏流量，向网站隐藏你的地址。服务器的托管商知道是谁租用的，也能看到它连接到哪里。</p></details>

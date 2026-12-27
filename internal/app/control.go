@@ -56,6 +56,10 @@ func controlError(err error) error {
 	// Such as a workspace of a newer version, or a server that refused the login.
 	var coded interface{ Code() string }
 	if errors.As(err, &coded) {
+		var listed interface{ Problems() []string }
+		if errors.As(err, &listed) {
+			return &Error{Code: coded.Code(), Details: listed.Problems()}
+		}
 		return &Error{Code: coded.Code()}
 	}
 	switch err.Error() {

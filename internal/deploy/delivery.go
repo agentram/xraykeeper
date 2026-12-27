@@ -22,8 +22,16 @@ const deliveryService = `  xraykeeper-delivery:
     network_mode: "service:xraykeeper-web"
     # XRAYKEEPER_DELIVERY_ENVIRONMENT
     read_only: true
+    cap_drop:
+      - ALL
+    # The files on the server belong to the account that deploys.
+    cap_add:
+      - DAC_OVERRIDE
     security_opt:
       - no-new-privileges:true
+    pids_limit: 512
+    mem_limit: 256m
+    oom_score_adj: 200
     volumes:
       - ./agent/xraykeeper-agent:/usr/local/bin/xraykeeper-agent:ro
       - ./delivery/bundles:/srv/delivery/bundles:ro
@@ -50,32 +58,41 @@ func injectSubscriptionDelivery(compose []byte, origin string) []byte {
 	return []byte(strings.Replace(string(compose), marker, service+marker, 1))
 }
 
-// deliveryLocations forward only the delivery routes. Access logging stays off and upstream errors
-// are not logged: subscription URLs and activation bodies are credentials.
-const deliveryLocations = `
-  location = /health {
-    proxy_pass http://` + DeliveryListen + `;
+// deliveryLocations replace the way to unknown pages. Everything that is not a file of the site goes to
+// the delivery service, so an address without a valid link has the answer of any unknown page, and the
+// apps still learn from the 404 that a subscription is gone. X-Forwarded-For tells the service that
+// the request came from outside.
+// A page that is a file never reads the body of a request. So the service gets it unbuffered and answers one
+// that never ends, where nginx would hang up without a word. Only a body without a length that is too large
+// becomes a 404 here: with a length, nginx refuses it (413) on every site. While the service is down the
+// answer stays 502, because a 404 would tell the apps that their subscription is gone.
+// Nothing is logged: subscription URLs and activation bodies are credentials.
+const deliveryLocations = `  location / {
+    try_files $uri $uri/ @delivery;
     error_log /dev/null emerg;
   }
-  location ^~ /sub/ {
-    proxy_pass http://` + DeliveryListen + `;
+
+  location = /404.html {
     error_log /dev/null emerg;
   }
-  location = /activate {
+
+  location @delivery {
     proxy_pass http://` + DeliveryListen + `;
-    error_log /dev/null emerg;
-  }
-  location ^~ /device/ {
-    proxy_pass http://` + DeliveryListen + `;
+    proxy_set_header X-Forwarded-For unknown;
+    proxy_intercept_errors on;
+    proxy_http_version 1.1;
+    proxy_request_buffering off;
+    error_page 404 /404.html;
+    error_page 400 413 431 =404 /404.html;
     error_log /dev/null emerg;
   }
 `
 
+const siteLocation = `  location / {
+    try_files $uri $uri/ /index.html;
+  }
+`
+
 func withDeliveryLocations(nginx []byte) []byte {
-	text := string(nginx)
-	i := strings.Index(text, "  location / {")
-	if i < 0 {
-		return nginx
-	}
-	return []byte(text[:i] + strings.TrimPrefix(deliveryLocations, "\n") + "\n" + text[i:])
+	return []byte(strings.Replace(string(nginx), siteLocation, deliveryLocations, 1))
 }

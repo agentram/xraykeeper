@@ -27,10 +27,11 @@ For each server `update apply`:
 
 1. runs `doctor` and stops if a check already fails;
 2. makes a backup and verifies it;
-3. downloads the new images while the old version keeps working;
+3. checks that the disk has room for the new images and downloads them while the old version keeps working;
 4. checks the new configuration and restarts the services: expect a few seconds without a
    connection on that server;
-5. checks again. If a check fails, it returns the server to the backup.
+5. checks again. If a check fails, it returns the server to the backup;
+6. removes [images that are not needed any more](#disk-space).
 
 Users, links, keys and settings stay as they are. One case needs a decision from you:
 [old client apps](#old-client-apps). With `--all`, servers are updated one at a
@@ -41,6 +42,27 @@ first.
 
 Once a month is enough. Update sooner when `xraykeeper update` or `xraykeeper doctor` shows a line with
 `security`, or the release notes say so.
+
+### Disk space
+
+Every version of Xray, HAProxy and the other services is a container image of 40 to 800 MB. After an update
+or a deploy that passed its checks, XrayKeeper removes the images of its earlier versions. It keeps:
+
+- the images of the running version and of the version before it, so the way back needs no download. A backup
+  of an older version downloads its images again when you restore it;
+- images, containers and volumes of other programs, and an image that was on the server before XrayKeeper
+  needed it. This is known only since 2.4.0: on an older installation, an image of a version that XrayKeeper used
+  counts as its own, even if you had downloaded it yourself.
+
+The same without an update, for example when the disk is full:
+
+```bash
+./xraykeeper --dry-run server free-space <server>
+./xraykeeper server free-space <server>
+```
+
+`xraykeeper doctor <server>` warns when the disk is 85% full, shows what takes the space, and says how much this
+command would free.
 
 ### Build from source
 
@@ -86,6 +108,7 @@ applies to `server restore`.
 | `it already has a problem` | Nothing was changed. Fix what `xraykeeper doctor <server>` shows and repeat. |
 | `the update goes on` | Only a warning: the TLS certificate was bad before the update. Repair it afterwards, as `xraykeeper doctor <server>` says. |
 | `saved settings are not deployed` | Run `xraykeeper deploy <server>`, which also brings the new versions, or revert the setting. |
+| `not enough disk space` | Nothing was changed. The message has the space that the new images need. Run `xraykeeper server free-space <server>`; if that is not enough, `xraykeeper doctor <server>` shows what takes the space. |
 | `old apps connect to it now` | Nothing was changed. See [old client apps](#old-client-apps). |
 | `no other server of the pool is available` | Nothing was changed. Bring another pool server back first. |
 | `was changed from another computer or workspace` | Nothing was changed. See [changes from an older copy](first-server.md#changes-from-an-older-copy). |
@@ -190,6 +213,11 @@ the command line and from XrayKeeper Desk:
 ```
 
 - `server settings` shows what differs from the defaults. A secret is only `set` or `not set`.
+- `TRAFFIC_ALLOWANCE_GB=1000` is the traffic that your provider gives the server for a month, and
+  `TRAFFIC_ALLOWANCE_DAY=5` the day on which that month starts (1 to 28, UTC). See [monitoring](monitoring.md#monthly-allowance-of-a-server).
+- `XRAY_ACCESS_LOG` must be a file in `/var/log/xraykeeper`, because Xray can write nowhere else since 2.4.0. If your server
+  has another path, the next deploy stops before it changes anything: run `server set-settings <server> XRAY_ACCESS_LOG=`,
+  then deploy again.
 - `NAME=` goes back to the default. A wrong name prints the list of names.
 - `set-settings` changes only the workspace; `deploy` changes the server.
 - A deploy uploads a saved Telegram token only when you changed this token, or to a new installation. A token that
@@ -331,6 +359,16 @@ In addition, each deploy copies the previous server files to `/opt/xraykeeper-ba
 These backups are on the same computer and the same server. For a lost computer keep a [copy of the
 workspace](workspace-copy.md) in another place.
 
+### An older version on a newer server
+
+From 2.4.0 on a server remembers the release that deployed it. An older version refuses to deploy it or to change its users (`SERVER_NEWER`), because that would take away what only the newer one knows. Update XrayKeeper on that computer. To go back on purpose, run `xraykeeper deploy <server> --allow-older-version`; `server restore` works without it. Versions before 2.4.0 do not check this.
+
+### Back to 2.3 or earlier
+
+A workspace with a [group](cli.md#groups) opens only in 2.4.0 or later, also after you remove the group. Go back only with a backup of the workspace from before the first one. Earlier versions give every server to everybody, so remove the people by hand where they should have no access.
+
+The first [traffic day or renewal](cli.md#user-lifecycle) closes the workspace in the same way, also after you turn it off. The agent of 2.3 knows no traffic day, so every limit counts the last 30 days again. Without groups, traffic days and renewals nothing stands in the way.
+
 ### Back to 2.2 or earlier
 
 A workspace in which `vless-xhttp-reality`, `vless-xhttp-tls` or `hysteria2` was turned on opens only in 2.3.0 or later, also after you turn the profile off. Go back only with a backup of the workspace from before that. Without these profiles nothing stands in the way.
@@ -449,6 +487,11 @@ Read the upstream release notes, add the entry to `CHANGELOG.md`, bump `VERSION`
 request. Release out of turn only for a security problem on a public port or a production fault. If
 an update fixes such a problem, add it to `internal/defaults/known_problems.go`, so that `update`
 and `doctor` name the servers that still run the affected version.
+
+Images are pinned as `tag@digest`. The digest names the list of platforms, so it fits amd64 and arm64.
+`check` reports a new build of the same tag as well, and `update` writes the new digest and adds the old
+image to `internal/defaults/earlier_images.go`. A release has `xraykeeper-sbom.cdx.json`, a CycloneDX list of
+the Go modules inside the programs and of the images.
 
 Rules for the pins:
 

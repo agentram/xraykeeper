@@ -31,7 +31,12 @@ func (a *App) newServerSettingsCmd() *cobra.Command {
 					a.warn(srv.Name, "%s", doubt)
 				}
 				settings.saved = values
-				fmt.Fprintf(a.output(), "read from the server; the next deploy or user change saves them in the workspace\n")
+				if a.result == nil {
+					fmt.Fprintf(a.output(), "read from the server; the next deploy or user change saves them in the workspace\n")
+				}
+			}
+			if a.show(settingsData(*srv, settings)) {
+				return nil
 			}
 			a.printSettings(*srv, settings)
 			if len(settings.pending) > 0 {
@@ -61,10 +66,10 @@ func (a *App) newServerSetSettingsCmd() *cobra.Command {
 				name, value, given := strings.Cut(arg, "=")
 				setting, ok := findSetting(name)
 				if !ok {
-					return fmt.Errorf("unknown setting %q; the names are: %s", name, settingNames())
+					return usagef("unknown setting %q; the names are: %s", name, settingNames())
 				}
 				if given && value != "" && setting.secret {
-					return fmt.Errorf("%s is a secret, and a command line is visible to others: set the variable %s, or %s_FILE with the path of a file, and pass only the name", setting.name, setting.name, setting.name)
+					return usagef("%s is a secret, and a command line is visible to others: set the variable %s, or %s_FILE with the path of a file, and pass only the name", setting.name, setting.name, setting.name)
 				}
 			}
 			return nil
@@ -141,7 +146,7 @@ func (a *App) newServerSetSettingsCmd() *cobra.Command {
 			}
 			for _, name := range tokens {
 				file := map[string]string{setBotToken: "telegram_bot_token", setAdminToken: "telegram_admin_token"}[name]
-				fmt.Fprintf(a.output(), "note: the server keeps its token until you delete /opt/xraykeeper/monitoring/secrets/%s there\n", file)
+				fmt.Fprintf(a.output(), "note: the server keeps its token until you delete /opt/xraykeeper/monitoring/secrets/%s there and deploy\n", file)
 			}
 			switch {
 			case changed == 0:

@@ -59,8 +59,13 @@ func main() {
 	metrics := newBotMetrics(reg)
 	var operator serviceOperator
 	if strings.TrimSpace(adminToken) != "" {
-		operator = newDockerServiceOperator("/var/run/docker.sock")
-		logger.Info("telegram admin actions enabled")
+		const socket = "/var/run/docker.sock"
+		if _, err := os.Stat(socket); err == nil {
+			operator = newDockerServiceOperator(socket)
+			logger.Info("telegram admin actions enabled")
+		} else {
+			logger.Warn("telegram admin actions disabled; the container was made without access to Docker")
+		}
 	} else {
 		logger.Info("telegram admin actions disabled; admin token is empty")
 	}

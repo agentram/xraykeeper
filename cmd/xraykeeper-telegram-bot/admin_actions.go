@@ -15,10 +15,10 @@ func (b *bot) adminActionsEnabled() bool {
 
 func (b *bot) adminDisabledReason() string {
 	if strings.TrimSpace(b.adminToken) == "" {
-		return "Admin actions are disabled: configure XRAYKEEPER_TELEGRAM_ADMIN_TOKEN."
+		return "Admin actions are disabled: they need an admin token, and the bot has no access to Docker without it. Save TELEGRAM_ADMIN_TOKEN with `xraykeeper server set-settings` and deploy the server."
 	}
 	if b.operator == nil {
-		return "Admin actions are disabled: Docker control socket is unavailable."
+		return "Admin actions are disabled: the bot has an admin token, but no access to Docker. Run `xraykeeper server monitor up` for this server."
 	}
 	return "Admin actions are disabled."
 }

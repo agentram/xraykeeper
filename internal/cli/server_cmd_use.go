@@ -9,11 +9,13 @@ import (
 
 	"xraykeeper/internal/doctor"
 	"xraykeeper/internal/model"
+	"xraykeeper/internal/roster"
 )
 
 // newServerDisableCmd builds `server disable`, which takes a server out of use locally.
 func (a *App) newServerDisableCmd() *cobra.Command {
-	return &cobra.Command{
+	var allow bool
+	cmd := &cobra.Command{
 		Use:   "disable <server>",
 		Short: "Take a server out of use without contacting it",
 		Args:  cobra.ExactArgs(1),
@@ -32,13 +34,21 @@ func (a *App) newServerDisableCmd() *cobra.Command {
 			if len(deps.Proxies) > 0 {
 				return fmt.Errorf("server %s is a backend of HA proxy %s; detach it first with `xraykeeper server backend detach`", srv.Name, strings.Join(deps.Proxies, ", "))
 			}
+			plan, err := a.planServerAccess(func(s *roster.State) { s.ServerOut(srv.ID) })
+			if err != nil {
+				return err
+			}
+			a.sayAccess(plan.preview())
+			if len(plan.withoutServer) > 0 && !allow {
+				return withoutServerError(plan.withoutServer)
+			}
 			if a.dryRun {
 				fmt.Fprintf(a.output(), "dry-run: would take server %s out of use\n", srv.Name)
 				a.dryRunSummary()
 				return nil
 			}
-			srv.Enabled = false
-			if err := a.store.UpdateServer(a.ctx, srv); err != nil {
+			plan.changes.DisableServer = srv.ID
+			if err := a.store.SaveUserChanges(a.ctx, plan.changes); err != nil {
 				return err
 			}
 			fmt.Fprintf(a.output(), "server %s is out of use: user changes and subscriptions skip it\n", srv.Name)
@@ -46,6 +56,8 @@ func (a *App) newServerDisableCmd() *cobra.Command {
 			return nil
 		},
 	}
+	allowNoServerFlag(cmd, &allow)
+	return cmd
 }
 
 // newServerEnableCmd builds `server enable`, which takes a server back into use.
@@ -66,9 +78,12 @@ func (a *App) newServerEnableCmd() *cobra.Command {
 			switch a.extraUsers {
 			case "", extraUsersKeep, extraUsersRemove:
 			default:
-				return fmt.Errorf("--extra-users must be %s or %s", extraUsersKeep, extraUsersRemove)
+				return usagef("--extra-users must be %s or %s", extraUsersKeep, extraUsersRemove)
 			}
-			removed, err := a.takeServerIntoUse(*srv)
+			if a.dryRun {
+				a.sayAccess(a.deployedAccess(*srv, true).preview())
+			}
+			removed, outside, err := a.takeServerIntoUse(*srv)
 			if err != nil {
 				return err
 			}
@@ -79,6 +94,9 @@ func (a *App) newServerEnableCmd() *cobra.Command {
 			}
 			if len(removed) > 0 {
 				fmt.Fprintf(a.output(), "users deleted, because no other server in use has them: %s\n", strings.Join(removed, ", "))
+			}
+			if len(outside) > 0 {
+				fmt.Fprintf(a.output(), "users taken off the server, because their groups do not have it: %s\n", nameList(outside, len(outside)))
 			}
 			if a.dryRun {
 				a.dryRunSummary()
@@ -107,19 +125,33 @@ func (a *App) checkUserLists() (doctor.Check, bool) {
 		return doctor.Check{}, false
 	}
 	servers = slices.DeleteFunc(servers, func(srv model.Server) bool { return srv.LastDeployAt == nil })
+	access, err := a.store.Access(a.ctx)
+	if err != nil {
+		return doctor.Check{}, false
+	}
 	on := map[string][]string{}
+	var details []string
 	for _, srv := range servers {
 		users, err := a.store.ListUsers(a.ctx, srv.ID)
 		if err != nil {
 			return doctor.Check{}, false
 		}
 		for _, u := range users {
+			if !access.Allows(u.Username, srv.ID) {
+				details = append(details, fmt.Sprintf("%s: on %s, which no group of this user has; a deploy takes the user off", u.Username, srv.Name))
+				continue
+			}
 			on[u.Username] = append(on[u.Username], srv.Name)
 		}
 	}
-	var details []string
 	for name, has := range on {
-		if len(has) < len(servers) {
+		wanted := 0
+		for _, srv := range servers {
+			if access.Allows(name, srv.ID) {
+				wanted++
+			}
+		}
+		if len(has) < wanted {
 			details = append(details, fmt.Sprintf("%s: only on %s", name, strings.Join(has, ", ")))
 		}
 	}

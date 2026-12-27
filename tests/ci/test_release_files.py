@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 import package_release  # noqa: E402
 import release_notes  # noqa: E402
+import sbom  # noqa: E402
 import third_party_notices  # noqa: E402
 
 CHANGELOG = """# Changelog
@@ -61,6 +62,33 @@ class ReleaseNotesTest(unittest.TestCase):
     def test_the_real_changelog(self):
         version = (ROOT / "VERSION").read_text().strip()
         self.assertIn("\n- ", release_notes.notes((ROOT / "CHANGELOG.md").read_text(), version))
+
+
+class SBOMTest(unittest.TestCase):
+    INFO = ("xraykeeper: go1.27.4\n\tpath\txraykeeper/cmd/xraykeeper\n\tmod\txraykeeper\t(devel)\t\n"
+            "\tdep\texample.org/a\tv1.0.0\th1:x=\n\tdep\texample.org/b\tv1.0.0\n\t=>\texample.org/fork\tv1.1.0\th1:y=\n"
+            "\tbuild\tGOOS=linux\n")
+
+    def test_modules_of_a_program(self):
+        self.assertEqual(sbom.modules(self.INFO), {("stdlib", "1.27.4"), ("example.org/a", "v1.0.0"), ("example.org/fork", "v1.1.0")})
+
+    def test_every_default_image_is_listed_with_its_digest(self):
+        source = sbom.IMAGES.read_text()
+        images = sbom.images(source)
+        # One per default: Xray, HAProxy, nginx, Alpine and the five of monitoring.
+        self.assertEqual(len(images), 9)
+        self.assertEqual({digest for _, _, digest in images}, set(re.findall(r"sha256:[0-9a-f]{64}", source)))
+
+    def test_the_list_is_reproducible_and_offered(self):
+        first, second = (sbom.document("2.4.0", {("example.org/a", "v1.0.0"), ("stdlib", "1.27.4")},
+                                       {("nginx", "1", "sha256:" + "a" * 64)}) for _ in range(2))
+        self.assertEqual(first, second)
+        self.assertEqual([part["purl"] for part in first["components"]], [
+            "pkg:golang/example.org/a@v1.0.0", "pkg:golang/stdlib@1.27.4",
+            "pkg:oci/nginx@sha256%3A" + "a" * 64 + "?repository_url=docker.io%2Flibrary%2Fnginx&tag=1"])
+        self.assertIn(f"`{package_release.SBOM}`", release_notes.notes(CHANGELOG, "2.1.0"))
+        # The release workflow publishes dist/xraykeeper-* and checksums.txt.
+        self.assertTrue(package_release.SBOM.startswith("xraykeeper-"))
 
 
 class LinuxPackageTest(unittest.TestCase):

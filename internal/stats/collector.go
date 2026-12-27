@@ -25,6 +25,7 @@ type Observer interface {
 type xrayStatsClient interface {
 	Close() error
 	QueryStats(ctx context.Context, namePrefix string, reset bool) (map[string]int64, error)
+	Uptime(ctx context.Context) (time.Duration, error)
 }
 
 var newXrayStatsClient = func(ctx context.Context, apiAddr string) (xrayStatsClient, error) {
@@ -48,9 +49,15 @@ type Collector struct {
 	Observer        Observer
 	Quota           *QuotaEnforcer
 	Expiry          *ExpiryEnforcer
+	Allowance       *AllowanceWatcher
 
 	mu sync.Mutex
+	// hourlyCleaned is the hour in which no old hourly rows were left.
+	hourlyCleaned time.Time
 }
+
+// hourlyCleanupBudget is the time that one collection spends on old rows.
+const hourlyCleanupBudget = 200 * time.Millisecond
 
 // Run collects stats on a ticker until ctx is canceled, performing one collection immediately on start.
 func (c *Collector) Run(ctx context.Context) error {
@@ -121,13 +128,30 @@ func (c *Collector) CollectOnce(ctx context.Context) error {
 	now := time.Now().UTC()
 	c.logger().Debug("stats collected", "users", len(users), "timestamp", now.Format(time.RFC3339))
 
+	var since time.Time
+	if last, ok, err := c.Store.GetMeta(ctx, "last_collect_at"); err != nil {
+		retErr = err
+		return retErr
+	} else if ok {
+		// A time that cannot be read is no reason to lose traffic: all of it counts now.
+		since, _ = time.Parse(time.RFC3339, last)
+	}
+	var started time.Time
+	if !since.IsZero() && !since.Truncate(24*time.Hour).Equal(now.Truncate(24*time.Hour)) {
+		// Only traffic of more than one day has to know when its counters began.
+		if uptime, err := api.Uptime(ctx); err != nil {
+			c.logger().Warn("start of Xray not known", "error", err)
+		} else {
+			started = now.Add(-uptime)
+		}
+	}
 	for _, u := range users {
-		upDelta, err := c.consumeCounter(ctx, "user>>>"+u.Email+">>>traffic>>>uplink", u.Email, u.Uplink, true, now)
+		upDelta, err := c.consumeCounter(ctx, "user>>>"+u.Email+">>>traffic>>>uplink", u.Email, u.Uplink, true, since, started, now)
 		if err != nil {
 			retErr = err
 			return retErr
 		}
-		downDelta, err := c.consumeCounter(ctx, "user>>>"+u.Email+">>>traffic>>>downlink", u.Email, u.Downlink, false, now)
+		downDelta, err := c.consumeCounter(ctx, "user>>>"+u.Email+">>>traffic>>>downlink", u.Email, u.Downlink, false, since, started, now)
 		if err != nil {
 			retErr = err
 			return retErr
@@ -147,12 +171,25 @@ func (c *Collector) CollectOnce(ctx context.Context) error {
 	if err := c.Store.CleanupProfileConnections(ctx, now, 0); err != nil {
 		c.logger().Warn("old per-profile connection data not removed", "error", err)
 	}
+	if hour := now.Truncate(time.Hour); !hour.Equal(c.hourlyCleaned) {
+		done, err := c.Store.CleanupHourlyTraffic(ctx, now, hourlyCleanupBudget)
+		if err != nil {
+			c.logger().Warn("old hourly traffic not removed", "error", err)
+		}
+		if done {
+			c.hourlyCleaned = hour
+		}
+	}
 	if err := c.Store.SetMeta(ctx, "last_collect_at", now.Format(time.RFC3339)); err != nil {
 		if c.Observer != nil {
 			c.Observer.OnDBWriteError("set_meta_last_collect_at")
 		}
 		retErr = err
 		return retErr
+	}
+	// A warning never stops the enforcement.
+	if err := c.Allowance.Check(ctx, now); err != nil {
+		c.logger().Warn("traffic allowance not checked", "error", err)
 	}
 	if c.Quota != nil {
 		if err := c.Quota.Enforce(ctx, now); err != nil {
@@ -170,7 +207,8 @@ func (c *Collector) CollectOnce(ctx context.Context) error {
 }
 
 // consumeCounter computes the delta against the stored counter, persisting both atomically, and returns the delta.
-func (c *Collector) consumeCounter(ctx context.Context, counterKey, email string, current int64, uplink bool, now time.Time) (int64, error) {
+// since is the last complete collection and started the start of Xray; both are zero when they are not known.
+func (c *Collector) consumeCounter(ctx context.Context, counterKey, email string, current int64, uplink bool, since, started, now time.Time) (int64, error) {
 	prev, ok, err := c.Store.GetCounter(ctx, counterKey)
 	if err != nil {
 		if c.Observer != nil {
@@ -193,6 +231,16 @@ func (c *Collector) consumeCounter(ctx context.Context, counterKey, email string
 			return 0, err
 		}
 	}
+	// A collection that failed halfway has read this counter later than the last complete one.
+	if ok && prev.UpdatedAt.After(since) {
+		since = prev.UpdatedAt
+	}
+	switch {
+	case !since.IsZero() && started.After(since):
+		since = started
+	case reset:
+		since = time.Time{} // some time after the reading before, so all of it counts now
+	}
 	var upDelta, downDelta int64
 	if uplink {
 		upDelta = delta
@@ -202,7 +250,7 @@ func (c *Collector) consumeCounter(ctx context.Context, counterKey, email string
 	// Persist the delta and advance the source counter atomically. Splitting these into two
 	// writes risks double-counting: a failure (or crash) after the delta commit but before the
 	// counter advance would replay the same delta on the next collection.
-	if err := c.Store.AddDeltaAndAdvanceCounter(ctx, email, upDelta, downDelta, now, counterKey, current); err != nil {
+	if err := c.Store.AddDeltaAndAdvanceCounter(ctx, email, upDelta, downDelta, since, now, counterKey, current); err != nil {
 		if c.Observer != nil {
 			c.Observer.OnDBWriteError("add_delta")
 		}

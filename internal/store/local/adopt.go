@@ -47,6 +47,11 @@ func (s *Store) SaveAdopted(ctx context.Context, adopted Adopted) error {
 	if err := s.markProfiles(ctx, adopted.Server); err != nil {
 		return err
 	}
+	for _, u := range adopted.Users {
+		if err := s.markLimits(ctx, *u); err != nil {
+			return err
+		}
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err

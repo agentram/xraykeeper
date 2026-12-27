@@ -61,7 +61,7 @@ def notes(changelog, version, files=True):
         text += "\n".join(f"| {system} | [{name}]({REPO}/releases/download/{version}/{name}) |" for system, name in FILES + PACKAGES)
         text += (f"\n\nUnpack the archive or install the package and run `xraykeeper version`. [Quick start]({REPO}#quick-start) · "
                  f"[Update your servers]({REPO}/blob/{version}/docs/upgrades.md). `checksums.txt` has the SHA-256 "
-                 "of every file. The programs are not signed by Apple or Microsoft.")
+                 "of every file, and `xraykeeper-sbom.cdx.json` lists the parts of the programs and the images (CycloneDX). The programs are not signed by Apple or Microsoft.")
     return absolute(text, version) + "\n"
 
 

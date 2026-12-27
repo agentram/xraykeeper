@@ -32,6 +32,7 @@ func (a *App) serverCmd() *cobra.Command {
 		a.newServerStatusCmd(),
 		a.newServerBackupCmd(),
 		a.newServerRestoreCmd(),
+		a.newServerFreeSpaceCmd(),
 		a.newServerLogsCmd(),
 		a.newServerMonitorCmd(),
 		a.newServerDisableCmd(),

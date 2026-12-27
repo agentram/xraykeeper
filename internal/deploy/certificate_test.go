@@ -39,7 +39,7 @@ func TestCertificateServices(t *testing.T) {
 			const watched = `"--cert-file", "/etc/xraykeeper-certs/fullchain.pem"`
 			managed := compose(model.TransportProfileTLSSelfSNIWeb, true, "")
 			for _, want := range []string{
-				"container_name: " + CertificateContainer, "network_mode: host", `user: "0:65532"`, "read_only: true", "- NET_BIND_SERVICE",
+				"container_name: " + CertificateContainer, "network_mode: host", `user: "0:65532"`, "- NET_BIND_SERVICE",
 				"${XRAYKEEPER_TLS_SELFSNI_CERT_DIR:-/opt/xraykeeper/certs}:/srv/certs\n", watched,
 				"${XRAYKEEPER_TLS_SELFSNI_CERT_DIR:-/opt/xraykeeper/certs}:/etc/xraykeeper-certs:ro\n",
 			} {

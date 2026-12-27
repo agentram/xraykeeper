@@ -226,7 +226,7 @@ Deploying the backend before the proxy makes the backend relay identity live bef
 ./xraykeeper server monitor status <proxy>
 ```
 
-If a fresh host hits public registry pull limits, preload the monitoring images from another xraykeeper host or redeploy with explicit image overrides before starting monitoring.
+If a fresh host hits public registry pull limits, set the images of a mirror first; see [monitoring](monitoring.md#start-and-check).
 The HA design does not require Docker Hub specifically; it only requires that the configured image references are reachable on the proxy host.
 
 7. Verify:
@@ -245,6 +245,8 @@ The HA design does not require Docker Hub specifically; it only requires that th
 ./xraykeeper server ha-apply <proxy>
 ./xraykeeper doctor <proxy>
 ```
+
+   All servers of the pool have the same people. If the workspace has [groups](cli.md#groups), `attach` and `detach` can give or take access, and they show it first; `--dry-run` only shows it.
 
 9. Pilot proxy links with a small user set.
 

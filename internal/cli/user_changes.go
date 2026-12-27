@@ -1,10 +1,12 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -13,6 +15,8 @@ import (
 	"xraykeeper/internal/errtext"
 	"xraykeeper/internal/model"
 	"xraykeeper/internal/operations"
+	"xraykeeper/internal/operations/api"
+	"xraykeeper/internal/roster"
 	"xraykeeper/internal/stats"
 	"xraykeeper/internal/store/local"
 	"xraykeeper/internal/telegrambot"
@@ -23,25 +27,65 @@ import (
 // then applies everything that waits for it, so a server that was down catches up with the
 // same command, with the next change or with a deploy, and nobody returns from it.
 
-// userChange is one change of a user that applies to every enabled server.
+// userChange is one change of people that applies to every server that they may use.
 type userChange struct {
-	action   string // name of the user command
-	username string
-	user     model.User // the new user of "add"
-	expiry   *time.Time
-	quota    *int64
-	enforce  bool // of "quota-set"
+	action string // name of the user command
+	people []changedPerson
+	// many is set for the operations on a list of people. They find every problem before they change
+	// anything, and say less about each person.
+	many bool
+	// found are the problems that the list alone shows.
+	found   *roster.Problems
+	expiry  *time.Time
+	quota   *int64
+	enforce bool // of "quota-set"
+	day     int  // of "quota-period"
+	// renew makes the end date move on by this period.
+	renew *model.Period
+	// allowNoServer lets a new person have no server at all.
+	allowNoServer bool
 	// skipMissing leaves out servers without the user, as disabling a subscription does.
 	skipMissing bool
 }
 
+type changedPerson struct {
+	username string
+	user     model.User // the new user of "add"
+	groups   []string   // that "add" puts the person in
+	expiry   *time.Time // an own end date, instead of the one of the change
+	row      roster.Row // where the person is in a list
+}
+
+func (c userChange) changesQuota() bool { return c.action == "quota-set" || c.action == "quota-period" }
+
+// onePerson is the list for a change of a single user.
+func onePerson(username string) []changedPerson { return []changedPerson{{username: username}} }
+
+func (c userChange) names() []string {
+	names := make([]string, len(c.people))
+	for i, p := range c.people {
+		names[i] = p.username
+	}
+	return names
+}
+
 // apply returns u as the change wants it.
-func (c userChange) apply(u model.User, now time.Time) model.User {
+func (c userChange) apply(person changedPerson, u model.User, now time.Time) model.User {
 	switch c.action {
 	case "enable", "disable":
 		u.Enabled = c.action == "enable"
 	case "expiry-set", "expiry-clear":
-		u, _ = userAfterExpiryUpdate(u, c.expiry, now)
+		end := cmp.Or(person.expiry, c.expiry)
+		u.Renewal = ""
+		if c.renew != nil && end != nil {
+			u.Renewal = model.NewRenewal(*c.renew, *end)
+			if next, err := u.Renewal.End(now); err == nil {
+				end = &next
+			}
+		}
+		u, _ = userAfterExpiryUpdate(u, end, now)
+	case "quota-period":
+		u.QuotaDay = c.day
 	case "quota-set":
 		u.QuotaEnabled, u.TrafficLimitByte = c.enforce, cloneInt64Ptr(c.quota)
 		if !u.QuotaEnabled {
@@ -49,6 +93,11 @@ func (c userChange) apply(u model.User, now time.Time) model.User {
 		}
 	}
 	return u
+}
+
+// turnsOn reports that a new end date also enables a person whom somebody disabled.
+func (c userChange) turnsOn(before, after model.User) bool {
+	return (c.action == "expiry-set" || c.action == "expiry-clear") && !before.Enabled && after.Enabled
 }
 
 // repairs lists the fields that may differ between servers before the change, because it sets
@@ -60,7 +109,7 @@ func (c userChange) repairs(field string) bool {
 	case "enable", "disable":
 		return field == "enabled"
 	case "expiry-set", "expiry-clear":
-		return field == "expiry_date" || field == "enabled" && (c.expiry == nil || c.expiry.After(time.Now()))
+		return field == "expiry_date" || field == "renewal" || field == "enabled" && (c.expiry == nil || c.expiry.After(time.Now()))
 	}
 	return false
 }
@@ -68,24 +117,32 @@ func (c userChange) repairs(field string) bool {
 // runUserChange previews, saves or applies a change, depending on how the command runs. The
 // operation coordinator saves it once for all servers and then applies it server by server.
 func (a *App) runUserChange(change userChange) error {
-	targets, err := a.userChangeTargets(change)
-	if err != nil {
-		return err
-	}
-	if a.operationTarget == 0 {
-		changes, err := a.planUserChange(change, targets)
+	var targets []model.Server
+	if a.operationTarget != 0 {
+		srv, err := a.store.GetServerByID(a.ctx, a.operationTarget)
 		if err != nil {
 			return err
 		}
-		if a.dryRun {
-			return a.previewUserChange(change, targets, changes)
+		targets = []model.Server{*srv}
+	} else {
+		plan, err := a.planUserChange(change)
+		if err != nil {
+			return err
 		}
-		if err := a.saveUserChanges(changes); err != nil {
+		if a.planning != nil {
+			*a.planning = plan
+			return nil
+		}
+		if a.dryRun {
+			return a.previewUserChange(change, plan)
+		}
+		if err := a.saveUserChanges(plan.changes); err != nil {
 			return err
 		}
 		if a.savingUserChange {
 			return nil
 		}
+		targets = plan.targets
 	}
 	for _, srv := range targets {
 		err := a.applyPendingUsers(srv)
@@ -100,56 +157,302 @@ func (a *App) runUserChange(change userChange) error {
 			}
 		}
 	}
-	where := ""
-	if len(targets) > 1 {
-		where = fmt.Sprintf(" on %d servers", len(targets))
-	}
-	switch change.action {
-	case "add":
-		fmt.Fprintf(a.output(), "user added%s: %s\n", where, change.username)
-	case "rm":
-		fmt.Fprintf(a.output(), "user removed%s\n", where)
-	case "enable", "disable":
-		fmt.Fprintf(a.output(), "user %s %sd%s\n", change.username, change.action, where)
-	case "expiry-set":
-		fmt.Fprintf(a.output(), "expiry updated for user %s%s\n", change.username, where)
-	case "expiry-clear":
-		fmt.Fprintf(a.output(), "expiry cleared for user %s%s\n", change.username, where)
-	case "quota-set":
-		fmt.Fprintf(a.output(), "quota updated for user %s%s\n", change.username, where)
-	}
+	a.printUserChange(change, len(targets))
 	return nil
 }
 
-func (a *App) userChangeTargets(change userChange) ([]model.Server, error) {
-	if len(a.changeTargets) == 0 {
-		return a.resolveChangeServers(change.username, change.repairs)
+func (a *App) printUserChange(change userChange, servers int) {
+	if change.many {
+		return // the operation says it once for all servers
 	}
-	targets := make([]model.Server, 0, len(a.changeTargets))
+	where := ""
+	if servers > 1 {
+		where = fmt.Sprintf(" on %d servers", servers)
+	}
+	username := change.people[0].username
+	switch change.action {
+	case "add":
+		fmt.Fprintf(a.output(), "user added%s: %s\n", where, username)
+	case "rm":
+		fmt.Fprintf(a.output(), "user removed%s\n", where)
+	case "enable", "disable":
+		fmt.Fprintf(a.output(), "user %s %sd%s\n", username, change.action, where)
+	case "expiry-set":
+		fmt.Fprintf(a.output(), "expiry updated for user %s%s\n", username, where)
+	case "expiry-clear":
+		fmt.Fprintf(a.output(), "expiry cleared for user %s%s\n", username, where)
+	case "quota-set":
+		fmt.Fprintf(a.output(), "quota updated for user %s%s\n", username, where)
+	}
+}
+
+// changePlan is what a change writes to local state, and the servers that it changes.
+type changePlan struct {
+	changes local.UserChanges
+	targets []model.Server
+	// gains and losses say who gets and who loses which server; withoutServer has no server in use
+	// after the change.
+	gains, losses []serverPeople
+	withoutServer []string
+	// notes are for the operator to read before the change.
+	notes []operations.AccessNote
+	// turnedOn were disabled and get access again by a new end date. again are the servers that wait
+	// for a change that the workspace has already.
+	turnedOn []string
+	again    map[int64]bool
+	// off and on are the people of a server whose access ends or starts without a record coming or going.
+	off, on map[int64][]string
+}
+
+type serverPeople struct {
+	server model.Server
+	people []string
+}
+
+func (a *App) userChangeServers(change userChange) ([]model.Server, error) {
+	if len(a.changeTargets) == 0 {
+		return a.resolveChangeServers(change.names(), change.repairs)
+	}
+	servers := make([]model.Server, 0, len(a.changeTargets))
 	for _, id := range a.changeTargets {
 		srv, err := a.store.GetServerByID(a.ctx, id)
 		if err != nil {
 			return nil, err
 		}
-		targets = append(targets, *srv)
+		servers = append(servers, *srv)
 	}
-	return targets, nil
+	return servers, nil
 }
 
-// planUserChange compares the change with the local state of the targets. It changes nothing.
-func (a *App) planUserChange(change userChange, targets []model.Server) (local.UserChanges, error) {
-	var changes local.UserChanges
+// planUserChange compares the change with the local state. It changes nothing.
+func (a *App) planUserChange(change userChange) (changePlan, error) {
+	var plan changePlan
+	servers, err := a.userChangeServers(change)
+	if err != nil {
+		return plan, err
+	}
+	state, err := a.accessState()
+	if err != nil {
+		return plan, err
+	}
+	before := state.Groups
+	found := change.found
+	if found == nil {
+		found = &roster.Problems{}
+	}
+	joins := map[string][]string{}
+	var groups []string
+	for _, person := range change.people {
+		for _, name := range person.groups {
+			if joins[name] == nil {
+				groups = append(groups, name)
+			}
+			joins[name] = append(joins[name], person.username)
+		}
+	}
+	for _, name := range groups {
+		if err := state.Join([]string{name}, joins[name]); err != nil {
+			if !change.many {
+				return plan, err
+			}
+			found.Add(roster.Row{}, errorDetail(err))
+		}
+	}
+	// A repeated or resumed change finds the people in their groups.
+	if !reflect.DeepEqual(before, state.Groups) {
+		plan.changes.Groups, plan.changes.SetGroups = state.Groups, true
+	}
+	if change.day > 0 {
+		if err := a.refuseOldMonth(servers); err != nil {
+			return plan, err
+		}
+	}
+	access := state.Access()
+	rows := map[int64]map[string]*model.User{}
+	for _, srv := range servers {
+		if rows[srv.ID], err = a.usersByName(srv.ID); err != nil {
+			return plan, err
+		}
+	}
+	without, err := a.store.ListPeopleWithoutServer(a.ctx)
+	if err != nil {
+		return plan, err
+	}
+	pending, err := a.store.ListPendingUserChanges(a.ctx, 0)
+	if err != nil {
+		return plan, err
+	}
+	waits := map[string]map[int64]bool{}
+	for _, p := range pending {
+		if waits[p.Username] == nil {
+			waits[p.Username] = map[int64]bool{}
+		}
+		waits[p.Username][p.ServerID] = true
+	}
+	used := map[int64]bool{}
+	for _, person := range change.people {
+		var targets []model.Server
+		for _, srv := range servers {
+			// A removal also goes where the person had access before a change of the groups.
+			if access.Allows(person.username, srv.ID) || change.skipMissing || change.action == "rm" && (rows[srv.ID][person.username] != nil || waits[person.username][srv.ID]) {
+				targets = append(targets, srv)
+				used[srv.ID] = true
+			}
+		}
+		var parked *model.User
+		if i := slices.IndexFunc(without, func(u model.User) bool { return u.Username == person.username }); i >= 0 {
+			parked = &without[i]
+		}
+		if err := a.planPerson(change, person, targets, rows, waits[person.username], parked, &plan); err != nil {
+			if !change.many {
+				return plan, err
+			}
+			found.Add(person.row, errorDetail(err))
+		}
+	}
+	if err := found.Err(); err != nil {
+		return plan, err
+	}
+	if len(plan.withoutServer) > 0 && !change.allowNoServer {
+		return plan, withoutServerError(plan.withoutServer)
+	}
+	if change.action == "rm" {
+		if err := a.removeFromDisabledServers(change.names(), &plan.changes); err != nil {
+			return plan, err
+		}
+		for _, name := range change.names() {
+			if len(access.GroupsOf(name)) > 0 || slices.ContainsFunc(without, func(u model.User) bool { return u.Username == name }) {
+				plan.changes.Forget = append(plan.changes.Forget, name)
+			}
+		}
+	}
+	for _, srv := range servers {
+		if used[srv.ID] {
+			plan.targets = append(plan.targets, srv)
+		}
+	}
+	if change.many {
+		plan.count(change, servers)
+	}
+	plan.noteEffects(servers)
+	if change.day > 0 || change.renew != nil {
+		closes, err := a.store.GroupsCloseToOlder(a.ctx)
+		if err != nil {
+			return plan, err
+		}
+		if closes {
+			plan.notes = append(plan.notes, operations.AccessNote{Code: api.NoteWorkspaceRelease, Release: model.LimitsRelease,
+				Text: fmt.Sprintf("From now on this workspace opens only in XrayKeeper %[1]s or later. The command line and XrayKeeper Desk before %[1]s refuse it, so update them on every computer that uses it.", model.LimitsRelease)})
+		}
+	}
+	return plan, nil
+}
+
+// count sums up a change of several people for the preview.
+func (p *changePlan) count(change userChange, servers []model.Server) {
+	added, removed, changed := map[int64][]string{}, map[int64][]string{}, map[string]bool{}
+	for _, u := range p.changes.Add {
+		added[u.ServerID] = append(added[u.ServerID], u.Username)
+	}
+	for _, u := range p.changes.Delete {
+		removed[u.ServerID] = append(removed[u.ServerID], u.Username)
+	}
+	for _, u := range p.changes.Update {
+		changed[u.Username] = true
+	}
+	for _, u := range p.changes.WithoutServer {
+		changed[u.Username] = true
+	}
+	for _, srv := range servers {
+		added[srv.ID] = append(added[srv.ID], p.on[srv.ID]...)
+		removed[srv.ID] = append(removed[srv.ID], p.off[srv.ID]...)
+		if users := added[srv.ID]; len(users) > 0 {
+			p.gains = append(p.gains, serverPeople{srv, users})
+		}
+		if users := removed[srv.ID]; len(users) > 0 {
+			p.losses = append(p.losses, serverPeople{srv, users})
+		}
+	}
+	if change.action != "add" && change.action != "rm" {
+		total, changes := len(change.people), len(changed)
+		p.notes = append(p.notes, operations.AccessNote{Code: api.NotePeopleCount, Total: &total, Changed: &changes, Text: fmt.Sprintf("%s in the list, and %d of them change", counted(total, "user"), changes)})
+	}
+}
+
+// switched remembers a person whose access on a server ends or starts while the record stays.
+func (p *changePlan) switched(server int64, before, after model.User) {
+	was, is := effectiveUserEnabled(before), effectiveUserEnabled(after)
+	if was == is {
+		return
+	}
+	if p.on == nil {
+		p.on, p.off = map[int64][]string{}, map[int64][]string{}
+	}
+	if is {
+		p.on[server] = append(p.on[server], after.Username)
+	} else {
+		p.off[server] = append(p.off[server], after.Username)
+	}
+}
+
+// waitsFor remembers a server that gets a change again.
+func (p *changePlan) waitsFor(server int64) {
+	if p.again == nil {
+		p.again = map[int64]bool{}
+	}
+	p.again[server] = true
+}
+
+// noteEffects says what the operator does not expect from the command itself.
+func (p *changePlan) noteEffects(servers []model.Server) {
+	if n := len(p.turnedOn); n > 0 {
+		people := p.turnedOn[:min(n, accessPreviewNames)]
+		p.notes = append(p.notes, operations.AccessNote{Code: api.NoteAccessTurnedOn, People: people, PeopleTotal: n,
+			Text: "disabled now, and the new end date turns the access on again: " + nameList(people, n)})
+	}
+	p.noteWaiting(servers)
+}
+
+func (p *changePlan) noteWaiting(servers []model.Server) {
+	var names []string
+	for _, srv := range servers {
+		if p.again[srv.ID] {
+			names = append(names, srv.Name)
+		}
+	}
+	if len(names) > 0 {
+		p.notes = append(p.notes, operations.AccessNote{Code: api.NoteServerWaits, Servers: names,
+			Text: "saved already, but still waiting on these servers, which get it now: " + strings.Join(names, ", ")})
+	}
+}
+
+func (a *App) usersByName(serverID int64) (map[string]*model.User, error) {
+	users, err := a.store.ListUsers(a.ctx, serverID)
+	if err != nil {
+		return nil, err
+	}
+	byName := make(map[string]*model.User, len(users))
+	for i := range users {
+		byName[users[i].Username] = &users[i]
+	}
+	return byName, nil
+}
+
+// planPerson adds the change of one person to the plan. parked is the record of a person whom no server
+// in use has.
+func (a *App) planPerson(change userChange, person changedPerson, targets []model.Server, users map[int64]map[string]*model.User, waits map[int64]bool, parked *model.User, plan *changePlan) error {
+	changes := &plan.changes
 	rows := make([]*model.User, len(targets))
-	var on, missing []string
+	var on, missing, waiting []string
 	var identities []model.User
 	for i, srv := range targets {
-		u, err := a.store.GetUser(a.ctx, srv.ID, change.username)
-		if isNotFoundErr(err) {
+		if waits[srv.ID] {
+			waiting = append(waiting, srv.Name)
+		}
+		u := users[srv.ID][person.username]
+		if u == nil {
 			missing = append(missing, srv.Name)
 			continue
-		}
-		if err != nil {
-			return changes, err
 		}
 		rows[i] = u
 		on = append(on, srv.Name)
@@ -157,73 +460,107 @@ func (a *App) planUserChange(change userChange, targets []model.Server) (local.U
 			identities = append(identities, *u)
 		}
 	}
-	waiting, err := a.serversWaitingFor(change.username, targets)
-	if err != nil {
-		return changes, err
-	}
 	if !a.resumingChange && !change.skipMissing {
-		if err := assignmentConflict(change.action, change.username, on, missing, waiting); err != nil {
-			return changes, err
+		if err := assignmentConflict(change.action, person.username, on, missing, waiting, parked != nil); err != nil {
+			return err
 		}
 	}
 	now := time.Now().UTC()
+	// The end of a subscription asks about every server, so there can be targets that do not have the person.
+	recorded := parked != nil && len(on) == 0 && change.action != "add" && change.action != "rm"
+	if len(targets) == 0 || recorded {
+		switch change.action {
+		case "add":
+			if parked == nil {
+				add := person.user
+				add.ServerID = 1 // the check asks for a number, and there is no server
+				if err := add.Validate(); err != nil {
+					return err
+				}
+				changes.WithoutServer = append(changes.WithoutServer, person.user)
+				plan.withoutServer = append(plan.withoutServer, person.username)
+			}
+		case "rm":
+		default:
+			if recorded {
+				after := change.apply(person, *parked, now)
+				if change.turnsOn(*parked, after) {
+					plan.turnedOn = append(plan.turnedOn, person.username)
+				}
+				if !sameUser(*parked, after) {
+					changes.WithoutServer = append(changes.WithoutServer, after)
+				}
+			}
+		}
+		return nil
+	}
+	updates := len(changes.Update)
+	turnedOn := false
+	again := func(srv model.Server) {
+		if waits[srv.ID] && !a.resumingChange {
+			plan.waitsFor(srv.ID)
+		}
+	}
 	unchanged := map[int]model.Server{}
 	pending := func(srv model.Server, u model.User, access bool) {
-		changes.Pending = append(changes.Pending, local.PendingUserChange{ServerID: srv.ID, Username: u.Username, UUID: u.UUID, Email: u.Email, Access: access, Quota: change.action == "quota-set"})
+		changes.Pending = append(changes.Pending, local.PendingUserChange{ServerID: srv.ID, Username: u.Username, UUID: u.UUID, Email: u.Email, Access: access, Quota: change.changesQuota()})
 	}
 	for i, srv := range targets {
 		u := rows[i]
 		switch {
 		case change.action == "add" && u == nil:
-			add := change.user
+			add := person.user
 			add.ServerID = srv.ID
 			// As the store saves it, so a preview fails where the change would.
 			add.QuotaEnabled = true
 			if err := add.Validate(); err != nil {
-				return changes, err
+				return err
 			}
 			changes.Add = append(changes.Add, &add)
 			pending(srv, add, true)
 		case change.action == "add":
-			if u.UUID != change.user.UUID {
-				return changes, &codedError{code: "IDENTITY_CONFLICT", detail: fmt.Errorf("user %s on %s has another ID", change.username, srv.Name)}
+			if u.UUID != person.user.UUID {
+				return &codedError{code: "IDENTITY_CONFLICT", detail: fmt.Errorf("user %s on %s has another ID", person.username, srv.Name)}
 			}
+			again(srv)
 		case change.action == "rm" && u != nil:
 			changes.Delete = append(changes.Delete, *u)
 			pending(srv, *u, true)
 		case change.action == "rm":
 			// A server without a record may still run the user of an older partial removal.
+			again(srv)
 			for _, identity := range identities {
 				pending(srv, identity, true)
 			}
 		case u != nil:
-			after := change.apply(*u, now)
+			after := change.apply(person, *u, now)
 			if sameUser(*u, after) {
 				unchanged[i] = srv
+				again(srv)
 				continue
 			}
+			turnedOn = turnedOn || change.turnsOn(*u, after)
+			plan.switched(srv.ID, *u, after)
 			changes.Update = append(changes.Update, &after)
 			pending(srv, after, effectiveUserEnabled(*u) != effectiveUserEnabled(after))
 		}
 	}
-	if change.action == "rm" {
-		if err := a.removeFromDisabledServers(change.username, &changes); err != nil {
-			return changes, err
-		}
+	if turnedOn {
+		plan.turnedOn = append(plan.turnedOn, person.username)
 	}
-	if !a.resumingChange && (len(changes.Update) > 0 || len(waiting) == 0) {
+	if !a.resumingChange && (len(changes.Update) > updates || len(waiting) == 0) {
 		// The record can already say what the change wants while the server does not, for example
 		// after an older version failed there. Only a repeat that finishes other servers skips it.
 		for i, srv := range unchanged {
-			pending(srv, *rows[i], change.action != "quota-set")
+			pending(srv, *rows[i], !change.changesQuota())
 		}
 	}
-	return changes, nil
+	return nil
 }
 
-// removeFromDisabledServers saves the removal for servers out of use as well, so the user does
+// removeFromDisabledServers saves the removal for servers out of use as well, so the people do
 // not return with them.
-func (a *App) removeFromDisabledServers(username string, changes *local.UserChanges) error {
+func (a *App) removeFromDisabledServers(usernames []string, changes *local.UserChanges) error {
 	servers, err := a.store.ListServers(a.ctx)
 	if err != nil {
 		return err
@@ -232,22 +569,23 @@ func (a *App) removeFromDisabledServers(username string, changes *local.UserChan
 		if srv.Enabled || slices.ContainsFunc(changes.Delete, func(u model.User) bool { return u.ServerID == srv.ID }) {
 			continue
 		}
-		u, err := a.store.GetUser(a.ctx, srv.ID, username)
-		if isNotFoundErr(err) {
-			continue
-		}
+		users, err := a.usersByName(srv.ID)
 		if err != nil {
 			return err
 		}
-		changes.Delete = append(changes.Delete, *u)
-		changes.Pending = append(changes.Pending, local.PendingUserChange{ServerID: srv.ID, Username: u.Username, UUID: u.UUID, Email: u.Email, Access: true})
+		for _, username := range usernames {
+			if u := users[username]; u != nil {
+				changes.Delete = append(changes.Delete, *u)
+				changes.Pending = append(changes.Pending, local.PendingUserChange{ServerID: srv.ID, Username: u.Username, UUID: u.UUID, Email: u.Email, Access: true})
+			}
+		}
 	}
 	return nil
 }
 
 func sameUser(a, b model.User) bool {
 	return a.Enabled == b.Enabled && a.QuotaEnabled == b.QuotaEnabled && a.QuotaBlocked == b.QuotaBlocked &&
-		limitOf(a) == limitOf(b) && normalizeTimePtr(a.ExpiryDate) == normalizeTimePtr(b.ExpiryDate)
+		limitOf(a) == limitOf(b) && normalizeTimePtr(a.ExpiryDate) == normalizeTimePtr(b.ExpiryDate) && a.Renewal == b.Renewal && a.QuotaDay == b.QuotaDay
 }
 
 // codedError keeps a stable code for XrayKeeper Desk and scripts, and the details for a person.
@@ -281,10 +619,17 @@ func (e *detailedError) Error() string { return e.detail.Error() }
 func (e *detailedError) Unwrap() error { return e.detail }
 func (e *detailedError) Code() string  { return e.code }
 
-// assignmentConflict refuses a change that does not fit where the user exists now.
-func assignmentConflict(action, username string, on, missing, waiting []string) error {
+// assignmentConflict refuses a change that does not fit where the user exists now. noServer is set for a
+// person whom no server in use has.
+func assignmentConflict(action, username string, on, missing, waiting []string, noServer bool) error {
 	var detail error
 	switch {
+	case noServer && action == "add":
+		detail = fmt.Errorf("user %s already exists and has no server; `xraykeeper group show <group>` tells which servers a group has", username)
+	case noServer && len(on) == 0 && action != "rm" && len(missing) > 0:
+		detail = fmt.Errorf("user %s waits for %s; %s adds the user there", username, strings.Join(missing, ", "), deployCommands(missing))
+	case noServer:
+		return nil
 	case action == "add" && len(on) > 0:
 		detail = fmt.Errorf("user %s already exists on %s", username, strings.Join(on, ", "))
 		if len(waiting) > 0 {
@@ -310,7 +655,25 @@ func deployCommands(servers []string) string {
 	return strings.Join(commands, " and ")
 }
 
-// serversWaitingFor names the targets that have not applied the last change of the user.
+// changedThing names what an operation changes, for a message.
+func changedThing(plan operations.Plan) string {
+	if plannedMutation(plan.Action) && len(plan.Request.Arguments) > 0 {
+		return "group " + plan.Request.Arguments[0]
+	}
+	if strings.HasPrefix(plan.Action, "user.many.") {
+		rows, _ := roster.Parse(plan.Request.Values["people"])
+		return counted(len(rows), "user")
+	}
+	return "user " + strings.TrimSpace(plan.Request.Values["username"])
+}
+
+// waitingUser is the user whose change a server has to finish, or empty for a change of many people.
+func waitingUser(plan operations.Plan) string {
+	return strings.TrimSpace(plan.Request.Values["username"])
+}
+
+// serversWaitingFor names the targets that have not applied the last change of the user, or of anybody
+// when username is empty.
 func (a *App) serversWaitingFor(username string, targets []model.Server) ([]string, error) {
 	rows, err := a.store.ListPendingUserChanges(a.ctx, 0)
 	if err != nil {
@@ -318,7 +681,9 @@ func (a *App) serversWaitingFor(username string, targets []model.Server) ([]stri
 	}
 	var names []string
 	for _, srv := range targets {
-		if slices.ContainsFunc(rows, func(p local.PendingUserChange) bool { return p.ServerID == srv.ID && p.Username == username }) {
+		if slices.ContainsFunc(rows, func(p local.PendingUserChange) bool {
+			return p.ServerID == srv.ID && (username == "" || p.Username == username)
+		}) {
 			names = append(names, srv.Name)
 		}
 	}
@@ -329,7 +694,7 @@ func (a *App) saveUserChanges(changes local.UserChanges) error {
 	if changes.Empty() {
 		return nil
 	}
-	if a.changedSincePlan && len(changes.Add)+len(changes.Update)+len(changes.Delete) > 0 {
+	if a.changedSincePlan && len(changes.Add)+len(changes.Update)+len(changes.Delete)+len(changes.WithoutServer)+len(changes.Forget) > 0 || a.changedSincePlan && changes.SetGroups {
 		return operations.ErrStale
 	}
 	if a.beforeUserSave != nil {
@@ -345,7 +710,23 @@ func (a *App) saveUserChanges(changes local.UserChanges) error {
 }
 
 // previewUserChange prints what the change would do.
-func (a *App) previewUserChange(change userChange, targets []model.Server, changes local.UserChanges) error {
+func (a *App) previewUserChange(change userChange, plan changePlan) error {
+	if change.many {
+		a.sayAccess(plan.preview())
+		a.dryRunSummary()
+		return nil
+	}
+	if a.result != nil {
+		a.sayAccess(plan.preview())
+	} else {
+		for _, note := range plan.notes {
+			// The servers that wait have their own line below.
+			if note.Code != api.NoteServerWaits {
+				fmt.Fprintln(a.output(), note.Text)
+			}
+		}
+	}
+	targets, changes := plan.targets, plan.changes
 	names := map[int64]string{}
 	servers, err := a.store.ListServers(a.ctx)
 	if err != nil {
@@ -361,28 +742,43 @@ func (a *App) previewUserChange(change userChange, targets []model.Server, chang
 	for _, u := range changes.Delete {
 		fmt.Fprintf(a.output(), "dry-run: would remove user %s (%s) from %s\n", u.Username, u.Email, names[u.ServerID])
 	}
+	for _, u := range changes.WithoutServer {
+		fmt.Fprintf(a.output(), "dry-run: would keep user %s (%s) without a server: enabled=%t expiry=%s quota=%s\n",
+			u.Username, u.Email, u.Enabled, expiryPreview(u.ExpiryDate), quotaPreview(u))
+	}
 	for _, srv := range targets {
-		u, err := a.store.GetUser(a.ctx, srv.ID, change.username)
-		if err != nil || change.action == "add" || change.action == "rm" {
-			continue
+		if change.action == "add" || change.action == "rm" {
+			break
 		}
-		after := change.apply(*u, time.Now().UTC())
-		switch change.action {
-		case "enable", "disable":
-			fmt.Fprintf(a.output(), "dry-run: would set user %s on %s: enabled %t -> %t\n", u.Username, srv.Name, u.Enabled, after.Enabled)
-		case "expiry-set", "expiry-clear":
-			fmt.Fprintf(a.output(), "dry-run: would set user %s on %s: expiry %s -> %s, enabled %t -> %t\n",
-				u.Username, srv.Name, expiryPreview(u.ExpiryDate), expiryPreview(after.ExpiryDate), u.Enabled, after.Enabled)
-		case "quota-set":
-			fmt.Fprintf(a.output(), "dry-run: would set user %s on %s: quota %s -> %s\n", u.Username, srv.Name, quotaPreview(*u), quotaPreview(after))
+		users, err := a.usersByName(srv.ID)
+		if err != nil {
+			return err
+		}
+		for _, person := range change.people {
+			u := users[person.username]
+			if u == nil {
+				continue
+			}
+			after := change.apply(person, *u, time.Now().UTC())
+			switch change.action {
+			case "enable", "disable":
+				fmt.Fprintf(a.output(), "dry-run: would set user %s on %s: enabled %t -> %t\n", u.Username, srv.Name, u.Enabled, after.Enabled)
+			case "expiry-set", "expiry-clear":
+				fmt.Fprintf(a.output(), "dry-run: would set user %s on %s: expiry %s -> %s, enabled %t -> %t\n",
+					u.Username, srv.Name, endPreview(*u), endPreview(after), u.Enabled, after.Enabled)
+			case "quota-set":
+				fmt.Fprintf(a.output(), "dry-run: would set user %s on %s: quota %s -> %s\n", u.Username, srv.Name, quotaPreview(*u), quotaPreview(after))
+			}
 		}
 	}
-	waiting, err := a.serversWaitingFor(change.username, targets)
-	if err != nil {
-		return err
-	}
-	if len(waiting) > 0 {
-		fmt.Fprintf(a.output(), "dry-run: would finish an earlier change of user %s on %s\n", change.username, strings.Join(waiting, ", "))
+	for _, username := range change.names() {
+		waiting, err := a.serversWaitingFor(username, targets)
+		if err != nil {
+			return err
+		}
+		if len(waiting) > 0 {
+			fmt.Fprintf(a.output(), "dry-run: would finish an earlier change of user %s on %s\n", username, strings.Join(waiting, ", "))
+		}
 	}
 	a.dryRunSummary()
 	return nil
@@ -435,8 +831,8 @@ func (a *App) applyPendingUsers(srv model.Server) error {
 		}
 		covered = withProfiles(srv, allProfiles())
 	}
-	redeploy := func(u model.User, cause error) error {
-		a.log().Warn("runtime user change failed, running deploy fallback", "server", srv.Name, "username", u.Username, "error", cause)
+	redeploy := func(failed []model.User, cause error) error {
+		a.log().Warn("runtime user change failed, running deploy fallback", "server", srv.Name, "username", userNames(failed), "error", cause)
 		a.deployForUser = true
 		defer func() { a.deployForUser = false }()
 		if err := a.initOrDeployServer(srv, false); err != nil {
@@ -448,10 +844,8 @@ func (a *App) applyPendingUsers(srv model.Server) error {
 		return err
 	}
 	// Removals go first: a new identity can reuse the email of a removed one.
-	for _, u := range remove {
-		if err := a.applyRuntimeUser(live, u, false, runtimeInboundTagsForServer(covered)...); err != nil {
-			return redeploy(u, err)
-		}
+	if failed, err := a.applyRuntimeUsers(live, remove, false, runtimeInboundTagsForServer(covered)...); err != nil {
+		return redeploy(failed, err)
 	}
 	if unknown != nil {
 		// Nobody waits for a deploy to lose access. The configuration still has these people, so the
@@ -478,21 +872,14 @@ func (a *App) applyPendingUsers(srv model.Server) error {
 	}
 	// The agent refuses to add a user whom its policy still calls disabled, so additions
 	// follow the policies.
-	for _, u := range add {
-		err := a.applyRuntimeUser(live, u, true)
-		if err != nil && !errors.Is(err, errRuntimeQuotaBlocked) {
-			// Xray refuses an email it already has. Replace that user before the last resort,
-			// which restarts Xray for everybody.
-			if err = a.applyRuntimeUser(live, u, false); err == nil {
-				err = a.applyRuntimeUser(live, u, true)
-			}
-		}
-		if errors.Is(err, errRuntimeQuotaBlocked) {
-			a.log().Info("runtime add skipped because user is blocked by quota", "server", srv.Name, "username", u.Username)
-			continue
+	if failed, err := a.applyRuntimeUsers(live, add, true); err != nil {
+		// Xray refuses an email it already has. Replace these users before the last resort, which
+		// restarts Xray for everybody.
+		if _, err = a.applyRuntimeUsers(live, failed, false); err == nil {
+			failed, err = a.applyRuntimeUsers(live, failed, true)
 		}
 		if err != nil {
-			return redeploy(u, err)
+			return redeploy(failed, err)
 		}
 	}
 	a.appliedUsers = pending
@@ -501,6 +888,24 @@ func (a *App) applyPendingUsers(srv model.Server) error {
 
 // releaseChangedQuotas lifts the traffic block of users whose limit changed.
 func (a *App) releaseChangedQuotas(srv model.Server, users []model.User) error {
+	if len(users) > fewUsers {
+		blocked, err := a.blockedByQuota(srv)
+		if err != nil {
+			return err
+		}
+		var calls []agentPost
+		for _, u := range users {
+			if !u.QuotaEnabled || blocked[u.Email] {
+				calls = append(calls, agentPost{"/quota/reset", map[string]string{"email": u.Email}})
+			}
+		}
+		for _, err := range a.postAgentCalls(srv, calls) {
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 	for _, u := range users {
 		blocked, err := a.isUserBlockedByQuota(srv, u.Email)
 		if err != nil {
@@ -523,6 +928,15 @@ func (a *App) clearAppliedUsers() error {
 	return a.store.ClearPendingUserChanges(a.ctx, applied)
 }
 
+// changedNames keeps a message about many people short.
+func changedNames(change userChange) string {
+	names := change.names()
+	if len(names) <= 10 {
+		return "username=" + strings.Join(names, ",")
+	}
+	return fmt.Sprintf("users=%d (%s and %d more)", len(names), strings.Join(names[:10], ","), len(names)-10)
+}
+
 // notifyUserChange reports an added or removed user to Telegram.
 func (a *App) notifyUserChange(srv model.Server, change userChange, err error) {
 	event := map[string]string{"add": "user_add", "rm": "user_remove"}[change.action]
@@ -533,7 +947,7 @@ func (a *App) notifyUserChange(srv model.Server, change userChange, err error) {
 	if errtext.Code(err) == "SERVER_IN_USE" {
 		return // the bot there belongs to another workspace
 	}
-	note := telegrambot.NotifyEvent{Event: event, Status: "success", Severity: "info", Source: "xraykeeper-cli", Message: fmt.Sprintf("server=%s username=%s", srv.Name, change.username)}
+	note := telegrambot.NotifyEvent{Event: event, Status: "success", Severity: "info", Source: "xraykeeper-cli", Message: "server=" + srv.Name + " " + changedNames(change)}
 	if err != nil {
 		note.Status, note.Severity, note.Message = "failure", "error", err.Error()
 	}
@@ -553,47 +967,52 @@ func (a *App) savedChangeStopped(plan operations.Plan) error {
 	if err != nil {
 		return nil
 	}
-	username := strings.TrimSpace(plan.Request.Values["username"])
-	waiting, err := reader.serversWaitingFor(username, servers)
+	waiting, err := reader.serversWaitingFor(waitingUser(plan), servers)
 	if err != nil || len(waiting) == 0 {
 		return nil
 	}
-	return fmt.Errorf("stopped; the change of user %s is saved and waits on %s: finish it with %s", username, strings.Join(waiting, ", "), deployCommands(waiting))
+	return fmt.Errorf("stopped; the change of %s is saved and waits on %s: finish it with %s", changedThing(plan), strings.Join(waiting, ", "), deployCommands(waiting))
 }
 
 // takeServerIntoUse gives a disabled server the users of the enabled ones and enables it.
-func (a *App) takeServerIntoUse(srv model.Server) (removed []string, err error) {
+// removed are extra users, and outside are those whose groups do not have the server.
+func (a *App) takeServerIntoUse(srv model.Server) (removed, outside []string, err error) {
 	if !a.acceptingServer {
 		if err := a.refuseUnacceptedServer(srv); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	peers, err := a.listEnabledServersByRole(srv.NormalizedRole())
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	peers = append(peers, srv)
 	if err := ensureRealityParityForServers(peers); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if srv.IsVPN() {
 		if err := ensureVLESSEncryptionParityForServers(peers); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	wanted, err := a.canonicalUsersOnServer(srv)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	changes := wanted.changes
 	changes.EnableServer, changes.Accepted = srv.ID, a.acceptingServer
+	for _, u := range wanted.outside {
+		outside = append(outside, u.Username)
+	}
 	for _, u := range changes.Delete {
-		removed = append(removed, u.Username)
+		if !slices.Contains(outside, u.Username) {
+			removed = append(removed, u.Username)
+		}
 	}
 	if a.dryRun {
-		return removed, nil
+		return removed, outside, nil
 	}
-	return removed, a.store.SaveUserChanges(a.ctx, changes)
+	return removed, outside, a.store.SaveUserChanges(a.ctx, changes)
 }
 
 // partialUserChange explains a user change that did not reach every server. It returns nil when
@@ -605,7 +1024,7 @@ func (a *App) partialUserChange(plan operations.Plan, job operations.Job, cause 
 	}
 	defer store.Close()
 	reader := &App{ctx: a.ctx, store: store}
-	username := strings.TrimSpace(plan.Request.Values["username"])
+	username := waitingUser(plan)
 	saved := savedUserChange(plan.Action)
 	var done, failed, waiting []string
 	for _, step := range job.Steps {
@@ -650,7 +1069,7 @@ func (a *App) partialUserChange(plan operations.Plan, job operations.Job, cause 
 	if len(failed) == 0 {
 		return nil
 	}
-	lines := []string{fmt.Sprintf("the change of user %s is saved, but not every server confirmed it", username)}
+	lines := []string{fmt.Sprintf("the change of %s is saved, but not every server confirmed it", changedThing(plan))}
 	if !saved {
 		lines[0] = fmt.Sprintf("the traffic block of user %s was not removed on every server", username)
 	}
@@ -662,7 +1081,7 @@ func (a *App) partialUserChange(plan operations.Plan, job operations.Job, cause 
 	case !saved:
 		lines = append(lines, "Run the same command again when the server answers.")
 	case len(waiting) == 0:
-	case subscriptionUserAction(plan.Action) == "user.add":
+	case subscriptionUserAction(plan.Action) == "user.add", plannedMutation(plan.Action):
 		lines = append(lines, "When the server answers, run "+deployCommands(waiting)+".")
 	default:
 		lines = append(lines, "When the server answers, run the same command again or "+deployCommands(waiting)+".")
@@ -695,18 +1114,18 @@ func (a *App) fetchUserStatus(srv model.Server) (model.UserStatusResponse, error
 	return status, nil
 }
 
-// userApplied reports whether the server runs the user as the local state wants.
+// userApplied reports whether the server runs the user as the local state wants; see (*App).asServed.
 func userApplied(want model.User, live model.UserAccessStatus) bool {
 	effective := effectiveUserEnabled(want)
 	limit := limitOf(want)
 	if limit == 0 {
 		limit = stats.DefaultWindow30DQuotaBytes
 	}
-	if effective && (live.QuotaEnabled != want.QuotaEnabled || want.QuotaEnabled && live.Window30DQuotaByte != limit) {
+	if effective && (live.QuotaEnabled != want.QuotaEnabled || want.QuotaEnabled && (live.Window30DQuotaByte != limit || live.QuotaDay != want.QuotaDay)) {
 		return false
 	}
 	if live.UUID != want.UUID || live.Email != want.Email || live.Enabled != want.Enabled || live.EffectiveEnabled != effective ||
-		live.ExpiryDate != model.ExpiryDateString(want.ExpiryDate) {
+		live.ExpiryDate != model.ExpiryDateString(want.ServerExpiry()) {
 		return false
 	}
 	if !effective {
@@ -722,7 +1141,10 @@ func (a *App) verifyUsers(srv model.Server, action, username string) error {
 	if err != nil {
 		return err
 	}
-	names := []string{username}
+	var names []string
+	if username != "" {
+		names = append(names, username)
+	}
 	for _, p := range a.appliedUsers {
 		if !slices.Contains(names, p.Username) {
 			names = append(names, p.Username)
@@ -740,7 +1162,7 @@ func (a *App) verifyUsers(srv model.Server, action, username string) error {
 		if err != nil {
 			return err
 		}
-		if i < 0 || !userApplied(*want, status.Users[i]) {
+		if i < 0 || !userApplied(a.asServed(*want, status.Users[i]), status.Users[i]) {
 			return errors.New("APPLY_UNVERIFIED")
 		}
 	}

@@ -21,6 +21,13 @@ func (a *App) refuseUserLike(username, email string) error {
 	if email = strings.TrimSpace(email); email == "" {
 		email = defaultUserEmail(username)
 	}
+	without, err := a.store.ListPeopleWithoutServer(a.ctx)
+	if err != nil {
+		return err
+	}
+	if found, ok := model.UserLike(without, username, email); ok {
+		return fmt.Errorf("user %q already exists, without a server, and Xray takes this user and %q for one; choose another name and email", found.Username, username)
+	}
 	for _, srv := range servers {
 		users, err := a.store.ListUsers(a.ctx, srv.ID)
 		if err != nil {

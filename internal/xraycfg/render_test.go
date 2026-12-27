@@ -897,8 +897,8 @@ func TestRenderServerJSONProfileOffSkipsSecurityRoutingAndDNS(t *testing.T) {
 		t.Fatalf("routing missing")
 	}
 	rules, _ := routing["rules"].([]any)
-	if len(rules) != 1 {
-		t.Fatalf("expected only api routing rule, got %d", len(rules))
+	if len(rules) != 2 {
+		t.Fatalf("expected the api rule and the closed private addresses, got %d", len(rules))
 	}
 	assertNoIPv6BlockRule(t, rules)
 }

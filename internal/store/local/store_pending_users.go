@@ -3,6 +3,7 @@ package local
 import (
 	"context"
 	"database/sql"
+	"slices"
 	"time"
 
 	"xraykeeper/internal/model"
@@ -31,16 +32,46 @@ type UserChanges struct {
 	// Accepted says that the operator accepted the differences of this adopted server. It counts as
 	// deployed with unknown settings, so the next deploy asks it which users are over their limit.
 	Accepted bool
+	// DisableServer is the ID of a server that is taken out of use with this change.
+	DisableServer int64
+	// Attach is a VPN server that an entry gets with this change, and Detach one that it loses.
+	Attach, Detach *model.ProxyBackend
+	// Groups are all groups after the change. They are saved only when SetGroups is set.
+	Groups    []model.Group
+	SetGroups bool
+	// WithoutServer are people whom no server in use has after the change.
+	WithoutServer []model.User
+	// Forget names the people who are removed from the workspace.
+	Forget []string
 }
 
 // Empty reports whether there is nothing to save.
 func (c UserChanges) Empty() bool {
-	return len(c.Add)+len(c.Update)+len(c.Delete)+len(c.Pending) == 0 && c.EnableServer == 0
+	return len(c.Add)+len(c.Update)+len(c.Delete)+len(c.Pending)+len(c.WithoutServer)+len(c.Forget) == 0 && c.EnableServer == 0 && c.DisableServer == 0 && c.Attach == nil && c.Detach == nil && !c.SetGroups
 }
 
 // SaveUserChanges writes the wanted state of users and what the servers still have to apply.
 func (s *Store) SaveUserChanges(ctx context.Context, changes UserChanges) error {
+	if len(changes.Groups) > 0 {
+		// The mark comes first: without a group it does no harm.
+		if err := s.markGroups(ctx); err != nil {
+			return err
+		}
+	}
+	for _, u := range slices.Concat(changes.Add, changes.Update) {
+		if err := s.markLimits(ctx, *u); err != nil {
+			return err
+		}
+	}
+	if err := s.markLimits(ctx, changes.WithoutServer...); err != nil {
+		return err
+	}
 	return s.inTx(ctx, func(tx *sql.Tx) error {
+		if changes.SetGroups {
+			if err := saveGroups(ctx, tx, changes.Groups); err != nil {
+				return err
+			}
+		}
 		// Deletes go first: a new user may take over a name or an email.
 		for _, u := range changes.Delete {
 			if _, err := tx.ExecContext(ctx, `DELETE FROM users WHERE id=?`, u.ID); err != nil {
@@ -67,19 +98,40 @@ func (s *Store) SaveUserChanges(ctx context.Context, changes UserChanges) error 
 				return err
 			}
 		}
-		if changes.EnableServer == 0 {
-			return nil
-		}
 		stamp := util.NowUTC().Format(time.RFC3339)
-		if _, err := tx.ExecContext(ctx, `UPDATE servers SET enabled=1, updated_at=? WHERE id=?`, stamp, changes.EnableServer); err != nil || !changes.Accepted {
-			return err
+		if changes.DisableServer != 0 {
+			if _, err := tx.ExecContext(ctx, `UPDATE servers SET enabled=0, updated_at=? WHERE id=?`, stamp, changes.DisableServer); err != nil {
+				return err
+			}
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM workspace_meta WHERE key=?`, adoptKey(changes.EnableServer)); err != nil {
-			return err
+		if changes.EnableServer != 0 {
+			if err := enableServer(ctx, tx, changes, stamp); err != nil {
+				return err
+			}
 		}
-		_, err := tx.ExecContext(ctx, `UPDATE servers SET last_deploy_at=?, deployed_settings='' WHERE id=?`, stamp, changes.EnableServer)
-		return err
+		if changes.Attach != nil {
+			if err := upsertProxyBackend(ctx, tx, changes.Attach); err != nil {
+				return err
+			}
+		}
+		if changes.Detach != nil {
+			if err := deleteProxyBackend(ctx, tx, changes.Detach.ProxyServerID, changes.Detach.BackendServerID); err != nil {
+				return err
+			}
+		}
+		return savePeople(ctx, tx, changes.WithoutServer, changes.Forget)
 	})
+}
+
+func enableServer(ctx context.Context, tx *sql.Tx, changes UserChanges, stamp string) error {
+	if _, err := tx.ExecContext(ctx, `UPDATE servers SET enabled=1, updated_at=? WHERE id=?`, stamp, changes.EnableServer); err != nil || !changes.Accepted {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM workspace_meta WHERE key=?`, adoptKey(changes.EnableServer)); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE servers SET last_deploy_at=?, deployed_settings='' WHERE id=?`, stamp, changes.EnableServer)
+	return err
 }
 
 // ListPendingUserChanges returns what waits on a server, or on every server when serverID is 0.

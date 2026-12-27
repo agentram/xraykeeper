@@ -4,6 +4,114 @@ All notable changes to this project will be documented in this file.
 
 The format is based on Keep a Changelog and this repository uses plain semantic versions without a `v` prefix.
 
+## 2.4.0
+
+Links, keys, subscriptions in use and settings stay the same. The next deploy recreates the containers, as every
+deploy does.
+
+Groups:
+
+- Without groups everybody uses every server, as before.
+- `group` decides which servers a person can use. People in groups use the servers of their groups; everybody else
+  uses every server, as before. `user add --group` puts a new user into groups at once (#160).
+- A person who loses a server is removed there, also when the server was down at that moment. A deploy, a restore,
+  `user reconcile` or `server enable` does not give the access back (#160).
+- Every command shows who gets and who loses which server before a change, and refuses to leave a person without
+  any server unless you add `--allow-no-server` (#160).
+- From the first group on, the workspace opens only in 2.4.0 or later. The command says so before it saves the
+  group. Update the command line and XrayKeeper Desk on every computer first.
+
+Several users at once:
+
+- `user add`, `rm`, `enable`, `disable`, `expiry-set`, `expiry-clear` and `quota-set` take several names, a CSV file
+  or the standard input, and all but `add` take the people of a group. The list is checked as a whole before the
+  first change, and each server gets it as one change (#161).
+- `user add --links <folder>` and `user links` write the links, and with `--qr` the QR codes, into a private
+  folder (#161).
+
+Limits and end dates:
+
+- `user quota-period --day 15` counts the traffic of a user from the 15th of each month (00:00 UTC) instead of the
+  last 30 days. Existing limits stay as they are, and 30 rolling days stay the default (#164).
+- `user extend --period 1m` adds a period to the end date, and `user expiry-set --renew 1m` moves the end date on by
+  itself each time it comes (#164).
+- `server set-settings <server> TRAFFIC_ALLOWANCE_GB=1000 TRAFFIC_ALLOWANCE_DAY=5` tells how much traffic the provider
+  gives a server for a month. The Telegram bot and `doctor` warn when all users together come near it (#164).
+- Traffic that passed while the agent of a server was off counts on the days when it passed, and no longer all on the
+  day when the agent came back (#164).
+- The first day of the month or renewal closes the workspace to versions before 2.4.0, as the first group does.
+
+Previews:
+
+- A new end date enables users who were disabled, as before. The command and the plan for Desk now name them. They
+  also name the servers that still wait for a change which is saved already (#161).
+- `server disable`, `server backend attach` and `server backend detach` refuse to leave a person without a server
+  before the operation starts (#160).
+- A problem in a list of users names the line of your file, also when the file has empty lines (#161).
+
+Scripts:
+
+- Every command that lists or changes something has `--json`: one document with the result on each server, the
+  warnings and the error with its code. Commands that had `--json` before keep their own documents (#162).
+- The exit status tells a wrong command line (2), a server that does not answer (3), a conflict (4) and a partly
+  done change (5) from other failures (1). Before, every failure had status 1 (#162).
+- The [guide for scripts](docs/scripts.md) and the [protocol of `xraykeeper machine`](docs/machine.md) describe
+  both (#162).
+
+Privacy:
+
+- Full addresses of people and sites no longer stay on the disk of a server. The raw connection log is in memory,
+  the agent counts and erases each line within a minute, and the log stops at 16 MiB when the agent does not run.
+  The next deploy removes the old file, also from the snapshots of earlier deploys (#193).
+- With `CONNECTION_DIAGNOSTICS=off` Xray wrote the same lines to the log of its container. Now it writes none (#193).
+- A server that delivers subscriptions no longer shows that it does. A request without a valid link or code gets the
+  answer of any unknown page, for every address and method, and `/health` answers only inside the server. Unknown
+  pages of such a server now answer `404`, and your own `404.html` is used if there is one (#194).
+- After the deploy, earlier versions of the command line and of XrayKeeper Desk refuse to create links and codes for
+  this server (`DELIVERY_UNAVAILABLE`). Update them first. Apps and links in use are not affected (#194).
+
+Disk space:
+
+- An update or a deploy that passed its checks removes the images of earlier versions. The running version, the one
+  before it and everything of other programs stay. `server free-space` does the same at any time (#195).
+- A deploy checks the free space before it downloads images, and says how much it needs (#195).
+- `doctor` shows what takes the space of a full disk and the command that frees it (#195).
+- `server restore` downloads the images of an old backup first, while the VPN still runs. Without them it changes
+  nothing and says why (#195).
+
+Several computers:
+
+- A server remembers the release that deployed it. From 2.4.0 on an older version refuses to deploy it or to change
+  its users (`SERVER_NEWER`), unless you add `--allow-older-version` (#160).
+
+Fixed:
+
+- `server backend attach` and `detach` ignored `--dry-run` and changed the workspace.
+- A server with about 150 users or more could refuse the user list, because it did not fit into one SSH command.
+
+What containers on the server can do:
+
+- Every container has a read-only file system, only the rights that it needs, and limits for processes and
+  memory. Xray has no memory limit, because a limit would disconnect everybody. When a server runs out of
+  memory, monitoring stops first ([limits](docs/security.md#what-the-containers-can-do)) (#166).
+- The raw log of Xray must be in `/var/log/xraykeeper`. A deploy refuses another `XRAY_ACCESS_LOG` before it changes the
+  server and names the command that corrects it (#166).
+- VPN users cannot reach private addresses through the server: its containers, the network of the provider and
+  the metadata service. The rule no longer depends on the version of Xray (#166).
+- Only the agent reaches the management interface of Xray, in a network of its own. Monitoring, the bot and the
+  web page do not (#166).
+- The Telegram bot gets access to Docker only while an admin token is set. If you restart services from
+  Telegram, it goes on; without a token nothing changes for the other commands (#166).
+- A large query in Grafana cannot take the memory of a small server, and the alert about a container that ran
+  out of memory works now (#166).
+- Images are pinned by digest. An image that you set yourself stays. Copies made with `docker save` have no digest:
+  [set such an image](docs/monitoring.md#start-and-check) by its tag (#166).
+- The agent removes hourly traffic after a week. Quotas, statistics and totals do not use older hours (#166).
+
+Releases:
+
+- Each release has `xraykeeper-sbom.cdx.json`, the list of its parts in the CycloneDX format (#166).
+
 ## 2.3.0
 
 Nothing changes for a server until you turn a new profile on. Links, keys and settings stay. Update the

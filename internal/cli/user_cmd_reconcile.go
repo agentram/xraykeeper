@@ -37,10 +37,10 @@ func (a *App) newUserReconcileCmd() *cobra.Command {
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if strings.TrimSpace(reconcile.fromServer) == "" {
-				return fmt.Errorf("--from-server is required")
+				return usagef("--from-server is required")
 			}
 			if strings.TrimSpace(reconcile.toServer) != "" && reconcile.all {
-				return fmt.Errorf("cannot use --to-server and --all together")
+				return usagef("cannot use --to-server and --all together")
 			}
 			reconcile.fromServer = strings.TrimSpace(reconcile.fromServer)
 			reconcile.toServer = strings.TrimSpace(reconcile.toServer)
@@ -66,6 +66,10 @@ func (a *App) newUserReconcileCmd() *cobra.Command {
 				srcByName[u.Username] = u
 			}
 
+			access, err := a.store.Access(a.ctx)
+			if err != nil {
+				return err
+			}
 			var actions []reconcileAction
 			for _, target := range targets {
 				targetUsers, err := a.store.ListUsers(a.ctx, target.ID)
@@ -78,6 +82,9 @@ func (a *App) newUserReconcileCmd() *cobra.Command {
 				}
 
 				for username, srcUser := range srcByName {
+					if !access.Allows(username, target.ID) {
+						continue // a record there goes below
+					}
 					dstUser, ok := targetByName[username]
 					if !ok {
 						actions = append(actions, reconcileAction{kind: "add", server: target.Name, username: username})
@@ -94,7 +101,7 @@ func (a *App) newUserReconcileCmd() *cobra.Command {
 					})
 				}
 				for username := range targetByName {
-					if _, ok := srcByName[username]; ok {
+					if _, ok := srcByName[username]; access.Allows(username, target.ID) && (ok || !access.Allows(username, source.ID)) {
 						continue
 					}
 					actions = append(actions, reconcileAction{kind: "delete", server: target.Name, username: username})
@@ -145,6 +152,9 @@ func (a *App) newUserReconcileCmd() *cobra.Command {
 				}
 
 				for username, srcUser := range srcByName {
+					if !access.Allows(username, target.ID) {
+						continue // a record there goes below
+					}
 					dstUser, ok := targetByName[username]
 					if !ok {
 						add := srcUser
@@ -165,7 +175,7 @@ func (a *App) newUserReconcileCmd() *cobra.Command {
 					updated.UUID = srcUser.UUID
 					updated.Email = srcUser.Email
 					updated.Enabled = srcUser.Enabled
-					updated.ExpiryDate = cloneTimePtr(srcUser.ExpiryDate)
+					updated.ExpiryDate, updated.Renewal, updated.QuotaDay = cloneTimePtr(srcUser.ExpiryDate), srcUser.Renewal, srcUser.QuotaDay
 					updated.TrafficLimitByte = cloneInt64Ptr(srcUser.TrafficLimitByte)
 					updated.QuotaEnabled = srcUser.QuotaEnabled
 					updated.QuotaBlocked = srcUser.QuotaBlocked
@@ -177,7 +187,7 @@ func (a *App) newUserReconcileCmd() *cobra.Command {
 					}
 				}
 				for username := range targetByName {
-					if _, ok := srcByName[username]; ok {
+					if _, ok := srcByName[username]; access.Allows(username, target.ID) && (ok || !access.Allows(username, source.ID)) {
 						continue
 					}
 					if err := a.store.DeleteUser(a.ctx, target.ID, username); err != nil {
@@ -236,6 +246,7 @@ func usersEquivalentForReconcile(left model.User, right model.User) bool {
 		normalizeTimePtr(left.ExpiryDate) != normalizeTimePtr(right.ExpiryDate) ||
 		normalizeTimePtr(left.QuotaBlockedAt) != normalizeTimePtr(right.QuotaBlockedAt) ||
 		left.QuotaEnabled != right.QuotaEnabled ||
+		left.Renewal != right.Renewal || left.QuotaDay != right.QuotaDay ||
 		left.QuotaBlocked != right.QuotaBlocked ||
 		strings.TrimSpace(left.Notes) != strings.TrimSpace(right.Notes) ||
 		normalizeTagsCSV(left.TagsCSV) != normalizeTagsCSV(right.TagsCSV) {
@@ -269,6 +280,12 @@ func diffReconcileFields(src model.User, dst model.User) []string {
 	}
 	if normalizeTimePtr(src.QuotaBlockedAt) != normalizeTimePtr(dst.QuotaBlockedAt) {
 		out = append(out, "quota_blocked_at")
+	}
+	if src.Renewal != dst.Renewal {
+		out = append(out, "renewal")
+	}
+	if src.QuotaDay != dst.QuotaDay {
+		out = append(out, "quota_day")
 	}
 	if src.QuotaEnabled != dst.QuotaEnabled {
 		out = append(out, "quota_enabled")

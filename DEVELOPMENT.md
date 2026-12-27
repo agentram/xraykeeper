@@ -49,6 +49,7 @@ An optional entry server adds HAProxy in front of several VPN hosts. See [high a
 ```text
 cmd/xraykeeper, cmd/xraykeeper-agent, cmd/xraykeeper-telegram-bot   programs
 internal/cli                                                        commands
+internal/roster                                                     rules for lists of people, groups and their servers
 internal/deploy, ssh, backup, doctor                                work on a server
 internal/certificate                                                TLS certificate, runs on the server
 internal/xraycfg, xrayapi, haproxy, ha                              Xray and HAProxy configuration

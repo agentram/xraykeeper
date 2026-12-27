@@ -64,6 +64,8 @@ func (s *Store) migrate(ctx context.Context) error {
 			tags_csv TEXT NOT NULL DEFAULT '',
 			created_at TEXT NOT NULL,
 			updated_at TEXT NOT NULL,
+			quota_day INTEGER NOT NULL DEFAULT 0,
+			renewal TEXT NOT NULL DEFAULT '',
 			UNIQUE(server_id, username),
 			UNIQUE(server_id, email),
 			FOREIGN KEY(server_id) REFERENCES servers(id) ON DELETE CASCADE
@@ -169,6 +171,8 @@ func (s *Store) migrate(ctx context.Context) error {
 		`ALTER TABLE servers ADD COLUMN deployed_settings TEXT NOT NULL DEFAULT '';`,
 		`ALTER TABLE servers ADD COLUMN country TEXT NOT NULL DEFAULT '';`,
 		`ALTER TABLE servers ADD COLUMN country_manual INTEGER NOT NULL DEFAULT 0;`,
+		`ALTER TABLE users ADD COLUMN quota_day INTEGER NOT NULL DEFAULT 0;`,
+		`ALTER TABLE users ADD COLUMN renewal TEXT NOT NULL DEFAULT '';`,
 	}
 	for _, stmt := range optionalMigrations {
 		if _, err := s.db.ExecContext(ctx, stmt); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column name") {

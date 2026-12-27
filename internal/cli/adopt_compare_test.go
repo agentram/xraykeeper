@@ -494,12 +494,30 @@ func TestAnUnlimitedUserStaysUnlimitedOnAnotherServer(t *testing.T) {
 	if err := st.AddServer(t.Context(), &other); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := (&App{ctx: t.Context(), dataDir: f.old, store: st}).takeServerIntoUse(other); err != nil {
+	if _, _, err := (&App{ctx: t.Context(), dataDir: f.old, store: st}).takeServerIntoUse(other); err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range adoptUsers() {
 		if u, err := st.GetUser(t.Context(), other.ID, want.Username); err != nil || u.QuotaEnabled != want.QuotaEnabled {
 			t.Errorf("user %s: %+v, %v", want.Username, u, err)
+		}
+	}
+}
+
+func TestAnAccessLogThatWasOffIsNoDifference(t *testing.T) {
+	const path = "/var/log/xraykeeper/xray-access.log"
+	for _, tc := range []struct {
+		before, after map[string]any
+		want          int
+	}{
+		{map[string]any{}, map[string]any{"access": "none"}, 0},
+		{map[string]any{}, map[string]any{"access": path}, 1},
+		{map[string]any{"access": path}, map[string]any{"access": "none"}, 1},
+	} {
+		got := map[string]bool{}
+		diffSettings("", map[string]any{"log": tc.before}, map[string]any{"log": tc.after}, got)
+		if len(got) != tc.want || tc.want == 1 && !got["log.access"] {
+			t.Errorf("%v to %v: %v", tc.before, tc.after, got)
 		}
 	}
 }

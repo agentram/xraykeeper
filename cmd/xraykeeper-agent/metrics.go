@@ -28,6 +28,8 @@ type agentMetrics struct {
 	quotaBlockedUsers           prometheus.Gauge
 	quotaUsersOver80            prometheus.Gauge
 	quotaUsersOver95            prometheus.Gauge
+	allowanceBytes              prometheus.Gauge
+	allowanceUsedBytes          prometheus.Gauge
 	userTrafficTotalBytes       *prometheus.GaugeVec
 	userWindow30DUsageBytes     *prometheus.GaugeVec
 	userWindow30DQuotaBytes     *prometheus.GaugeVec
@@ -106,15 +108,23 @@ func newAgentMetrics(reg prometheus.Registerer) *agentMetrics {
 		}, []string{"action", "result"}),
 		quotaBlockedUsers: prometheus.NewGauge(prometheus.GaugeOpts{
 			Name: "xraykeeper_agent_quota_blocked_users",
-			Help: "Number of users currently blocked by rolling 30d quota.",
+			Help: "Number of users currently blocked by their traffic quota.",
 		}),
 		quotaUsersOver80: prometheus.NewGauge(prometheus.GaugeOpts{
 			Name: "xraykeeper_agent_quota_users_over_80",
-			Help: "Number of quota-enabled users with rolling 30d usage at or above 80%.",
+			Help: "Number of quota-enabled users with usage at or above 80%.",
 		}),
 		quotaUsersOver95: prometheus.NewGauge(prometheus.GaugeOpts{
 			Name: "xraykeeper_agent_quota_users_over_95",
-			Help: "Number of quota-enabled users with rolling 30d usage at or above 95%.",
+			Help: "Number of quota-enabled users with usage at or above 95%.",
+		}),
+		allowanceBytes: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "xraykeeper_agent_traffic_allowance_bytes",
+			Help: "Monthly traffic allowance of the server. 0 means none is set.",
+		}),
+		allowanceUsedBytes: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "xraykeeper_agent_traffic_allowance_used_bytes",
+			Help: "Traffic of all users since the start of the month of the allowance.",
 		}),
 		userTrafficTotalBytes: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Name: "xraykeeper_agent_user_total_traffic_bytes",
@@ -122,15 +132,15 @@ func newAgentMetrics(reg prometheus.Registerer) *agentMetrics {
 		}, []string{"email", "direction"}),
 		userWindow30DUsageBytes: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Name: "xraykeeper_agent_user_window_30d_usage_bytes",
-			Help: "Per-user usage in bytes for the current rolling 30d window.",
+			Help: "Per-user usage in bytes that counts for the quota: the last 30 days, or since the day of the month set for the user.",
 		}, []string{"email"}),
 		userWindow30DQuotaBytes: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Name: "xraykeeper_agent_user_window_30d_quota_bytes",
-			Help: "Per-user quota in bytes for the current rolling 30d window.",
+			Help: "Per-user quota in bytes for 30 days or a month.",
 		}, []string{"email"}),
 		userQuotaPercent: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Name: "xraykeeper_agent_user_quota_percent",
-			Help: "Per-user rolling 30d quota usage percentage for quota-enabled users.",
+			Help: "Per-user quota usage percentage for quota-enabled users.",
 		}, []string{"email"}),
 		userQuotaBlocked: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Name: "xraykeeper_agent_user_quota_blocked",
@@ -228,6 +238,8 @@ func newAgentMetrics(reg prometheus.Registerer) *agentMetrics {
 		m.quotaBlockedUsers,
 		m.quotaUsersOver80,
 		m.quotaUsersOver95,
+		m.allowanceBytes,
+		m.allowanceUsedBytes,
 		m.userTrafficTotalBytes,
 		m.userWindow30DUsageBytes,
 		m.userWindow30DQuotaBytes,
@@ -384,6 +396,15 @@ func (m *agentMetrics) setUserTrafficTotals(rows []model.UserTraffic) {
 		m.userTrafficTotalBytes.WithLabelValues(email, "downlink").Set(float64(downlink))
 		m.userTrafficTotalBytes.WithLabelValues(email, "total").Set(float64(total))
 	}
+}
+
+// setAllowance publishes the monthly allowance of the server; nil means that none is set.
+func (m *agentMetrics) setAllowance(status *model.AllowanceStatus) {
+	if status == nil {
+		status = &model.AllowanceStatus{}
+	}
+	m.allowanceBytes.Set(float64(status.GB) * 1e9)
+	m.allowanceUsedBytes.Set(float64(status.UsedBytes))
 }
 
 // setUserQuotaStatus publishes per-user rolling-window usage and quota gauges.

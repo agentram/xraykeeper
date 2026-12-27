@@ -42,10 +42,10 @@ func (a *App) newServerDeliveryCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "delivery <server>", Short: "Serve subscriptions from this server's web origin", Args: cobra.ExactArgs(1),
 		RunE: func(_ *cobra.Command, args []string) error {
 			if enable == disable {
-				return errors.New("choose --enable or --disable")
+				return usagef("choose --enable or --disable")
 			}
 			if a.dryRun {
-				return errors.New("server delivery does not support --dry-run")
+				return usagef("server delivery does not support --dry-run")
 			}
 			srv, err := a.store.GetServerByName(a.ctx, args[0])
 			if err != nil {

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"xraykeeper/internal/app"
 	"xraykeeper/internal/app/dto"
 	"xraykeeper/internal/machine/protocol"
 )
@@ -138,5 +139,44 @@ func TestUserPlansAdvertiseOnlySupportedReadCapabilityAndRejectWriteFields(t *te
 `, &fakeBackend{})
 	if unsupported[1].Error.Code != "METHOD_NOT_FOUND" || strings.Contains(string(unsupported[0].Result), "users.plan.read") {
 		t.Fatal("advertised an unsupported planner")
+	}
+}
+
+type fakeGroups struct{ fakeBackend }
+
+func (f *fakeGroups) Groups(context.Context) (dto.GroupPage, error) {
+	f.calls++
+	return dto.GroupPage{Items: []dto.Group{{Name: "family", PeopleTotal: 2}}}, nil
+}
+
+func (f *fakeGroups) GroupPeople(_ context.Context, group, cursor string, limit int) (dto.GroupPeoplePage, error) {
+	f.calls++
+	if group != "family" || cursor != "anna" || limit != 5 {
+		return dto.GroupPeoplePage{}, &app.Error{Code: "GROUP_NOT_FOUND", Details: []string{"line 2"}}
+	}
+	return dto.GroupPeoplePage{Items: []string{"boris"}}, nil
+}
+
+func TestGroupsAreReadOnlyWhereTheEngineHasThem(t *testing.T) {
+	const input = `{"id":"a","method":"engine.hello","params":{"protocolVersion":1}}
+{"id":"b","method":"groups.list","params":{}}
+{"id":"c","method":"groups.people","params":{"group":"family","cursor":"anna","limit":5}}
+{"id":"d","method":"groups.people","params":{"group":"work"}}
+{"id":"e","method":"groups.people","params":{"group":"family","remove":["anna"]}}
+`
+	backend := &fakeGroups{}
+	responses := serveFixture(t, input, backend)
+	if !strings.Contains(string(responses[0].Result), `"groups.read"`) || !strings.Contains(string(responses[1].Result), `"family"`) || !strings.Contains(string(responses[2].Result), `"boris"`) {
+		t.Fatalf("groups are missing: %s %s %s", responses[0].Result, responses[1].Result, responses[2].Result)
+	}
+	if e := responses[3].Error; e == nil || e.Code != "GROUP_NOT_FOUND" || len(e.Details) != 1 {
+		t.Fatalf("got %+v", e)
+	}
+	if e := responses[4].Error; e == nil || e.Code != "INVALID_PARAMS" || backend.calls != 3 {
+		t.Fatalf("an unknown field was accepted: %+v", e)
+	}
+	old := serveFixture(t, input, &fakeBackend{})
+	if strings.Contains(string(old[0].Result), "groups.read") || old[1].Error.Code != "METHOD_NOT_FOUND" || old[2].Error.Code != "METHOD_NOT_FOUND" {
+		t.Fatal("advertised groups that the engine does not have")
 	}
 }

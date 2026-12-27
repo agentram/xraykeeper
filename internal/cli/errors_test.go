@@ -58,7 +58,7 @@ func TestConnectionErrorsNameTheirCause(t *testing.T) {
 			failingSSH(t, tt.stderr, tt.status)
 			for _, args := range [][]string{{"deploy", "main"}, {"server", "test", "main"}, {"restart", "main"}} {
 				status, text := runCLI(t, dir, args...)
-				if status != 1 || !strings.Contains(text, tt.says) || !strings.Contains(text, "\nNext: ") || !strings.HasSuffix(text, "\nCode: "+tt.code+"\n") {
+				if status != exitConnection || !strings.Contains(text, tt.says) || !strings.Contains(text, "\nNext: ") || !strings.HasSuffix(text, "\nCode: "+tt.code+"\n") {
 					t.Errorf("%v: exit %d:\n%s", args, status, text)
 				}
 				if strings.Count(text, "Error: ") != 1 || strings.Contains(text, "Usage:") {
@@ -85,7 +85,11 @@ func TestErrorsWithoutAConnection(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			status, text := runCLI(t, dir, tt.args...)
-			if status != 1 || strings.Count(text, "Error: ") != 1 || strings.Contains(text, "Usage:") {
+			wanted := exitUsage
+			if strings.HasPrefix(name, "unknown server") {
+				wanted = exitConflict
+			}
+			if status != wanted || strings.Count(text, "Error: ") != 1 || strings.Contains(text, "Usage:") {
 				t.Fatalf("exit %d:\n%s", status, text)
 			}
 			for _, want := range tt.want {
@@ -105,7 +109,7 @@ func TestErrorTexts(t *testing.T) {
 	root := NewRootCmd()
 	command := regexp.MustCompile("`xraykeeper ([^`]+)`")
 	for _, code := range []string{
-		"SSH_HOST_UNREACHABLE", "SSH_HOST_KEY_CHANGED", "SSH_HOST_KEY_UNKNOWN", "SSH_ACCESS_FAILED", "SSH_SUDO_REQUIRED", "SSH_PASSWORD_REFUSED", "SSH_PASSWORD_CHANGE_REQUIRED", "SSH_KEY_INSTALL_FAILED", "SERVER_IN_USE", "SERVER_NOT_ACCEPTED", "SERVER_TOO_OLD", "SERVER_ADOPT_CONFLICT", "SERVER_NOT_FOUND", "USER_NOT_FOUND",
+		"SSH_HOST_UNREACHABLE", "SSH_HOST_KEY_CHANGED", "SSH_HOST_KEY_UNKNOWN", "SSH_ACCESS_FAILED", "SSH_SUDO_REQUIRED", "SSH_PASSWORD_REFUSED", "SSH_PASSWORD_CHANGE_REQUIRED", "SSH_KEY_INSTALL_FAILED", "SERVER_IN_USE", "SERVER_NOT_ACCEPTED", "SERVER_TOO_OLD", "SERVER_UPDATE_REQUIRED", "SERVER_ADOPT_CONFLICT", "SERVER_NOT_FOUND", "USER_NOT_FOUND",
 		"NO_ENABLED_SERVERS", "IDENTITY_CONFLICT", "USER_ASSIGNMENT_CONFLICT", "SERVER_BUSY", "BACKUP_FAILED", "TOOL_UNAVAILABLE", "TRAFFIC_CONFIRMATION_REQUIRED",
 		"DELIVERY_UNAVAILABLE", "DELIVERY_HOST_ACTIVE", "DELIVERY_HELD", "SUBSCRIPTION_LABELS_INVALID", "SUBSCRIPTION_NO_READY_PROFILES", "SUBSCRIPTION_NODE_UNAVAILABLE",
 		"SUBSCRIPTION_USER_NOT_FOUND", "WORKSPACE_BUSY", "WORKSPACE_NEWER", "STALE_PLAN", "INVALID_PARAMS", "OPERATION_UNAVAILABLE", "RUNTIME_ASSET_UNAVAILABLE",

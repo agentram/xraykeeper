@@ -199,7 +199,7 @@ func (a *App) newServerSetSSHCmd() *cobra.Command {
 		candidate := *server
 		if cmd.Flags().Changed("ssh-user") {
 			if strings.TrimSpace(user) == "" {
-				return fmt.Errorf("SSH user is required")
+				return usagef("SSH user is required")
 			}
 			candidate.SSHUser = strings.TrimSpace(user)
 		}
@@ -208,7 +208,7 @@ func (a *App) newServerSetSSHCmd() *cobra.Command {
 		}
 		if cmd.Flags().Changed("ssh-port") {
 			if port < 1 || port > 65535 {
-				return fmt.Errorf("invalid SSH port")
+				return usagef("invalid SSH port")
 			}
 			candidate.SSHPort = port
 		}

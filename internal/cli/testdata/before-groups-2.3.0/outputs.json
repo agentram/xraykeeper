@@ -1,0 +1,959 @@
+{
+ "config of back1": {
+  "api": {
+   "services": [
+    "StatsService",
+    "HandlerService"
+   ],
+   "tag": "api"
+  },
+  "dns": {
+   "queryStrategy": "UseIPv4",
+   "servers": [
+    "9.9.9.9",
+    "149.112.112.112"
+   ]
+  },
+  "inbounds": [
+   {
+    "listen": "0.0.0.0",
+    "port": 10085,
+    "protocol": "dokodemo-door",
+    "settings": {
+     "address": "127.0.0.1"
+    },
+    "tag": "api"
+   },
+   {
+    "listen": "0.0.0.0",
+    "port": 443,
+    "protocol": "vless",
+    "settings": {
+     "clients": [
+      {
+       "email": "alice@global",
+       "flow": "xtls-rprx-vision",
+       "id": "11111111-1111-4111-8111-111111111111"
+      },
+      {
+       "email": "bob@example.test",
+       "flow": "xtls-rprx-vision",
+       "id": "22222222-2222-4222-8222-222222222222"
+      },
+      {
+       "email": "dave@global",
+       "flow": "xtls-rprx-vision",
+       "id": "44444444-4444-4444-8444-444444444444"
+      },
+      {
+       "email": "proxy-service@cluster",
+       "flow": "xtls-rprx-vision",
+       "id": "d3e2ee21-50d6-4344-8a84-034b63db49b9"
+      }
+     ],
+     "decryption": "none"
+    },
+    "sniffing": {
+     "destOverride": [
+      "http",
+      "tls",
+      "quic"
+     ],
+     "enabled": true,
+     "routeOnly": true
+    },
+    "streamSettings": {
+     "network": "tcp",
+     "realitySettings": {
+      "privateKey": "the key of back1",
+      "serverNames": [
+       "www.trip.com"
+      ],
+      "shortIds": [
+       "ec5bdc6ea608a88f"
+      ],
+      "show": false,
+      "target": "www.trip.com:443",
+      "xver": 0
+     },
+     "security": "reality"
+    },
+    "tag": "vless-reality"
+   }
+  ],
+  "log": {
+   "access": "/var/log/xraykeeper/xray-access.log",
+   "loglevel": "warning"
+  },
+  "outbounds": [
+   {
+    "protocol": "freedom",
+    "settings": {
+     "domainStrategy": "UseIPv4"
+    },
+    "tag": "direct"
+   },
+   {
+    "protocol": "blackhole",
+    "tag": "block"
+   },
+   {
+    "protocol": "freedom",
+    "settings": {
+     "domainStrategy": "UseIPv4"
+    },
+    "tag": "api"
+   }
+  ],
+  "policy": {
+   "levels": {
+    "0": {
+     "statsUserDownlink": true,
+     "statsUserOnline": true,
+     "statsUserUplink": true
+    }
+   },
+   "system": {
+    "statsInboundDownlink": true,
+    "statsInboundUplink": true,
+    "statsOutboundDownlink": true,
+    "statsOutboundUplink": true
+   }
+  },
+  "routing": {
+   "domainStrategy": "AsIs",
+   "rules": [
+    {
+     "inboundTag": [
+      "api"
+     ],
+     "outboundTag": "api",
+     "type": "field"
+    },
+    {
+     "ip": [
+      "::/0"
+     ],
+     "outboundTag": "block",
+     "type": "field"
+    },
+    {
+     "outboundTag": "block",
+     "protocol": [
+      "bittorrent"
+     ],
+     "type": "field"
+    },
+    {
+     "domain": [
+      "geosite:category-public-tracker"
+     ],
+     "outboundTag": "block",
+     "type": "field"
+    }
+   ]
+  },
+  "stats": {}
+ },
+ "config of back2": {
+  "api": {
+   "services": [
+    "StatsService",
+    "HandlerService"
+   ],
+   "tag": "api"
+  },
+  "dns": {
+   "queryStrategy": "UseIPv4",
+   "servers": [
+    "9.9.9.9",
+    "149.112.112.112"
+   ]
+  },
+  "inbounds": [
+   {
+    "listen": "0.0.0.0",
+    "port": 10085,
+    "protocol": "dokodemo-door",
+    "settings": {
+     "address": "127.0.0.1"
+    },
+    "tag": "api"
+   },
+   {
+    "listen": "0.0.0.0",
+    "port": 443,
+    "protocol": "vless",
+    "settings": {
+     "clients": [
+      {
+       "email": "alice@global",
+       "flow": "xtls-rprx-vision",
+       "id": "11111111-1111-4111-8111-111111111111"
+      },
+      {
+       "email": "bob@example.test",
+       "flow": "xtls-rprx-vision",
+       "id": "22222222-2222-4222-8222-222222222222"
+      },
+      {
+       "email": "dave@global",
+       "flow": "xtls-rprx-vision",
+       "id": "44444444-4444-4444-8444-444444444444"
+      },
+      {
+       "email": "proxy-service@cluster",
+       "flow": "xtls-rprx-vision",
+       "id": "d3e2ee21-50d6-4344-8a84-034b63db49b9"
+      }
+     ],
+     "decryption": "none"
+    },
+    "sniffing": {
+     "destOverride": [
+      "http",
+      "tls",
+      "quic"
+     ],
+     "enabled": true,
+     "routeOnly": true
+    },
+    "streamSettings": {
+     "network": "tcp",
+     "realitySettings": {
+      "privateKey": "the key of back2",
+      "serverNames": [
+       "www.trip.com"
+      ],
+      "shortIds": [
+       "ec5bdc6ea608a88f"
+      ],
+      "show": false,
+      "target": "www.trip.com:443",
+      "xver": 0
+     },
+     "security": "reality"
+    },
+    "tag": "vless-reality"
+   }
+  ],
+  "log": {
+   "access": "/var/log/xraykeeper/xray-access.log",
+   "loglevel": "warning"
+  },
+  "outbounds": [
+   {
+    "protocol": "freedom",
+    "settings": {
+     "domainStrategy": "UseIPv4"
+    },
+    "tag": "direct"
+   },
+   {
+    "protocol": "blackhole",
+    "tag": "block"
+   },
+   {
+    "protocol": "freedom",
+    "settings": {
+     "domainStrategy": "UseIPv4"
+    },
+    "tag": "api"
+   }
+  ],
+  "policy": {
+   "levels": {
+    "0": {
+     "statsUserDownlink": true,
+     "statsUserOnline": true,
+     "statsUserUplink": true
+    }
+   },
+   "system": {
+    "statsInboundDownlink": true,
+    "statsInboundUplink": true,
+    "statsOutboundDownlink": true,
+    "statsOutboundUplink": true
+   }
+  },
+  "routing": {
+   "domainStrategy": "AsIs",
+   "rules": [
+    {
+     "inboundTag": [
+      "api"
+     ],
+     "outboundTag": "api",
+     "type": "field"
+    },
+    {
+     "ip": [
+      "::/0"
+     ],
+     "outboundTag": "block",
+     "type": "field"
+    },
+    {
+     "outboundTag": "block",
+     "protocol": [
+      "bittorrent"
+     ],
+     "type": "field"
+    },
+    {
+     "domain": [
+      "geosite:category-public-tracker"
+     ],
+     "outboundTag": "block",
+     "type": "field"
+    }
+   ]
+  },
+  "stats": {}
+ },
+ "config of edge": {
+  "api": {
+   "services": [
+    "StatsService",
+    "HandlerService"
+   ],
+   "tag": "api"
+  },
+  "dns": {
+   "queryStrategy": "UseIPv4",
+   "servers": [
+    "9.9.9.9",
+    "149.112.112.112"
+   ]
+  },
+  "inbounds": [
+   {
+    "listen": "0.0.0.0",
+    "port": 10085,
+    "protocol": "dokodemo-door",
+    "settings": {
+     "address": "127.0.0.1"
+    },
+    "tag": "api"
+   },
+   {
+    "listen": "0.0.0.0",
+    "port": 443,
+    "protocol": "vless",
+    "settings": {
+     "clients": [
+      {
+       "email": "alice@global",
+       "flow": "xtls-rprx-vision",
+       "id": "11111111-1111-4111-8111-111111111111"
+      },
+      {
+       "email": "bob@example.test",
+       "flow": "xtls-rprx-vision",
+       "id": "22222222-2222-4222-8222-222222222222"
+      },
+      {
+       "email": "dave@global",
+       "flow": "xtls-rprx-vision",
+       "id": "44444444-4444-4444-8444-444444444444"
+      }
+     ],
+     "decryption": "none"
+    },
+    "sniffing": {
+     "destOverride": [
+      "http",
+      "tls",
+      "quic"
+     ],
+     "enabled": true,
+     "routeOnly": true
+    },
+    "streamSettings": {
+     "network": "tcp",
+     "realitySettings": {
+      "privateKey": "the key of edge",
+      "serverNames": [
+       "www.trip.com"
+      ],
+      "shortIds": [
+       "15f066dc239bf8ba"
+      ],
+      "show": false,
+      "target": "www.trip.com:443",
+      "xver": 0
+     },
+     "security": "reality"
+    },
+    "tag": "vless-reality"
+   }
+  ],
+  "log": {
+   "access": "/var/log/xraykeeper/xray-access.log",
+   "loglevel": "warning"
+  },
+  "outbounds": [
+   {
+    "protocol": "blackhole",
+    "tag": "block"
+   },
+   {
+    "protocol": "freedom",
+    "settings": {
+     "domainStrategy": "UseIPv4"
+    },
+    "tag": "direct"
+   },
+   {
+    "protocol": "freedom",
+    "settings": {
+     "domainStrategy": "UseIPv4"
+    },
+    "tag": "api"
+   },
+   {
+    "protocol": "vless",
+    "settings": {
+     "address": "haproxy",
+     "encryption": "none",
+     "flow": "xtls-rprx-vision",
+     "id": "d3e2ee21-50d6-4344-8a84-034b63db49b9",
+     "port": 15443
+    },
+    "streamSettings": {
+     "network": "tcp",
+     "realitySettings": {
+      "fingerprint": "chrome",
+      "publicKey": "p7nw_tSQLxvl0X6MERkmfurSFiNRNbXFdTMUdRjGDCw",
+      "serverName": "www.trip.com",
+      "shortId": "ec5bdc6ea608a88f",
+      "spiderX": "/"
+     },
+     "security": "reality"
+    },
+    "tag": "foreign-pool"
+   }
+  ],
+  "policy": {
+   "levels": {
+    "0": {
+     "statsUserDownlink": true,
+     "statsUserOnline": true,
+     "statsUserUplink": true
+    }
+   },
+   "system": {
+    "statsInboundDownlink": true,
+    "statsInboundUplink": true,
+    "statsOutboundDownlink": true,
+    "statsOutboundUplink": true
+   }
+  },
+  "routing": {
+   "domainStrategy": "AsIs",
+   "rules": [
+    {
+     "inboundTag": [
+      "api"
+     ],
+     "outboundTag": "api",
+     "type": "field"
+    },
+    {
+     "ip": [
+      "::/0"
+     ],
+     "outboundTag": "block",
+     "type": "field"
+    },
+    {
+     "outboundTag": "block",
+     "protocol": [
+      "bittorrent"
+     ],
+     "type": "field"
+    },
+    {
+     "domain": [
+      "geosite:category-public-tracker"
+     ],
+     "outboundTag": "block",
+     "type": "field"
+    },
+    {
+     "domain": [
+      "geosite:ru-available-only-inside",
+      "regexp:.*\\.ru$",
+      "regexp:.*\\.su$",
+      "regexp:.*\\.xn--p1ai$"
+     ],
+     "outboundTag": "direct",
+     "type": "field"
+    },
+    {
+     "ip": [
+      "geoip:ru",
+      "geoip:private"
+     ],
+     "outboundTag": "direct",
+     "type": "field"
+    },
+    {
+     "inboundTag": [
+      "vless-reality"
+     ],
+     "outboundTag": "foreign-pool",
+     "type": "field"
+    }
+   ]
+  },
+  "stats": {}
+ },
+ "config of main": {
+  "api": {
+   "services": [
+    "StatsService",
+    "HandlerService"
+   ],
+   "tag": "api"
+  },
+  "dns": {
+   "queryStrategy": "UseIPv4",
+   "servers": [
+    "9.9.9.9",
+    "149.112.112.112"
+   ]
+  },
+  "inbounds": [
+   {
+    "listen": "0.0.0.0",
+    "port": 10085,
+    "protocol": "dokodemo-door",
+    "settings": {
+     "address": "127.0.0.1"
+    },
+    "tag": "api"
+   },
+   {
+    "listen": "0.0.0.0",
+    "port": 443,
+    "protocol": "vless",
+    "settings": {
+     "clients": [
+      {
+       "email": "alice@global",
+       "flow": "xtls-rprx-vision",
+       "id": "11111111-1111-4111-8111-111111111111"
+      },
+      {
+       "email": "bob@example.test",
+       "flow": "xtls-rprx-vision",
+       "id": "22222222-2222-4222-8222-222222222222"
+      },
+      {
+       "email": "dave@global",
+       "flow": "xtls-rprx-vision",
+       "id": "44444444-4444-4444-8444-444444444444"
+      }
+     ],
+     "decryption": "none"
+    },
+    "sniffing": {
+     "destOverride": [
+      "http",
+      "tls",
+      "quic"
+     ],
+     "enabled": true,
+     "routeOnly": true
+    },
+    "streamSettings": {
+     "network": "tcp",
+     "realitySettings": {
+      "privateKey": "the key of main",
+      "serverNames": [
+       "www.trip.com"
+      ],
+      "shortIds": [
+       "ec5bdc6ea608a88f"
+      ],
+      "show": false,
+      "target": "www.trip.com:443",
+      "xver": 0
+     },
+     "security": "reality"
+    },
+    "tag": "vless-reality"
+   }
+  ],
+  "log": {
+   "access": "/var/log/xraykeeper/xray-access.log",
+   "loglevel": "warning"
+  },
+  "outbounds": [
+   {
+    "protocol": "freedom",
+    "settings": {
+     "domainStrategy": "UseIPv4"
+    },
+    "tag": "direct"
+   },
+   {
+    "protocol": "blackhole",
+    "tag": "block"
+   },
+   {
+    "protocol": "freedom",
+    "settings": {
+     "domainStrategy": "UseIPv4"
+    },
+    "tag": "api"
+   }
+  ],
+  "policy": {
+   "levels": {
+    "0": {
+     "statsUserDownlink": true,
+     "statsUserOnline": true,
+     "statsUserUplink": true
+    }
+   },
+   "system": {
+    "statsInboundDownlink": true,
+    "statsInboundUplink": true,
+    "statsOutboundDownlink": true,
+    "statsOutboundUplink": true
+   }
+  },
+  "routing": {
+   "domainStrategy": "AsIs",
+   "rules": [
+    {
+     "inboundTag": [
+      "api"
+     ],
+     "outboundTag": "api",
+     "type": "field"
+    },
+    {
+     "ip": [
+      "::/0"
+     ],
+     "outboundTag": "block",
+     "type": "field"
+    },
+    {
+     "outboundTag": "block",
+     "protocol": [
+      "bittorrent"
+     ],
+     "type": "field"
+    },
+    {
+     "domain": [
+      "geosite:category-public-tracker"
+     ],
+     "outboundTag": "block",
+     "type": "field"
+    }
+   ]
+  },
+  "stats": {}
+ },
+ "config of old": {
+  "api": {
+   "services": [
+    "StatsService",
+    "HandlerService"
+   ],
+   "tag": "api"
+  },
+  "dns": {
+   "queryStrategy": "UseIPv4",
+   "servers": [
+    "9.9.9.9",
+    "149.112.112.112"
+   ]
+  },
+  "inbounds": [
+   {
+    "listen": "0.0.0.0",
+    "port": 10085,
+    "protocol": "dokodemo-door",
+    "settings": {
+     "address": "127.0.0.1"
+    },
+    "tag": "api"
+   },
+   {
+    "listen": "0.0.0.0",
+    "port": 443,
+    "protocol": "vless",
+    "settings": {
+     "clients": [
+      {
+       "email": "alice@global",
+       "flow": "xtls-rprx-vision",
+       "id": "11111111-1111-4111-8111-111111111111"
+      },
+      {
+       "email": "bob@example.test",
+       "flow": "xtls-rprx-vision",
+       "id": "22222222-2222-4222-8222-222222222222"
+      },
+      {
+       "email": "dave@global",
+       "flow": "xtls-rprx-vision",
+       "id": "44444444-4444-4444-8444-444444444444"
+      }
+     ],
+     "decryption": "none"
+    },
+    "sniffing": {
+     "destOverride": [
+      "http",
+      "tls",
+      "quic"
+     ],
+     "enabled": true,
+     "routeOnly": true
+    },
+    "streamSettings": {
+     "network": "tcp",
+     "realitySettings": {
+      "privateKey": "the key of old",
+      "serverNames": [
+       "www.trip.com"
+      ],
+      "shortIds": [
+       "ec5bdc6ea608a88f"
+      ],
+      "show": false,
+      "target": "www.trip.com:443",
+      "xver": 0
+     },
+     "security": "reality"
+    },
+    "tag": "vless-reality"
+   }
+  ],
+  "log": {
+   "access": "/var/log/xraykeeper/xray-access.log",
+   "loglevel": "warning"
+  },
+  "outbounds": [
+   {
+    "protocol": "freedom",
+    "settings": {
+     "domainStrategy": "UseIPv4"
+    },
+    "tag": "direct"
+   },
+   {
+    "protocol": "blackhole",
+    "tag": "block"
+   },
+   {
+    "protocol": "freedom",
+    "settings": {
+     "domainStrategy": "UseIPv4"
+    },
+    "tag": "api"
+   }
+  ],
+  "policy": {
+   "levels": {
+    "0": {
+     "statsUserDownlink": true,
+     "statsUserOnline": true,
+     "statsUserUplink": true
+    }
+   },
+   "system": {
+    "statsInboundDownlink": true,
+    "statsInboundUplink": true,
+    "statsOutboundDownlink": true,
+    "statsOutboundUplink": true
+   }
+  },
+  "routing": {
+   "domainStrategy": "AsIs",
+   "rules": [
+    {
+     "inboundTag": [
+      "api"
+     ],
+     "outboundTag": "api",
+     "type": "field"
+    },
+    {
+     "ip": [
+      "::/0"
+     ],
+     "outboundTag": "block",
+     "type": "field"
+    },
+    {
+     "outboundTag": "block",
+     "protocol": [
+      "bittorrent"
+     ],
+     "type": "field"
+    },
+    {
+     "domain": [
+      "geosite:category-public-tracker"
+     ],
+     "outboundTag": "block",
+     "type": "field"
+    }
+   ]
+  },
+  "stats": {}
+ },
+ "dry run: server disable main": [
+  "dry-run: would take server main out of use",
+  "dry-run: local state and servers unchanged"
+ ],
+ "dry run: server enable old": [
+  "dry-run: would take server old into use",
+  "dry-run: local state and servers unchanged"
+ ],
+ "dry run: server remove main": [
+  "removal plan for server main (192.0.2.13)",
+  "- the server is not contacted; its runtime keeps running if it is still up",
+  "- users on this server: 4 (accounts on other servers are kept)",
+  "- published in subscriptions: true",
+  "- local history removed: 0 deploy revisions, 0 backup records (backup files stay on disk)",
+  "dry-run: nothing removed"
+ ],
+ "dry run: user add --username ALICE": [
+  "error: user \"alice\" already exists on back1 and differs from \"ALICE\" only in letter case, which Xray ignores; choose another name"
+ ],
+ "dry run: user add --username alice": [
+  "error: USER_ASSIGNMENT_CONFLICT"
+ ],
+ "dry run: user add --username erin --uuid 55555555-5555-4555-8555-555555555555 --expiry 2099-05-01 --quota-bytes 4096": [
+  "dry-run: would add user erin (erin@global) on back1: enabled=true expiry=2099-05-01 quota=4096 bytes",
+  "dry-run: would add user erin (erin@global) on back2: enabled=true expiry=2099-05-01 quota=4096 bytes",
+  "dry-run: would add user erin (erin@global) on edge: enabled=true expiry=2099-05-01 quota=4096 bytes",
+  "dry-run: would add user erin (erin@global) on main: enabled=true expiry=2099-05-01 quota=4096 bytes",
+  "dry-run: local state and servers unchanged"
+ ],
+ "dry run: user disable --username bob": [
+  "dry-run: would set user bob on back1: enabled true -> false",
+  "dry-run: would set user bob on back2: enabled true -> false",
+  "dry-run: would set user bob on edge: enabled true -> false",
+  "dry-run: would set user bob on main: enabled true -> false",
+  "dry-run: local state and servers unchanged"
+ ],
+ "dry run: user enable --username carol": [
+  "dry-run: would set user carol on back1: enabled false -> true",
+  "dry-run: would set user carol on back2: enabled false -> true",
+  "dry-run: would set user carol on edge: enabled false -> true",
+  "dry-run: would set user carol on main: enabled false -> true",
+  "dry-run: local state and servers unchanged"
+ ],
+ "dry run: user expiry-clear --username bob": [
+  "dry-run: would set user bob on back1: expiry 2099-12-31 -> none, enabled true -> true",
+  "dry-run: would set user bob on back2: expiry 2099-12-31 -> none, enabled true -> true",
+  "dry-run: would set user bob on edge: expiry 2099-12-31 -> none, enabled true -> true",
+  "dry-run: would set user bob on main: expiry 2099-12-31 -> none, enabled true -> true",
+  "dry-run: local state and servers unchanged"
+ ],
+ "dry run: user expiry-set --username dave --date 2099-01-02": [
+  "dry-run: would set user dave on back1: expiry none -> 2099-01-02, enabled true -> true",
+  "dry-run: would set user dave on back2: expiry none -> 2099-01-02, enabled true -> true",
+  "dry-run: would set user dave on edge: expiry none -> 2099-01-02, enabled true -> true",
+  "dry-run: would set user dave on main: expiry none -> 2099-01-02, enabled true -> true",
+  "dry-run: would finish an earlier change of user dave on back2",
+  "dry-run: local state and servers unchanged"
+ ],
+ "dry run: user quota-reset --username bob": [
+  "dry-run: would clear the quota block of user bob on back1 (blocked in local state: false)",
+  "dry-run: would clear the quota block of user bob on back2 (blocked in local state: false)",
+  "dry-run: would clear the quota block of user bob on edge (blocked in local state: false)",
+  "dry-run: would clear the quota block of user bob on main (blocked in local state: false)",
+  "dry-run: local state and servers unchanged"
+ ],
+ "dry run: user quota-set --username bob --monthly-gb 7": [
+  "dry-run: would set user bob on back1: quota 107374182400 bytes -> 7516192768 bytes",
+  "dry-run: would set user bob on back2: quota 107374182400 bytes -> 7516192768 bytes",
+  "dry-run: would set user bob on edge: quota 107374182400 bytes -> 7516192768 bytes",
+  "dry-run: would set user bob on main: quota 107374182400 bytes -> 7516192768 bytes",
+  "dry-run: local state and servers unchanged"
+ ],
+ "dry run: user reconcile --from-server main --all": [
+  "reconcile plan: from main -> 4 target(s)",
+  "- add dave on old",
+  "dry-run mode. Re-run with --apply to persist changes."
+ ],
+ "dry run: user rm --username alice": [
+  "dry-run: would remove user alice (alice@global) from back1",
+  "dry-run: would remove user alice (alice@global) from back2",
+  "dry-run: would remove user alice (alice@global) from edge",
+  "dry-run: would remove user alice (alice@global) from main",
+  "dry-run: would remove user alice (alice@global) from old",
+  "dry-run: local state and servers unchanged"
+ ],
+ "dry run: user rm --username nobody": [
+  "error: USER_ASSIGNMENT_CONFLICT"
+ ],
+ "link of alice on back1": "vless://11111111-1111-4111-8111-111111111111@back1.example.test:443?security=reality&encryption=none&pbk=p7nw_tSQLxvl0X6MERkmfurSFiNRNbXFdTMUdRjGDCw&fp=firefox&type=tcp&flow=xtls-rprx-vision&sni=www.trip.com&sid=ec5bdc6ea608a88f&spx=%2Fassets%2F48c31132c8be.js&support-x25519mlkem768=true#xraykeeper-alice-vless-reality-tcp-vision",
+ "link of alice on back2": "vless://11111111-1111-4111-8111-111111111111@back2.example.test:443?security=reality&encryption=none&pbk=p7nw_tSQLxvl0X6MERkmfurSFiNRNbXFdTMUdRjGDCw&fp=firefox&type=tcp&flow=xtls-rprx-vision&sni=www.trip.com&sid=ec5bdc6ea608a88f&spx=%2Fassets%2Fe69745c18fb1.js&support-x25519mlkem768=true#xraykeeper-alice-vless-reality-tcp-vision",
+ "link of alice on edge": "vless://11111111-1111-4111-8111-111111111111@edge.example.test:443?security=reality&encryption=none&pbk=NWFHYD3QPwU4ymMOzHqUOsZuum1PxVOj9eJjJhNqgDA&fp=firefox&type=tcp&flow=xtls-rprx-vision&sni=www.trip.com&sid=15f066dc239bf8ba&spx=%2Fassets%2Fb4b1ca3b4de4.js&support-x25519mlkem768=true#xraykeeper-alice-vless-reality-tcp-vision",
+ "link of alice on main": "vless://11111111-1111-4111-8111-111111111111@main.example.test:443?security=reality&encryption=none&pbk=p7nw_tSQLxvl0X6MERkmfurSFiNRNbXFdTMUdRjGDCw&fp=firefox&type=tcp&flow=xtls-rprx-vision&sni=www.trip.com&sid=ec5bdc6ea608a88f&spx=%2Fassets%2F08ac542059c2.js&support-x25519mlkem768=true#xraykeeper-alice-vless-reality-tcp-vision",
+ "link of alice on old": "vless://11111111-1111-4111-8111-111111111111@old.example.test:443?security=reality&encryption=none&pbk=p7nw_tSQLxvl0X6MERkmfurSFiNRNbXFdTMUdRjGDCw&fp=firefox&type=tcp&flow=xtls-rprx-vision&sni=www.trip.com&sid=ec5bdc6ea608a88f&spx=%2Fassets%2Fa31fc4900407.js&support-x25519mlkem768=true#xraykeeper-alice-vless-reality-tcp-vision",
+ "link of bob on back1": "vless://22222222-2222-4222-8222-222222222222@back1.example.test:443?security=reality&encryption=none&pbk=p7nw_tSQLxvl0X6MERkmfurSFiNRNbXFdTMUdRjGDCw&fp=firefox&type=tcp&flow=xtls-rprx-vision&sni=www.trip.com&sid=ec5bdc6ea608a88f&spx=%2Fassets%2Fef85678dbba6.js&support-x25519mlkem768=true#xraykeeper-bob-vless-reality-tcp-vision",
+ "link of bob on back2": "vless://22222222-2222-4222-8222-222222222222@back2.example.test:443?security=reality&encryption=none&pbk=p7nw_tSQLxvl0X6MERkmfurSFiNRNbXFdTMUdRjGDCw&fp=firefox&type=tcp&flow=xtls-rprx-vision&sni=www.trip.com&sid=ec5bdc6ea608a88f&spx=%2Fassets%2F5d4e6fb1c8d1.js&support-x25519mlkem768=true#xraykeeper-bob-vless-reality-tcp-vision",
+ "link of bob on edge": "vless://22222222-2222-4222-8222-222222222222@edge.example.test:443?security=reality&encryption=none&pbk=NWFHYD3QPwU4ymMOzHqUOsZuum1PxVOj9eJjJhNqgDA&fp=firefox&type=tcp&flow=xtls-rprx-vision&sni=www.trip.com&sid=15f066dc239bf8ba&spx=%2Fassets%2F29a3d209e4f1.js&support-x25519mlkem768=true#xraykeeper-bob-vless-reality-tcp-vision",
+ "link of bob on main": "vless://22222222-2222-4222-8222-222222222222@main.example.test:443?security=reality&encryption=none&pbk=p7nw_tSQLxvl0X6MERkmfurSFiNRNbXFdTMUdRjGDCw&fp=firefox&type=tcp&flow=xtls-rprx-vision&sni=www.trip.com&sid=ec5bdc6ea608a88f&spx=%2Fassets%2Fcc4fdc379831.js&support-x25519mlkem768=true#xraykeeper-bob-vless-reality-tcp-vision",
+ "link of bob on old": "vless://22222222-2222-4222-8222-222222222222@old.example.test:443?security=reality&encryption=none&pbk=p7nw_tSQLxvl0X6MERkmfurSFiNRNbXFdTMUdRjGDCw&fp=firefox&type=tcp&flow=xtls-rprx-vision&sni=www.trip.com&sid=ec5bdc6ea608a88f&spx=%2Fassets%2Fe616fec3fc5a.js&support-x25519mlkem768=true#xraykeeper-bob-vless-reality-tcp-vision",
+ "link of carol on back1": "vless://33333333-3333-4333-8333-333333333333@back1.example.test:443?security=reality&encryption=none&pbk=p7nw_tSQLxvl0X6MERkmfurSFiNRNbXFdTMUdRjGDCw&fp=firefox&type=tcp&flow=xtls-rprx-vision&sni=www.trip.com&sid=ec5bdc6ea608a88f&spx=%2Fassets%2F0a728ef1f9f6.js&support-x25519mlkem768=true#xraykeeper-carol-vless-reality-tcp-vision",
+ "link of carol on back2": "vless://33333333-3333-4333-8333-333333333333@back2.example.test:443?security=reality&encryption=none&pbk=p7nw_tSQLxvl0X6MERkmfurSFiNRNbXFdTMUdRjGDCw&fp=firefox&type=tcp&flow=xtls-rprx-vision&sni=www.trip.com&sid=ec5bdc6ea608a88f&spx=%2Fassets%2Faf5124aa159b.js&support-x25519mlkem768=true#xraykeeper-carol-vless-reality-tcp-vision",
+ "link of carol on edge": "vless://33333333-3333-4333-8333-333333333333@edge.example.test:443?security=reality&encryption=none&pbk=NWFHYD3QPwU4ymMOzHqUOsZuum1PxVOj9eJjJhNqgDA&fp=firefox&type=tcp&flow=xtls-rprx-vision&sni=www.trip.com&sid=15f066dc239bf8ba&spx=%2Fassets%2F1543521f9ba3.js&support-x25519mlkem768=true#xraykeeper-carol-vless-reality-tcp-vision",
+ "link of carol on main": "vless://33333333-3333-4333-8333-333333333333@main.example.test:443?security=reality&encryption=none&pbk=p7nw_tSQLxvl0X6MERkmfurSFiNRNbXFdTMUdRjGDCw&fp=firefox&type=tcp&flow=xtls-rprx-vision&sni=www.trip.com&sid=ec5bdc6ea608a88f&spx=%2Fassets%2F0c4e78209186.js&support-x25519mlkem768=true#xraykeeper-carol-vless-reality-tcp-vision",
+ "link of carol on old": "vless://33333333-3333-4333-8333-333333333333@old.example.test:443?security=reality&encryption=none&pbk=p7nw_tSQLxvl0X6MERkmfurSFiNRNbXFdTMUdRjGDCw&fp=firefox&type=tcp&flow=xtls-rprx-vision&sni=www.trip.com&sid=ec5bdc6ea608a88f&spx=%2Fassets%2Fa20fe4bcae4c.js&support-x25519mlkem768=true#xraykeeper-carol-vless-reality-tcp-vision",
+ "link of dave on back1": "vless://44444444-4444-4444-8444-444444444444@back1.example.test:443?security=reality&encryption=none&pbk=p7nw_tSQLxvl0X6MERkmfurSFiNRNbXFdTMUdRjGDCw&fp=firefox&type=tcp&flow=xtls-rprx-vision&sni=www.trip.com&sid=ec5bdc6ea608a88f&spx=%2Fassets%2Fbb44224fd03c.js&support-x25519mlkem768=true#xraykeeper-dave-vless-reality-tcp-vision",
+ "link of dave on back2": "vless://44444444-4444-4444-8444-444444444444@back2.example.test:443?security=reality&encryption=none&pbk=p7nw_tSQLxvl0X6MERkmfurSFiNRNbXFdTMUdRjGDCw&fp=firefox&type=tcp&flow=xtls-rprx-vision&sni=www.trip.com&sid=ec5bdc6ea608a88f&spx=%2Fassets%2Ffa26c0ef78ab.js&support-x25519mlkem768=true#xraykeeper-dave-vless-reality-tcp-vision",
+ "link of dave on edge": "vless://44444444-4444-4444-8444-444444444444@edge.example.test:443?security=reality&encryption=none&pbk=NWFHYD3QPwU4ymMOzHqUOsZuum1PxVOj9eJjJhNqgDA&fp=firefox&type=tcp&flow=xtls-rprx-vision&sni=www.trip.com&sid=15f066dc239bf8ba&spx=%2Fassets%2F9f010af3c700.js&support-x25519mlkem768=true#xraykeeper-dave-vless-reality-tcp-vision",
+ "link of dave on main": "vless://44444444-4444-4444-8444-444444444444@main.example.test:443?security=reality&encryption=none&pbk=p7nw_tSQLxvl0X6MERkmfurSFiNRNbXFdTMUdRjGDCw&fp=firefox&type=tcp&flow=xtls-rprx-vision&sni=www.trip.com&sid=ec5bdc6ea608a88f&spx=%2Fassets%2Ff7bf89f8f2ad.js&support-x25519mlkem768=true#xraykeeper-dave-vless-reality-tcp-vision",
+ "people in Desk": "{\"items\":[{\"missingNodes\":0,\"nodeIds\":[\"node-1\",\"node-2\",\"node-3\",\"node-4\",\"node-5\"],\"username\":\"alice\",\"configuredNodes\":5,\"enabledNodes\":4,\"eligibleNodes\":4,\"disabledNodes\":0,\"expiredNodes\":0,\"blockedNodes\":0,\"quotaMinBytes\":0,\"quotaMaxBytes\":0,\"defaultQuotaNodes\":4,\"unmeteredNodes\":0,\"policyDiff\":false,\"identityConflict\":false},{\"missingNodes\":0,\"nodeIds\":[\"node-1\",\"node-2\",\"node-3\",\"node-4\",\"node-5\"],\"username\":\"bob\",\"configuredNodes\":5,\"enabledNodes\":4,\"eligibleNodes\":4,\"disabledNodes\":0,\"expiredNodes\":0,\"blockedNodes\":0,\"earliestExpiry\":\"2100-01-01T00:00:00Z\",\"quotaMinBytes\":107374182400,\"quotaMaxBytes\":107374182400,\"defaultQuotaNodes\":0,\"unmeteredNodes\":0,\"policyDiff\":false,\"identityConflict\":false},{\"missingNodes\":0,\"nodeIds\":[\"node-1\",\"node-2\",\"node-3\",\"node-4\",\"node-5\"],\"username\":\"carol\",\"configuredNodes\":5,\"enabledNodes\":4,\"eligibleNodes\":0,\"disabledNodes\":4,\"expiredNodes\":0,\"blockedNodes\":0,\"quotaMinBytes\":0,\"quotaMaxBytes\":0,\"defaultQuotaNodes\":4,\"unmeteredNodes\":0,\"policyDiff\":false,\"identityConflict\":false},{\"missingNodes\":0,\"nodeIds\":[\"node-1\",\"node-2\",\"node-3\",\"node-4\"],\"username\":\"dave\",\"configuredNodes\":4,\"enabledNodes\":4,\"eligibleNodes\":4,\"disabledNodes\":0,\"expiredNodes\":0,\"blockedNodes\":0,\"quotaMinBytes\":0,\"quotaMaxBytes\":0,\"defaultQuotaNodes\":4,\"unmeteredNodes\":0,\"policyDiff\":false,\"identityConflict\":false}]}",
+ "plan to create Alice": "{\"action\":\"create\",\"username\":\"Alice\",\"scope\":\"all_enabled_servers\",\"digest\":\"\",\"generatedAt\":\"\",\"executionAvailable\":false,\"targets\":[{\"serverId\":\"node-2\",\"name\":\"back1\",\"role\":\"vpn\",\"profiles\":[\"vless-reality-tcp-vision\"],\"before\":null,\"after\":{\"enabled\":true,\"quotaEnabled\":true,\"quotaBlocked\":false},\"issues\":[]},{\"serverId\":\"node-3\",\"name\":\"back2\",\"role\":\"vpn\",\"profiles\":[\"vless-reality-tcp-vision\"],\"before\":null,\"after\":{\"enabled\":true,\"quotaEnabled\":true,\"quotaBlocked\":false},\"issues\":[]},{\"serverId\":\"node-1\",\"name\":\"edge\",\"role\":\"proxy\",\"profiles\":[\"vless-reality-tcp-vision\"],\"before\":null,\"after\":{\"enabled\":true,\"quotaEnabled\":true,\"quotaBlocked\":false},\"issues\":[]},{\"serverId\":\"node-4\",\"name\":\"main\",\"role\":\"vpn\",\"profiles\":[\"vless-reality-tcp-vision\"],\"before\":null,\"after\":{\"enabled\":true,\"quotaEnabled\":true,\"quotaBlocked\":false},\"issues\":[]}],\"issues\":[\"USER_ASSIGNMENT_CONFLICT\"],\"requiredSteps\":[\"transport_and_policy_preflight\",\"stored_plan_and_writer_locks\",\"verified_backups\",\"durable_execution_journal\",\"per_node_reconciliation\",\"connection_verification\",\"subscription_publication\"],\"existingUser\":\"alice\"}",
+ "plan to create erin": "{\"action\":\"create\",\"username\":\"erin\",\"scope\":\"all_enabled_servers\",\"digest\":\"\",\"generatedAt\":\"\",\"executionAvailable\":false,\"targets\":[{\"serverId\":\"node-2\",\"name\":\"back1\",\"role\":\"vpn\",\"profiles\":[\"vless-reality-tcp-vision\"],\"before\":null,\"after\":{\"enabled\":true,\"quotaEnabled\":true,\"quotaBlocked\":false},\"issues\":[]},{\"serverId\":\"node-3\",\"name\":\"back2\",\"role\":\"vpn\",\"profiles\":[\"vless-reality-tcp-vision\"],\"before\":null,\"after\":{\"enabled\":true,\"quotaEnabled\":true,\"quotaBlocked\":false},\"issues\":[]},{\"serverId\":\"node-1\",\"name\":\"edge\",\"role\":\"proxy\",\"profiles\":[\"vless-reality-tcp-vision\"],\"before\":null,\"after\":{\"enabled\":true,\"quotaEnabled\":true,\"quotaBlocked\":false},\"issues\":[]},{\"serverId\":\"node-4\",\"name\":\"main\",\"role\":\"vpn\",\"profiles\":[\"vless-reality-tcp-vision\"],\"before\":null,\"after\":{\"enabled\":true,\"quotaEnabled\":true,\"quotaBlocked\":false},\"issues\":[]}],\"issues\":[],\"requiredSteps\":[\"transport_and_policy_preflight\",\"stored_plan_and_writer_locks\",\"verified_backups\",\"durable_execution_journal\",\"per_node_reconciliation\",\"connection_verification\",\"subscription_publication\"]}",
+ "plan to disable bob": "{\"action\":\"disable\",\"username\":\"bob\",\"scope\":\"all_enabled_servers\",\"digest\":\"\",\"generatedAt\":\"\",\"executionAvailable\":false,\"targets\":[{\"serverId\":\"node-2\",\"name\":\"back1\",\"role\":\"vpn\",\"profiles\":[\"vless-reality-tcp-vision\"],\"before\":{\"enabled\":true,\"expiresAt\":\"2100-01-01T00:00:00Z\",\"quotaBytes\":107374182400,\"quotaEnabled\":true,\"quotaBlocked\":false},\"after\":{\"enabled\":false,\"expiresAt\":\"2100-01-01T00:00:00Z\",\"quotaBytes\":107374182400,\"quotaEnabled\":true,\"quotaBlocked\":false},\"issues\":[]},{\"serverId\":\"node-3\",\"name\":\"back2\",\"role\":\"vpn\",\"profiles\":[\"vless-reality-tcp-vision\"],\"before\":{\"enabled\":true,\"expiresAt\":\"2100-01-01T00:00:00Z\",\"quotaBytes\":107374182400,\"quotaEnabled\":true,\"quotaBlocked\":false},\"after\":{\"enabled\":false,\"expiresAt\":\"2100-01-01T00:00:00Z\",\"quotaBytes\":107374182400,\"quotaEnabled\":true,\"quotaBlocked\":false},\"issues\":[]},{\"serverId\":\"node-1\",\"name\":\"edge\",\"role\":\"proxy\",\"profiles\":[\"vless-reality-tcp-vision\"],\"before\":{\"enabled\":true,\"expiresAt\":\"2100-01-01T00:00:00Z\",\"quotaBytes\":107374182400,\"quotaEnabled\":true,\"quotaBlocked\":false},\"after\":{\"enabled\":false,\"expiresAt\":\"2100-01-01T00:00:00Z\",\"quotaBytes\":107374182400,\"quotaEnabled\":true,\"quotaBlocked\":false},\"issues\":[]},{\"serverId\":\"node-4\",\"name\":\"main\",\"role\":\"vpn\",\"profiles\":[\"vless-reality-tcp-vision\"],\"before\":{\"enabled\":true,\"expiresAt\":\"2100-01-01T00:00:00Z\",\"quotaBytes\":107374182400,\"quotaEnabled\":true,\"quotaBlocked\":false},\"after\":{\"enabled\":false,\"expiresAt\":\"2100-01-01T00:00:00Z\",\"quotaBytes\":107374182400,\"quotaEnabled\":true,\"quotaBlocked\":false},\"issues\":[]}],\"issues\":[],\"requiredSteps\":[\"transport_and_policy_preflight\",\"stored_plan_and_writer_locks\",\"verified_backups\",\"durable_execution_journal\",\"per_node_reconciliation\",\"connection_verification\",\"subscription_publication\"]}",
+ "policies of back1": [
+  "{\"users\":[{\"username\":\"alice\",\"email\":\"alice@global\",\"uuid\":\"11111111-1111-4111-8111-111111111111\",\"enabled\":true,\"inbound_tag\":\"vless-reality\"},{\"username\":\"bob\",\"email\":\"bob@example.test\",\"uuid\":\"22222222-2222-4222-8222-222222222222\",\"enabled\":true,\"expiry_at\":\"2100-01-01T00:00:00Z\",\"inbound_tag\":\"vless-reality\"},{\"username\":\"carol\",\"email\":\"carol@global\",\"uuid\":\"33333333-3333-4333-8333-333333333333\",\"enabled\":false,\"inbound_tag\":\"vless-reality\"},{\"username\":\"dave\",\"email\":\"dave@global\",\"uuid\":\"44444444-4444-4444-8444-444444444444\",\"enabled\":true,\"inbound_tag\":\"vless-reality\"}]}",
+  "{\"users\":[{\"email\":\"alice@global\",\"uuid\":\"11111111-1111-4111-8111-111111111111\",\"inbound_tag\":\"vless-reality\",\"quota_enabled\":true},{\"email\":\"bob@example.test\",\"uuid\":\"22222222-2222-4222-8222-222222222222\",\"inbound_tag\":\"vless-reality\",\"quota_enabled\":true,\"monthly_quota_byte\":107374182400},{\"email\":\"dave@global\",\"uuid\":\"44444444-4444-4444-8444-444444444444\",\"inbound_tag\":\"vless-reality\",\"quota_enabled\":true}]}"
+ ],
+ "policies of back2": [
+  "{\"users\":[{\"username\":\"alice\",\"email\":\"alice@global\",\"uuid\":\"11111111-1111-4111-8111-111111111111\",\"enabled\":true,\"inbound_tag\":\"vless-reality\"},{\"username\":\"bob\",\"email\":\"bob@example.test\",\"uuid\":\"22222222-2222-4222-8222-222222222222\",\"enabled\":true,\"expiry_at\":\"2100-01-01T00:00:00Z\",\"inbound_tag\":\"vless-reality\"},{\"username\":\"carol\",\"email\":\"carol@global\",\"uuid\":\"33333333-3333-4333-8333-333333333333\",\"enabled\":false,\"inbound_tag\":\"vless-reality\"},{\"username\":\"dave\",\"email\":\"dave@global\",\"uuid\":\"44444444-4444-4444-8444-444444444444\",\"enabled\":true,\"inbound_tag\":\"vless-reality\"}]}",
+  "{\"users\":[{\"email\":\"alice@global\",\"uuid\":\"11111111-1111-4111-8111-111111111111\",\"inbound_tag\":\"vless-reality\",\"quota_enabled\":true},{\"email\":\"bob@example.test\",\"uuid\":\"22222222-2222-4222-8222-222222222222\",\"inbound_tag\":\"vless-reality\",\"quota_enabled\":true,\"monthly_quota_byte\":107374182400},{\"email\":\"dave@global\",\"uuid\":\"44444444-4444-4444-8444-444444444444\",\"inbound_tag\":\"vless-reality\",\"quota_enabled\":true}]}"
+ ],
+ "policies of edge": [
+  "{\"users\":[{\"username\":\"alice\",\"email\":\"alice@global\",\"uuid\":\"11111111-1111-4111-8111-111111111111\",\"enabled\":true,\"inbound_tag\":\"vless-reality\"},{\"username\":\"bob\",\"email\":\"bob@example.test\",\"uuid\":\"22222222-2222-4222-8222-222222222222\",\"enabled\":true,\"expiry_at\":\"2100-01-01T00:00:00Z\",\"inbound_tag\":\"vless-reality\"},{\"username\":\"carol\",\"email\":\"carol@global\",\"uuid\":\"33333333-3333-4333-8333-333333333333\",\"enabled\":false,\"inbound_tag\":\"vless-reality\"},{\"username\":\"dave\",\"email\":\"dave@global\",\"uuid\":\"44444444-4444-4444-8444-444444444444\",\"enabled\":true,\"inbound_tag\":\"vless-reality\"}]}",
+  "{\"users\":[{\"email\":\"alice@global\",\"uuid\":\"11111111-1111-4111-8111-111111111111\",\"inbound_tag\":\"vless-reality\",\"quota_enabled\":true},{\"email\":\"bob@example.test\",\"uuid\":\"22222222-2222-4222-8222-222222222222\",\"inbound_tag\":\"vless-reality\",\"quota_enabled\":true,\"monthly_quota_byte\":107374182400},{\"email\":\"dave@global\",\"uuid\":\"44444444-4444-4444-8444-444444444444\",\"inbound_tag\":\"vless-reality\",\"quota_enabled\":true}]}"
+ ],
+ "policies of main": [
+  "{\"users\":[{\"username\":\"alice\",\"email\":\"alice@global\",\"uuid\":\"11111111-1111-4111-8111-111111111111\",\"enabled\":true,\"inbound_tag\":\"vless-reality\"},{\"username\":\"bob\",\"email\":\"bob@example.test\",\"uuid\":\"22222222-2222-4222-8222-222222222222\",\"enabled\":true,\"expiry_at\":\"2100-01-01T00:00:00Z\",\"inbound_tag\":\"vless-reality\"},{\"username\":\"carol\",\"email\":\"carol@global\",\"uuid\":\"33333333-3333-4333-8333-333333333333\",\"enabled\":false,\"inbound_tag\":\"vless-reality\"},{\"username\":\"dave\",\"email\":\"dave@global\",\"uuid\":\"44444444-4444-4444-8444-444444444444\",\"enabled\":true,\"inbound_tag\":\"vless-reality\"}]}",
+  "{\"users\":[{\"email\":\"alice@global\",\"uuid\":\"11111111-1111-4111-8111-111111111111\",\"inbound_tag\":\"vless-reality\",\"quota_enabled\":true},{\"email\":\"bob@example.test\",\"uuid\":\"22222222-2222-4222-8222-222222222222\",\"inbound_tag\":\"vless-reality\",\"quota_enabled\":true,\"monthly_quota_byte\":107374182400},{\"email\":\"dave@global\",\"uuid\":\"44444444-4444-4444-8444-444444444444\",\"inbound_tag\":\"vless-reality\",\"quota_enabled\":true}]}"
+ ],
+ "policies of old": [
+  "{\"users\":[{\"username\":\"alice\",\"email\":\"alice@global\",\"uuid\":\"11111111-1111-4111-8111-111111111111\",\"enabled\":true,\"inbound_tag\":\"vless-reality\"},{\"username\":\"bob\",\"email\":\"bob@example.test\",\"uuid\":\"22222222-2222-4222-8222-222222222222\",\"enabled\":true,\"expiry_at\":\"2100-01-01T00:00:00Z\",\"inbound_tag\":\"vless-reality\"},{\"username\":\"carol\",\"email\":\"carol@global\",\"uuid\":\"33333333-3333-4333-8333-333333333333\",\"enabled\":false,\"inbound_tag\":\"vless-reality\"}]}",
+  "{\"users\":[{\"email\":\"alice@global\",\"uuid\":\"11111111-1111-4111-8111-111111111111\",\"inbound_tag\":\"vless-reality\",\"quota_enabled\":true},{\"email\":\"bob@example.test\",\"uuid\":\"22222222-2222-4222-8222-222222222222\",\"inbound_tag\":\"vless-reality\",\"quota_enabled\":true,\"monthly_quota_byte\":107374182400}]}"
+ ],
+ "subscription of alice": "[{\"link\":\"vless://11111111-1111-4111-8111-111111111111@edge.example.test:443?security=reality\\u0026encryption=none\\u0026pbk=NWFHYD3QPwU4ymMOzHqUOsZuum1PxVOj9eJjJhNqgDA\\u0026fp=firefox\\u0026type=tcp\\u0026flow=xtls-rprx-vision\\u0026sni=www.trip.com\\u0026sid=15f066dc239bf8ba\\u0026spx=%2Fassets%2Fb4b1ca3b4de4.js\\u0026support-x25519mlkem768=true#edge%20%C2%B7%20REALITY\",\"node_id\":1},{\"link\":\"vless://11111111-1111-4111-8111-111111111111@back1.example.test:443?security=reality\\u0026encryption=none\\u0026pbk=p7nw_tSQLxvl0X6MERkmfurSFiNRNbXFdTMUdRjGDCw\\u0026fp=firefox\\u0026type=tcp\\u0026flow=xtls-rprx-vision\\u0026sni=www.trip.com\\u0026sid=ec5bdc6ea608a88f\\u0026spx=%2Fassets%2F48c31132c8be.js\\u0026support-x25519mlkem768=true#back1%20%C2%B7%20REALITY\",\"node_id\":2},{\"link\":\"vless://11111111-1111-4111-8111-111111111111@back2.example.test:443?security=reality\\u0026encryption=none\\u0026pbk=p7nw_tSQLxvl0X6MERkmfurSFiNRNbXFdTMUdRjGDCw\\u0026fp=firefox\\u0026type=tcp\\u0026flow=xtls-rprx-vision\\u0026sni=www.trip.com\\u0026sid=ec5bdc6ea608a88f\\u0026spx=%2Fassets%2Fe69745c18fb1.js\\u0026support-x25519mlkem768=true#back2%20%C2%B7%20REALITY\",\"node_id\":3},{\"link\":\"vless://11111111-1111-4111-8111-111111111111@main.example.test:443?security=reality\\u0026encryption=none\\u0026pbk=p7nw_tSQLxvl0X6MERkmfurSFiNRNbXFdTMUdRjGDCw\\u0026fp=firefox\\u0026type=tcp\\u0026flow=xtls-rprx-vision\\u0026sni=www.trip.com\\u0026sid=ec5bdc6ea608a88f\\u0026spx=%2Fassets%2F08ac542059c2.js\\u0026support-x25519mlkem768=true#main%20%C2%B7%20REALITY\",\"node_id\":4}]",
+ "subscription of bob": "[{\"link\":\"vless://22222222-2222-4222-8222-222222222222@edge.example.test:443?security=reality\\u0026encryption=none\\u0026pbk=NWFHYD3QPwU4ymMOzHqUOsZuum1PxVOj9eJjJhNqgDA\\u0026fp=firefox\\u0026type=tcp\\u0026flow=xtls-rprx-vision\\u0026sni=www.trip.com\\u0026sid=15f066dc239bf8ba\\u0026spx=%2Fassets%2F29a3d209e4f1.js\\u0026support-x25519mlkem768=true#edge%20%C2%B7%20REALITY\",\"expires_at\":\"2100-01-01T00:00:00Z\",\"node_id\":1},{\"link\":\"vless://22222222-2222-4222-8222-222222222222@back1.example.test:443?security=reality\\u0026encryption=none\\u0026pbk=p7nw_tSQLxvl0X6MERkmfurSFiNRNbXFdTMUdRjGDCw\\u0026fp=firefox\\u0026type=tcp\\u0026flow=xtls-rprx-vision\\u0026sni=www.trip.com\\u0026sid=ec5bdc6ea608a88f\\u0026spx=%2Fassets%2Fef85678dbba6.js\\u0026support-x25519mlkem768=true#back1%20%C2%B7%20REALITY\",\"expires_at\":\"2100-01-01T00:00:00Z\",\"node_id\":2},{\"link\":\"vless://22222222-2222-4222-8222-222222222222@back2.example.test:443?security=reality\\u0026encryption=none\\u0026pbk=p7nw_tSQLxvl0X6MERkmfurSFiNRNbXFdTMUdRjGDCw\\u0026fp=firefox\\u0026type=tcp\\u0026flow=xtls-rprx-vision\\u0026sni=www.trip.com\\u0026sid=ec5bdc6ea608a88f\\u0026spx=%2Fassets%2F5d4e6fb1c8d1.js\\u0026support-x25519mlkem768=true#back2%20%C2%B7%20REALITY\",\"expires_at\":\"2100-01-01T00:00:00Z\",\"node_id\":3},{\"link\":\"vless://22222222-2222-4222-8222-222222222222@main.example.test:443?security=reality\\u0026encryption=none\\u0026pbk=p7nw_tSQLxvl0X6MERkmfurSFiNRNbXFdTMUdRjGDCw\\u0026fp=firefox\\u0026type=tcp\\u0026flow=xtls-rprx-vision\\u0026sni=www.trip.com\\u0026sid=ec5bdc6ea608a88f\\u0026spx=%2Fassets%2Fcc4fdc379831.js\\u0026support-x25519mlkem768=true#main%20%C2%B7%20REALITY\",\"expires_at\":\"2100-01-01T00:00:00Z\",\"node_id\":4}]",
+ "subscription of carol": "null",
+ "subscription of dave": "[{\"link\":\"vless://44444444-4444-4444-8444-444444444444@edge.example.test:443?security=reality\\u0026encryption=none\\u0026pbk=NWFHYD3QPwU4ymMOzHqUOsZuum1PxVOj9eJjJhNqgDA\\u0026fp=firefox\\u0026type=tcp\\u0026flow=xtls-rprx-vision\\u0026sni=www.trip.com\\u0026sid=15f066dc239bf8ba\\u0026spx=%2Fassets%2F9f010af3c700.js\\u0026support-x25519mlkem768=true#edge%20%C2%B7%20REALITY\",\"node_id\":1},{\"link\":\"vless://44444444-4444-4444-8444-444444444444@back1.example.test:443?security=reality\\u0026encryption=none\\u0026pbk=p7nw_tSQLxvl0X6MERkmfurSFiNRNbXFdTMUdRjGDCw\\u0026fp=firefox\\u0026type=tcp\\u0026flow=xtls-rprx-vision\\u0026sni=www.trip.com\\u0026sid=ec5bdc6ea608a88f\\u0026spx=%2Fassets%2Fbb44224fd03c.js\\u0026support-x25519mlkem768=true#back1%20%C2%B7%20REALITY\",\"node_id\":2},{\"link\":\"vless://44444444-4444-4444-8444-444444444444@back2.example.test:443?security=reality\\u0026encryption=none\\u0026pbk=p7nw_tSQLxvl0X6MERkmfurSFiNRNbXFdTMUdRjGDCw\\u0026fp=firefox\\u0026type=tcp\\u0026flow=xtls-rprx-vision\\u0026sni=www.trip.com\\u0026sid=ec5bdc6ea608a88f\\u0026spx=%2Fassets%2Ffa26c0ef78ab.js\\u0026support-x25519mlkem768=true#back2%20%C2%B7%20REALITY\",\"node_id\":3},{\"link\":\"vless://44444444-4444-4444-8444-444444444444@main.example.test:443?security=reality\\u0026encryption=none\\u0026pbk=p7nw_tSQLxvl0X6MERkmfurSFiNRNbXFdTMUdRjGDCw\\u0026fp=firefox\\u0026type=tcp\\u0026flow=xtls-rprx-vision\\u0026sni=www.trip.com\\u0026sid=ec5bdc6ea608a88f\\u0026spx=%2Fassets%2Ff7bf89f8f2ad.js\\u0026support-x25519mlkem768=true#main%20%C2%B7%20REALITY\",\"node_id\":4}]",
+ "users of back1": "[\"alice\",\"bob\",\"carol\",\"dave\"]",
+ "users of back2": "[\"alice\",\"bob\",\"carol\",\"dave\"]",
+ "users of edge": "[\"alice\",\"bob\",\"carol\",\"dave\"]",
+ "users of main": "[\"alice\",\"bob\",\"carol\",\"dave\"]",
+ "users of old": "[\"alice\",\"bob\",\"carol\",\"dave\"]",
+ "waits after a deploy of back1": "null",
+ "waits after a deploy of back2": "null",
+ "waits after a deploy of edge": "null",
+ "waits after a deploy of main": "null",
+ "waits after a deploy of old": "[\"dave access=true quota=false\"]"
+}

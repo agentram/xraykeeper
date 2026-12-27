@@ -17,6 +17,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"xraykeeper/internal/defaults"
 	"xraykeeper/internal/deploy"
 	"xraykeeper/internal/xraycfg"
 )
@@ -93,7 +94,7 @@ func (a *App) configCmd() *cobra.Command {
 			if err := json.Unmarshal(jsonRaw, &tmp); err != nil {
 				return fmt.Errorf("json invalid: %w", err)
 			}
-			xrayImage := "ghcr.io/xtls/xray-core:" + normalizeXrayVersionTag(srv.XrayVersion)
+			xrayImage := defaults.DefaultXrayImage(normalizeXrayVersionTag(srv.XrayVersion))
 			configDir, err := os.MkdirTemp("", "xraykeeper-validate-")
 			if err != nil {
 				return err

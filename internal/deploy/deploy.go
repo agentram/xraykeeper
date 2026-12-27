@@ -31,6 +31,9 @@ const (
 	// delivered as 0640 root:XrayRuntimeGID: readable by the xray container but not by other
 	// local users on a shared host.
 	XrayRuntimeGID = 65532
+	// APIAddress is the address of Xray in the network that it shares only with the agent. The compose
+	// files have it too.
+	APIAddress = "192.0.2.2"
 )
 
 var (
@@ -123,7 +126,7 @@ func buildExtractCommand() string {
 	// user (config validation, the agent-token lookup) work for non-root deployers; root still reads
 	// it via sudo for `docker compose`. config.json instead targets the xray runtime group because
 	// only the xray container needs to read it.
-	return fmt.Sprintf("set -e; sudo rm -rf %[1]s; sudo install -d -m 755 -o \"$USER\" -g \"$(id -gn)\" %[1]s; tar --no-same-owner -xzf \"$%[2]s\" -C %[1]s; mkdir -p %[1]s/logs; sudo chown %[3]d:%[3]d %[1]s/logs; sudo chmod 770 %[1]s/logs; if [ -f %[1]s/.env ]; then chmod 600 %[1]s/.env; fi; if [ -f %[1]s/xray/config.json ]; then sudo chown 0:%[3]d %[1]s/xray/config.json; sudo chmod 640 %[1]s/xray/config.json; fi", RemoteStageDir, ssh.UploadVar, XrayRuntimeGID)
+	return fmt.Sprintf("set -e; sudo rm -rf %[1]s; sudo install -d -m 755 -o \"$USER\" -g \"$(id -gn)\" %[1]s; tar --no-same-owner -xzf \"$%[2]s\" -C %[1]s; if [ -f %[1]s/.env ]; then chmod 600 %[1]s/.env; fi; if [ -f %[1]s/xray/config.json ]; then sudo chown 0:%[3]d %[1]s/xray/config.json; sudo chmod 640 %[1]s/xray/config.json; fi", RemoteStageDir, ssh.UploadVar, XrayRuntimeGID)
 }
 
 func shellQuote(v string) string {
@@ -156,8 +159,10 @@ func UploadBundle(ctx context.Context, runner Runner, cfg ssh.Config, bundleDir 
 }
 
 // buildDeployBackupCommand renders the script that snapshots the live runtime dir and prunes old snapshots.
+// The raw connection log of versions before 2.4.0 does not stay in them, but its empty folder does: those
+// versions mount it, and Docker would make a missing one that Xray cannot write to.
 func buildDeployBackupCommand(backupStamp string) string {
-	return fmt.Sprintf("set -e; sudo install -d -m 0700 -o root -g root %[2]s; if [ -d %[1]s ]; then sudo cp -a %[1]s %[2]s/xraykeeper-%[3]s; fi; old_snapshots=$(sudo find %[2]s -mindepth 1 -maxdepth 1 -type d -name 'xraykeeper-*' -printf '%%T@ %%p\\n' | sort -nr | awk 'NR>%[4]d {print $2}'); if [ -n \"$old_snapshots\" ]; then printf '%%s\\n' \"$old_snapshots\" | xargs -r sudo rm -rf; fi", RemoteDir, RemoteBackupDir, backupStamp, SnapshotRetentionCount)
+	return fmt.Sprintf("set -e; sudo install -d -m 0700 -o root -g root %[2]s; if [ -d %[1]s ]; then sudo cp -a %[1]s %[2]s/xraykeeper-%[3]s; fi; sudo find %[2]s -mindepth 2 -maxdepth 2 -type d -path '*/xraykeeper-*/logs' -exec find {} -mindepth 1 -delete \\;; old_snapshots=$(sudo find %[2]s -mindepth 1 -maxdepth 1 -type d -name 'xraykeeper-*' -printf '%%T@ %%p\\n' | sort -nr | awk 'NR>%[4]d {print $2}'); if [ -n \"$old_snapshots\" ]; then printf '%%s\\n' \"$old_snapshots\" | xargs -r sudo rm -rf; fi", RemoteDir, RemoteBackupDir, backupStamp, SnapshotRetentionCount)
 }
 
 // buildDeployComposeValidateCommand renders the `docker compose config` validation for a staged bundle.
@@ -171,20 +176,14 @@ func buildDeployTLSSelfSNIPreflightCommand(dir string) string {
 	return fmt.Sprintf("set -e; cd %[1]s; if grep -q '/etc/xray/certs/fullchain.pem' xray/config.json; then . ./.env; cert_dir=${XRAYKEEPER_TLS_SELFSNI_CERT_DIR:-/opt/xraykeeper/certs}; if ! sudo test -r \"$cert_dir/fullchain.pem\" || ! sudo test -r \"$cert_dir/privkey.pem\"; then echo \"missing TLS self-SNI certificate files in $cert_dir; run 'xraykeeper server certificate <server>', or the Ansible security playbook with xraykeeper_camouflage_enabled=true, before deploying vless-tcp-tls-selfsni-web or hysteria2\" >&2; exit 1; fi; fi", dir)
 }
 
+// TestLogMount gives a container that only checks a configuration a place for the log that it opens.
+var TestLogMount = fmt.Sprintf("--tmpfs /var/log/xraykeeper:size=1m,uid=%[1]d,gid=%[1]d,mode=0770", XrayRuntimeGID)
+
 // buildDeployXrayTestCommand renders the `xray -test` validation of a staged config inside the target image.
 func buildDeployXrayTestCommand(dir string) string {
-	// Validate config in the target image before compose up to catch incompatible syntax early.
-	return fmt.Sprintf("set -e; cd %[1]s; . ./.env; sudo mkdir -p %[1]s/logs; sudo chown %[2]d:%[2]d %[1]s/logs; sudo chmod 770 %[1]s/logs; extra_mounts=''; if [ -f %[1]s/geodata/geosite.dat ]; then extra_mounts=\"$extra_mounts -v %[1]s/geodata/geosite.dat:/usr/local/share/xray/geosite.dat:ro\"; fi; if [ -f %[1]s/geodata/geoip.dat ]; then extra_mounts=\"$extra_mounts -v %[1]s/geodata/geoip.dat:/usr/local/share/xray/geoip.dat:ro\"; fi; tls_selfsni_cert_dir=${XRAYKEEPER_TLS_SELFSNI_CERT_DIR:-/opt/xraykeeper/certs}; if [ -d \"$tls_selfsni_cert_dir\" ]; then extra_mounts=\"$extra_mounts -v $tls_selfsni_cert_dir:/etc/xray/certs:ro\"; fi; eval sudo docker run --rm -v %[1]s/xray/config.json:/etc/xray/config.json:ro -v %[1]s/logs:/var/log/xraykeeper $extra_mounts $XRAY_IMAGE run -test -config /etc/xray/config.json", dir, XrayRuntimeGID)
-}
-
-// buildDeployPullCommand renders the script that downloads the images a staged bundle needs and
-// the host does not have yet. Everything keeps running meanwhile, so the restart is short and a
-// registry problem stops the deploy before anything changes.
-func buildDeployPullCommand(dir string) string {
-	return fmt.Sprintf(
-		"set -e; cd %[1]s; %[2]s; images=$(eval sudo docker compose --env-file .env -f docker-compose.yml $monitor_files config --images); for image in $images; do sudo docker image inspect \"$image\" >/dev/null 2>&1 || sudo docker pull -q \"$image\"; done",
-		dir, monitoringFilesScript,
-	)
+	// Validate config in the target image before compose up to catch incompatible syntax early, and with a
+	// read-only root as in the service, so a file that Xray cannot open there stops the deploy here.
+	return fmt.Sprintf("set -e; cd %[1]s; . ./.env; extra_mounts=''; if [ -f %[1]s/geodata/geosite.dat ]; then extra_mounts=\"$extra_mounts -v %[1]s/geodata/geosite.dat:/usr/local/share/xray/geosite.dat:ro\"; fi; if [ -f %[1]s/geodata/geoip.dat ]; then extra_mounts=\"$extra_mounts -v %[1]s/geodata/geoip.dat:/usr/local/share/xray/geoip.dat:ro\"; fi; tls_selfsni_cert_dir=${XRAYKEEPER_TLS_SELFSNI_CERT_DIR:-/opt/xraykeeper/certs}; if [ -d \"$tls_selfsni_cert_dir\" ]; then extra_mounts=\"$extra_mounts -v $tls_selfsni_cert_dir:/etc/xray/certs:ro\"; fi; eval sudo docker run --rm --read-only -v %[1]s/xray/config.json:/etc/xray/config.json:ro %[2]s $extra_mounts $XRAY_IMAGE run -test -config /etc/xray/config.json", dir, TestLogMount)
 }
 
 // isLikelyXrayVersionTagError reports whether likely xray version tag error.
@@ -220,15 +219,26 @@ func buildDeployApplyCommand() string {
 	// ETXTBSY ("Text file busy"). Same applies to xraykeeper-telegram-bot binary when monitoring is up.
 	// Unlink first, then copy staged files.
 	return fmt.Sprintf(
-		"set -e; token_file=%[1]s/monitoring/secrets/telegram_bot_token; token_backup=/tmp/xraykeeper-telegram-bot-token-prev; stage_token=%[2]s/monitoring/secrets/telegram_bot_token; admin_file=%[1]s/monitoring/secrets/telegram_admin_token; admin_backup=/tmp/xraykeeper-telegram-admin-token-prev; stage_admin=%[2]s/monitoring/secrets/telegram_admin_token; rm -f \"$token_backup\" \"$admin_backup\"; if [ -s \"$token_file\" ]; then cp -f \"$token_file\" \"$token_backup\"; fi; if [ -s \"$admin_file\" ]; then cp -f \"$admin_file\" \"$admin_backup\"; fi; mkdir -p %[1]s/agent %[1]s/monitoring/telegram-bot; rm -f %[1]s/agent/xraykeeper-agent %[1]s/monitoring/telegram-bot/xraykeeper-telegram-bot; sudo cp -a %[2]s/. %[1]s/; mkdir -p %[1]s/monitoring/secrets; sudo mkdir -p %[1]s/logs; sudo chown %[3]d:%[3]d %[1]s/logs; sudo chmod 770 %[1]s/logs; if [ ! -s \"$stage_token\" ] && [ -s \"$token_backup\" ]; then mv -f \"$token_backup\" \"$token_file\"; fi; if [ ! -s \"$stage_admin\" ] && [ -s \"$admin_backup\" ]; then mv -f \"$admin_backup\" \"$admin_file\"; fi; if [ -f %[1]s/.env ]; then chmod 600 %[1]s/.env; fi; if [ -f %[1]s/xray/config.json ]; then sudo chown 0:%[3]d %[1]s/xray/config.json; sudo chmod 640 %[1]s/xray/config.json; fi; if [ -f \"$token_file\" ]; then chmod 600 \"$token_file\"; fi; if [ -f \"$admin_file\" ]; then chmod 600 \"$admin_file\"; fi; rm -f \"$token_backup\" \"$admin_backup\"",
+		"set -e; token_file=%[1]s/monitoring/secrets/telegram_bot_token; token_backup=/tmp/xraykeeper-telegram-bot-token-prev; stage_token=%[2]s/monitoring/secrets/telegram_bot_token; admin_file=%[1]s/monitoring/secrets/telegram_admin_token; admin_backup=/tmp/xraykeeper-telegram-admin-token-prev; stage_admin=%[2]s/monitoring/secrets/telegram_admin_token; rm -f \"$token_backup\" \"$admin_backup\"; if [ -s \"$token_file\" ]; then cp -f \"$token_file\" \"$token_backup\"; fi; if [ -s \"$admin_file\" ]; then cp -f \"$admin_file\" \"$admin_backup\"; fi; mkdir -p %[1]s/agent %[1]s/monitoring/telegram-bot; rm -f %[1]s/agent/xraykeeper-agent %[1]s/monitoring/telegram-bot/xraykeeper-telegram-bot; sudo cp -a %[2]s/. %[1]s/; mkdir -p %[1]s/monitoring/secrets; if [ ! -s \"$stage_token\" ] && [ -s \"$token_backup\" ]; then mv -f \"$token_backup\" \"$token_file\"; fi; if [ ! -s \"$stage_admin\" ] && [ -s \"$admin_backup\" ]; then mv -f \"$admin_backup\" \"$admin_file\"; fi; if [ -f %[1]s/.env ]; then chmod 600 %[1]s/.env; fi; if [ -f %[1]s/xray/config.json ]; then sudo chown 0:%[3]d %[1]s/xray/config.json; sudo chmod 640 %[1]s/xray/config.json; fi; if [ -f \"$token_file\" ]; then chmod 600 \"$token_file\"; fi; if [ -f \"$admin_file\" ]; then chmod 600 \"$admin_file\"; fi; rm -f \"$token_backup\" \"$admin_backup\"",
 		RemoteDir,
 		RemoteStageDir,
 		XrayRuntimeGID,
 	)
 }
 
+// telegramAdminCompose gives the Telegram bot the Docker socket.
+const telegramAdminCompose = "docker-compose.telegram-admin.yml"
+
+// botDockerScript sets $bot_docker when the bot has an admin token, which its /restart and /heal need. A
+// deleted token file comes back empty: Docker would make a directory in its place.
+const botDockerScript = "bot_docker=''; admin_token=monitoring/secrets/telegram_admin_token; if [ -d monitoring/secrets ] && [ ! -e $admin_token ]; then (umask 077; : > $admin_token); fi; if [ -f " + telegramAdminCompose + " ] && sudo grep -qs '[^[:space:]]' $admin_token; then bot_docker='-f " + telegramAdminCompose + "'; fi"
+
 // monitoringFilesScript sets $monitor_files when this host runs the optional monitoring stack.
-const monitoringFilesScript = "monitor_files=''; monitor_services='xraykeeper-prometheus|xraykeeper-alertmanager|xraykeeper-grafana|xraykeeper-node-exporter|xraykeeper-cadvisor|xraykeeper-telegram-bot'; if [ -f docker-compose.monitoring.yml ] && sudo docker ps -a --format '{{.Names}}' | grep -Eq \"^($monitor_services)$\"; then monitor_files='-f docker-compose.monitoring.yml --profile monitoring'; fi"
+const monitoringFilesScript = botDockerScript + "; monitor_files=''; monitor_services='xraykeeper-prometheus|xraykeeper-alertmanager|xraykeeper-grafana|xraykeeper-node-exporter|xraykeeper-cadvisor|xraykeeper-telegram-bot'; if [ -f docker-compose.monitoring.yml ] && sudo docker ps -a --format '{{.Names}}' | grep -Eq \"^($monitor_services)$\"; then monitor_files=\"-f docker-compose.monitoring.yml $bot_docker --profile monitoring\"; fi"
+
+// logsFolderScript prepares the folder of the raw connection log for a bundle from before 2.4.0, which is
+// live again after a return to it, and sets $logs_mounted. Since 2.4.0 the log is in memory.
+var logsFolderScript = fmt.Sprintf("logs_mounted=''; if sudo grep -q '[.]/logs:/' docker-compose.yml; then logs_mounted=1; sudo install -d -m 0770 -o %[1]d -g %[1]d logs; fi", XrayRuntimeGID)
 
 // buildDeployUpCommand renders the `docker compose up` that force-recreates services, preserving an already-enabled monitoring stack.
 func buildDeployUpCommand() string {
@@ -236,8 +246,8 @@ func buildDeployUpCommand() string {
 	// by running containers on every deploy. Preserve an already-enabled monitoring stack
 	// by including the monitoring compose file only when monitoring containers already exist.
 	return fmt.Sprintf(
-		"set -e; cd %[1]s; %[2]s; if [ -n \"$monitor_files\" ] && [ ! -s monitoring/secrets/telegram_bot_token ]; then eval sudo docker compose --env-file .env -f docker-compose.yml $monitor_files up -d --force-recreate --remove-orphans --scale xraykeeper-telegram-bot=0; else eval sudo docker compose --env-file .env -f docker-compose.yml $monitor_files up -d --force-recreate --remove-orphans; fi",
-		RemoteDir, monitoringFilesScript,
+		"set -e; cd %[1]s; %[2]s; %[3]s; if [ -n \"$monitor_files\" ] && [ ! -s monitoring/secrets/telegram_bot_token ]; then eval sudo docker compose --env-file .env -f docker-compose.yml $monitor_files up -d --force-recreate --remove-orphans --scale xraykeeper-telegram-bot=0; else eval sudo docker compose --env-file .env -f docker-compose.yml $monitor_files up -d --force-recreate --remove-orphans; fi; if [ -z \"$logs_mounted\" ]; then sudo rm -rf %[1]s/logs; fi",
+		RemoteDir, monitoringFilesScript, logsFolderScript,
 	)
 }
 
@@ -248,7 +258,7 @@ func buildDeployStatusCommand() string {
 
 // buildMonitoringUpCommand renders the command that starts the monitoring stack, skipping the bot when no token is present.
 func buildMonitoringUpCommand() string {
-	return fmt.Sprintf("set -e; cd %s; if [ -s monitoring/secrets/telegram_bot_token ]; then sudo docker compose --env-file .env -f docker-compose.yml -f docker-compose.monitoring.yml --profile monitoring up -d --remove-orphans; else echo 'telegram token file is empty: starting monitoring without xraykeeper-telegram-bot' >&2; sudo docker compose --env-file .env -f docker-compose.yml -f docker-compose.monitoring.yml --profile monitoring up -d --remove-orphans --scale xraykeeper-telegram-bot=0; fi", RemoteDir)
+	return fmt.Sprintf("set -e; cd %s; "+botDockerScript+"; if [ -s monitoring/secrets/telegram_bot_token ]; then eval sudo docker compose --env-file .env -f docker-compose.yml -f docker-compose.monitoring.yml $bot_docker --profile monitoring up -d --remove-orphans; else echo 'telegram token file is empty: starting monitoring without xraykeeper-telegram-bot' >&2; sudo docker compose --env-file .env -f docker-compose.yml -f docker-compose.monitoring.yml --profile monitoring up -d --remove-orphans --scale xraykeeper-telegram-bot=0; fi", RemoteDir)
 }
 
 // buildMonitoringDownCommand renders the command that stops and removes the monitoring services.
@@ -313,6 +323,9 @@ func DeployRemote(ctx context.Context, runner Runner, cfg ssh.Config) error {
 	pullCtx, cancelPull := ssh.TimeoutCtx(ctx, deployPullTimeout)
 	defer cancelPull()
 	if _, err := runner.Exec(pullCtx, cfg, withRemoteTimeout(deployPullTimeout, buildDeployPullCommand(RemoteStageDir))); err != nil {
+		if strings.Contains(err.Error(), "not enough disk space") {
+			return fmt.Errorf("download images on %s: %w; `xraykeeper server free-space <server>` removes old images, and `xraykeeper doctor <server>` shows what takes the space", cfg.Host, err)
+		}
 		if isLikelyXrayVersionTagError(err.Error()) {
 			return fmt.Errorf("download images on %s: %w; hint: use xray version without 'v' prefix (example: %s)", cfg.Host, err, defaults.DefaultXrayVersion)
 		}
@@ -410,7 +423,7 @@ func MonitoringUpRemote(ctx context.Context, runner Runner, cfg ssh.Config) erro
 // so that a freshly written token file is picked up without a full monitoring stack restart.
 func RestartTelegramBotRemote(ctx context.Context, runner Runner, cfg ssh.Config) error {
 	cmd := fmt.Sprintf(
-		"set -e; cd %s; if sudo docker ps -a --format '{{.Names}}' | grep -q '^xraykeeper-telegram-bot$'; then sudo docker compose --env-file .env -f docker-compose.yml -f docker-compose.monitoring.yml --profile monitoring up -d --force-recreate xraykeeper-telegram-bot; fi",
+		"set -e; cd %s; "+botDockerScript+"; if sudo docker ps -a --format '{{.Names}}' | grep -q '^xraykeeper-telegram-bot$'; then eval sudo docker compose --env-file .env -f docker-compose.yml -f docker-compose.monitoring.yml $bot_docker --profile monitoring up -d --force-recreate xraykeeper-telegram-bot; fi",
 		RemoteDir,
 	)
 	if _, err := runner.Exec(ctx, cfg, cmd); err != nil {

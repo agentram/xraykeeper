@@ -4,12 +4,23 @@ services:
     container_name: xraykeeper-prometheus
     restart: unless-stopped
     profiles: ["monitoring"]
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 512
+    mem_limit: 512m
+    oom_score_adj: 500
     command:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.path=/prometheus
       - --storage.tsdb.retention.time=10d
       - --storage.tsdb.retention.size=512MB
       - --storage.tsdb.wal-compression
+      # One large query must not take the memory of a small server.
+      - --query.max-samples=5000000
+      - --query.max-concurrency=4
       - --web.enable-lifecycle
     volumes:
       - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
@@ -32,6 +43,14 @@ services:
     container_name: xraykeeper-alertmanager
     restart: unless-stopped
     profiles: ["monitoring"]
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 512
+    mem_limit: 256m
+    oom_score_adj: 500
     command:
       - --config.file=/etc/alertmanager/alertmanager.yml
       - --web.external-url=http://alertmanager:9093
@@ -53,6 +72,19 @@ services:
     container_name: xraykeeper-telegram-bot
     restart: unless-stopped
     profiles: ["monitoring"]
+    read_only: true
+    cap_drop:
+      - ALL
+    # The files on the server belong to the account that deploys.
+    cap_add:
+      - DAC_OVERRIDE
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp
+    pids_limit: 512
+    mem_limit: 256m
+    oom_score_adj: 500
     command:
       - /usr/local/bin/xraykeeper-telegram-bot
       - --listen=:8080
@@ -79,7 +111,6 @@ services:
       - ./monitoring/telegram-bot/link-config.json:/opt/xraykeeper-telegram-bot/link-config.json:ro
       - ./monitoring/secrets/telegram_bot_token:/run/secrets/telegram_bot_token:ro
       - ./monitoring/secrets/telegram_admin_token:/run/secrets/telegram_admin_token:ro
-      - /var/run/docker.sock:/var/run/docker.sock
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/health >/dev/null || exit 1"]
       interval: 30s
@@ -99,6 +130,16 @@ services:
     container_name: xraykeeper-grafana
     restart: unless-stopped
     profiles: ["monitoring"]
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp
+    pids_limit: 512
+    mem_limit: 512m
+    oom_score_adj: 500
     ports:
       - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
     environment:
@@ -128,6 +169,14 @@ services:
     container_name: xraykeeper-node-exporter
     restart: unless-stopped
     profiles: ["monitoring"]
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 512
+    mem_limit: 256m
+    oom_score_adj: 500
     command:
       - --path.rootfs=/host
       - --collector.textfile.directory=/var/lib/node-exporter/textfile
@@ -150,13 +199,30 @@ services:
     container_name: xraykeeper-cadvisor
     restart: unless-stopped
     profiles: ["monitoring"]
+    read_only: true
+    cap_drop:
+      - ALL
+    # It reads files of every container, and the kernel log for containers that ran out of memory.
+    cap_add:
+      - DAC_OVERRIDE
+      - SYSLOG
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp
+    pids_limit: 512
+    mem_limit: 512m
+    oom_score_adj: 500
+    # A mounted device cannot be opened without this. The rule does no harm on a host without the device.
+    device_cgroup_rules:
+      - "c 1:11 r"
     command:
       - --docker_only=true
       - --housekeeping_interval=60s
       - --max_housekeeping_interval=5m
     volumes:
       - /:/rootfs:ro
-      - /var/run:/var/run:rw
+      - /var/run:/var/run:ro
       - /sys:/sys:ro
       - /var/lib/docker:/var/lib/docker:ro
       - /dev/disk:/dev/disk:ro

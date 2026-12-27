@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -35,7 +36,17 @@ func (a *App) fetchRemoteHTTP(srv model.Server, method, url string, payload any)
 	cfg := sshFromServer(srv)
 	cmd := buildAgentHTTPCommand(method, url, payload)
 	a.log().Debug("calling remote agent endpoint", "server", srv.Name, "host", srv.Host, "method", method, "url", url, "has_payload", payload != nil)
-	res, err := runner.Exec(a.ctx, cfg, cmd)
+	call := func() (ssh.Result, error) { return runner.Exec(a.ctx, cfg, cmd) }
+	if len(cmd) > maxBatchCommand {
+		raw, err := json.Marshal(payload)
+		if err != nil {
+			return nil, err
+		}
+		call = func() (ssh.Result, error) {
+			return runner.ExecInput(a.ctx, cfg, buildAgentInputCommand(method, url), bytes.NewReader(raw))
+		}
+	}
+	res, err := call()
 	if err != nil {
 		return nil, fmt.Errorf("remote http call %s %s on %s failed: %w", method, url, srv.Host, err)
 	}
@@ -99,6 +110,12 @@ func buildAgentHTTPCommand(method, url string, payload any) string {
 	}
 	b, _ := json.Marshal(payload)
 	return tokenPrelude + fmt.Sprintf("cat <<'JSON' | curl --max-time 10 -sS -H \"Authorization: Bearer ${XRAYKEEPER_AGENT_TOKEN}\" -w '\\nXRAYKEEPER_HTTP_STATUS:%%{http_code}' -X %s -H 'Content-Type: application/json' -d @- %s\n%s\nJSON", method, agentShellURL(url), string(b))
+}
+
+// buildAgentInputCommand is buildAgentHTTPCommand for a payload that does not fit into a command: it
+// comes on the input. The agent needs longer for it.
+func buildAgentInputCommand(method, url string) string {
+	return agentTokenPrelude() + fmt.Sprintf("curl --max-time 30 -sS -H \"Authorization: Bearer ${XRAYKEEPER_AGENT_TOKEN}\" -w '\\nXRAYKEEPER_HTTP_STATUS:%%{http_code}' -X %s -H 'Content-Type: application/json' --data-binary @- %s", method, agentShellURL(url))
 }
 
 // maxBatchCommand keeps a batch below the 128 KiB that Linux allows for one argument.

@@ -764,7 +764,7 @@ func TestAdoptWithDifferencesRefusesADeployUntilTheyAreAccepted(t *testing.T) {
 	}
 	app := &App{ctx: t.Context(), dataDir: f.dir, store: st, writer: io.Discard}
 	refused("init", app.deployServer(*srv, true))
-	_, err = app.takeServerIntoUse(*srv)
+	_, _, err = app.takeServerIntoUse(*srv)
 	refused("enable", err)
 	st.Close()
 	if _, err := os.Stat(f.server.upload); !errors.Is(err, os.ErrNotExist) {

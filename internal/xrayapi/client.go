@@ -88,6 +88,15 @@ func (c *Client) QueryStats(ctx context.Context, pattern string, reset bool) (ma
 	return out, nil
 }
 
+// Uptime tells how long Xray runs. All its counters started at zero then.
+func (c *Client) Uptime(ctx context.Context) (time.Duration, error) {
+	resp, err := c.stats.GetSysStats(ctx, &statscommand.SysStatsRequest{})
+	if err != nil {
+		return 0, err
+	}
+	return time.Duration(resp.GetUptime()) * time.Second, nil
+}
+
 // AddUser adds a client to a live inbound via the Handler service.
 func (c *Client) AddUser(ctx context.Context, inboundTag, email, uuid string) error {
 	// VLESS refuses a second user with the same email. Hysteria2 replaces the first one, and then a

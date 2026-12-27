@@ -247,12 +247,54 @@ If occupied, set a different value:
 - Remote pre-deploy snapshots (`xraykeeper-*`): keep latest `7`.
 - Prometheus data: see [monitoring runtime defaults](monitoring.md#start-and-check), sized for hosts with 1 GB of memory.
 
+## What the containers can do
+
+Every container runs without the right to gain new privileges, with a read-only file system and a limit of
+processes. All Linux capabilities are dropped, and a few come back where a program needs them: reading files
+that belong to the account that deploys, the start of nginx, port 80 for the certificate, and the kernel log
+for cAdvisor. An Xray image of your own works too, also when it runs as root.
+
+Memory limits stop a program that goes wrong. They are well above what was measured under load:
+
+| Container | Measured | Limit |
+|---|---|---|
+| Xray | 30 MB idle, 193 MB with 2,000 open connections | none, because it would disconnect everybody |
+| HAProxy of an entry | 262 MB with 2,048 connections, the most that it accepts | 1 GB |
+| Web page of the TLS profile | 53 MB with 1,500 connections | 1 GB |
+| Agent | 33 MB with 1,000 people, 63 MB with 3,000 | 512 MB |
+| Subscription delivery | 9 MB | 256 MB |
+| Certificate | the program of the agent, without its data | 256 MB |
+| Prometheus | 100 MB; 281 MB with 3,000 people and 20 panels at once | 512 MB |
+| Grafana | 205 MB | 512 MB |
+| cAdvisor | 52 MB | 512 MB |
+| Alertmanager, node-exporter, Telegram bot | 36, 22 and 15 MB | 256 MB each |
+
+When the whole server runs out of memory, Linux stops monitoring first, then the agent and delivery, and Xray last.
+A container that was stopped starts again by itself.
+
+### Closed to VPN users
+
+VPN users cannot reach private addresses through the server: its containers, the server itself on its Docker addresses,
+the network of the provider with the metadata service `169.254.169.254`, and other private and reserved ranges.
+This is a rule in the configuration, so it does not depend on the version of Xray.
+
+- Xray 26.5.3 and later also checks the address behind a name. For an older version on a VPN server Xray resolves
+  names before it chooses the way. On an entry server with such an old version a name that points to a private
+  address is not caught: run `xraykeeper update apply`.
+- A DNS server at a private address in `THREAT_DNS_SERVERS` goes on working for Xray itself.
+
+### The management interface of Xray
+
+Only the agent reaches it. Both share the Docker network `xraykeeper-api`, which has no way out. Its addresses,
+`192.0.2.0/29`, are reserved for documentation, so they do not collide with the networks of a provider or
+of other containers. The web page, monitoring and the bot are in another network.
+
 ## Telegram bot boundaries
 
 - Use file-backed secret token (`monitoring/secrets/telegram_bot_token`).
 - Restrict operator access with owner-only policy (`TELEGRAM_OWNER_USER_ID`).
 - The bot is read-only by default and never runs shell commands.
-- `/restart` and `/heal` work only when you set an admin token. They are owner-only and ask for a second confirmation. The token gives the bot container access to the Docker socket.
+- `/restart` and `/heal` work only when you set an admin token. They are owner-only and ask for a second confirmation. Only with this token does the bot container get the Docker socket, which is as good as root on the server. Everything else in the bot works without it.
 - Full VLESS links are owner-only:
   - `TELEGRAM_OWNER_USER_ID`
   - value must be exactly one numeric Telegram user ID
@@ -339,7 +381,7 @@ from there into a new workspace. With a new private key every user needs a new l
 
 ## Quota enforcement model
 
-- Quota window is rolling last `30d`.
+- Quota window is rolling last `30d`, or a month that starts on the day set with `user quota-period` at 00:00 UTC.
 - Default quota is `300 GB` when per-user limit is unset and quota is enabled.
 - User is blocked when `usage >= quota` and unblocked automatically when usage drops below quota window threshold.
 - Per-user speed limiting is intentionally out of scope in this stage.

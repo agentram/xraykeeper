@@ -86,6 +86,9 @@ func TestDeployThatBreaksAWorkingServerIsRolledBack(t *testing.T) {
 			if n := f.commands(t, f.main, "sudo tar -xzf"); n != 1 {
 				t.Fatalf("the backup was restored %d times, want 1", n)
 			}
+			if len(f.cleaned) != 0 {
+				t.Fatal("images were removed after a failed deploy")
+			}
 			// A full disk must not stop the return, so it makes no copy of the broken state.
 			if f.commands(t, f.main, "the present state could not be saved") != 0 {
 				t.Fatal("the return saves the broken state first")
@@ -110,6 +113,40 @@ func TestDeployThatWorksIsNotRolledBack(t *testing.T) {
 	}
 	if deploy, core := f.state(t, f.main.ID); deploy != model.DeployCurrent || core != version.Current() || f.commands(t, f.main, "sudo tar -xzf") != 0 {
 		t.Fatalf("deploy state %s, XrayKeeper %s", deploy, core)
+	}
+	if len(f.cleaned) != 1 || !strings.Contains(out, "main: removed 1 old image") {
+		t.Fatalf("old images were removed %d times\n%s", len(f.cleaned), out)
+	}
+}
+
+func TestFreeSpace(t *testing.T) {
+	f := newUpdateFixture(t)
+	f.exec = func(_, cmd string) (string, bool) {
+		return "OLD 210000000 one:1\nOLD 90000000 two:1\n", cmd == deploy.OldImagesCommand(false)
+	}
+	out, err := f.run(t, "--dry-run", "server", "free-space", "main")
+	if err != nil || out != "main: would remove 2 old images of about 286.10MB\n  one:1\n  two:1\n" || len(f.cleaned) != 0 {
+		t.Fatalf("dry run: %v, removed on %v\n%s", err, f.cleaned, out)
+	}
+	// The disk is full, so the command makes no backup and changes nothing else.
+	out, err = f.run(t, "server", "free-space", "main")
+	if err != nil || out != "main: removed 1 old image of about 200.27MB\n  ghcr.io/xtls/xray-core:26.3.27\n" || len(f.cleaned) != 1 {
+		t.Fatalf("%v, removed on %v\n%s", err, f.cleaned, out)
+	}
+	if f.commands(t, f.main, "snapshot /opt/xraykeeper-backups/") != 0 || f.commands(t, f.main, upCommand) != 0 {
+		t.Fatal("the command made a backup or restarted the server")
+	}
+}
+
+func TestDeployOnAFullDiskNamesTheCommand(t *testing.T) {
+	f := newUpdateFixture(t).installed()
+	if err := os.WriteFile(f.fail+".text", []byte("not enough disk space: the new images need about 500 MB, and /var/lib/docker has 90 MB free"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.failOnce(t, "config --images")
+	_, err := f.run(t, "deploy", "main")
+	if err == nil || !strings.Contains(err.Error(), "need about 500 MB") || !strings.Contains(err.Error(), "xraykeeper server free-space") || f.commands(t, f.main, upCommand) != 0 {
+		t.Fatalf("err = %v", err)
 	}
 }
 

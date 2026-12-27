@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -14,10 +15,12 @@ import (
 	"strings"
 	"time"
 
+	"xraykeeper/internal/defaults"
 	"xraykeeper/internal/deploy"
 	"xraykeeper/internal/model"
 	"xraykeeper/internal/stats"
 	"xraykeeper/internal/store/local"
+	"xraykeeper/internal/xraycfg"
 )
 
 // adoptTarget is what a deploy from this workspace makes of a server.
@@ -41,16 +44,23 @@ func (a *App) adoptTarget(srv model.Server, users []model.User, token string, se
 	if err != nil || len(servers) == 0 {
 		return target, err
 	}
-	if target.others, err = a.canonicalUsersFromServers(servers, nil); err != nil {
+	if target.others, err = a.canonicalGlobalUsers(); err != nil {
 		return target, err
 	}
-	// The checks of the store ask for a number, and a new server has none yet.
-	srv.Enabled, srv.ID = false, max(srv.ID, 1)
+	access, err := a.store.Access(a.ctx)
+	if err != nil {
+		return target, err
+	}
+	// The checks of the store ask for a number. A new server has none yet, and no group has it.
+	srv.Enabled = false
+	if srv.ID == 0 {
+		srv.ID = math.MaxInt64
+	}
 	users = slices.Clone(users)
 	for i := range users {
 		users[i].ServerID = srv.ID
 	}
-	wanted, err := mergeCanonicalUsers(srv, users, target.others, true, extraUsersKeep)
+	wanted, err := mergeCanonicalUsers(srv, users, target.others, true, extraUsersKeep, access)
 	target.users = wanted.users
 	return target, err
 }
@@ -140,15 +150,17 @@ func (p *adoptPlan) compareTargetUsers(target adoptTarget) {
 		if u.Enabled != next.Enabled {
 			p.differ("user %s: access is %s on the server and %s in this workspace, which replaces it", u.Username, onOff(u.Enabled), onOff(next.Enabled))
 		}
-		if known && normalizeTimePtr(u.ExpiryDate) != normalizeTimePtr(next.ExpiryDate) {
-			p.differ("user %s: the end date is %s on the server and %s in this workspace, which replaces it", u.Username, expiryPreview(u.ExpiryDate), expiryPreview(next.ExpiryDate))
+		if known && normalizeTimePtr(u.ExpiryDate) != normalizeTimePtr(next.ServerExpiry()) {
+			p.differ("user %s: the end date is %s on the server and %s in this workspace, which replaces it", u.Username, expiryPreview(u.ExpiryDate), endPreview(next))
 		}
 		if _, ok := target.others[u.Username]; !ok && target.others != nil && effectiveUserEnabled(next) {
 			p.differ("user %s: is only on this server, and a deploy of the others gives access there too", u.Username)
 		}
 	}
 	for _, u := range p.users {
-		if !stays[u.Username] && effectiveUserEnabled(*u) {
+		if _, known := target.others[u.Username]; known && !stays[u.Username] && effectiveUserEnabled(*u) {
+			p.differ("user %s: has access here, but no group of this person has the server, and a deploy removes the access", u.Username)
+		} else if !stays[u.Username] && effectiveUserEnabled(*u) {
 			p.differ("user %s: is not in this workspace, and a deploy removes the access", u.Username)
 		}
 	}
@@ -249,6 +261,10 @@ func (p *adoptPlan) compareConfig(target adoptTarget, liveRaw, nextRaw []byte) e
 	if err := errors.Join(json.Unmarshal(liveRaw, &before), json.Unmarshal(nextRaw, &after)); err != nil {
 		return errors.New("the configuration on the server is not readable")
 	}
+	var withRules map[string]any
+	if err := json.Unmarshal(liveRaw, &withRules); err != nil || !xraycfg.DropPrivate(withRules) {
+		hidePrivateRules(before, after)
+	}
 	paths := map[string]bool{}
 	diffSettings("", before, after, paths)
 	for _, path := range slices.Sorted(maps.Keys(paths)) {
@@ -260,11 +276,37 @@ func (p *adoptPlan) compareConfig(target adoptTarget, liveRaw, nextRaw []byte) e
 	return nil
 }
 
+// hidePrivateRules leaves out what version 2.4 adds to every server: the closed private addresses and
+// the network of the management interface. Without it, each server of an older version would wait for
+// an acceptance.
+func hidePrivateRules(before, after any) {
+	live, _ := before.(map[string]any)
+	next, _ := after.(map[string]any)
+	xraycfg.DropPrivate(next)
+	was, is := apiInbound(live), apiInbound(next)
+	if was != nil && is != nil && was["listen"] == "0.0.0.0" {
+		is["listen"] = was["listen"]
+	}
+}
+
+func apiInbound(config map[string]any) map[string]any {
+	inbounds, _ := config["inbounds"].([]any)
+	for _, item := range inbounds {
+		if inbound, _ := item.(map[string]any); inbound["tag"] == "api" {
+			return inbound
+		}
+	}
+	return nil
+}
+
 // diffSettings collects the names of settings that differ, never their values. Clients are compared
 // apart, and the log level only follows --debug.
 func diffSettings(path string, before, after any, out map[string]bool) {
 	if strings.HasSuffix(path, ".settings.clients") || path == "log.loglevel" || reflect.DeepEqual(before, after) {
 		return
+	}
+	if path == "log.access" && before == nil && after == "none" {
+		return // versions before 2.4.0 left it out when connection diagnostics were off
 	}
 	one, two := settingsByName(before), settingsByName(after)
 	if one == nil || two == nil {
@@ -334,7 +376,8 @@ func (p *adoptPlan) compareEnv(before, after map[string]string) {
 	for _, name := range slices.Sorted(maps.Keys(names)) {
 		was, had := before[name]
 		next, stays := after[name]
-		if was == next || name == "XRAYKEEPER_AGENT_LOG_LEVEL" || strings.HasSuffix(name, "_IMAGE") && name != "XRAY_IMAGE" {
+		if was == next || name == "XRAYKEEPER_AGENT_LOG_LEVEL" || strings.HasSuffix(name, "_IMAGE") && name != "XRAY_IMAGE" ||
+			name == "XRAY_IMAGE" && had && stays && defaults.SameImage(was, next) {
 			continue
 		}
 		if strings.HasPrefix(name, "GRAFANA_") {

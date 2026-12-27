@@ -111,28 +111,25 @@ func buildTrafficWindows(ctx context.Context, store *remote.Store, email string,
 			TotalBytes:    traffic.UplinkBytes + traffic.DownlinkBytes,
 		})
 	}
-	quota, err := store.QuotaStatus(ctx, until, stats.DefaultQuotaWindow, stats.DefaultWindow30DQuotaBytes, email)
+	// The day rows are the ones that a limit counts.
+	start := until.Add(-stats.DefaultQuotaWindow)
+	usage, err := store.ListUsageBetween(ctx, start, until)
 	if err != nil {
 		return nil, err
 	}
-	total30d := int64(0)
-	if len(quota.Users) > 0 {
-		total30d = quota.Users[0].Window30DUsageByte
-	}
-	out = append(out, model.TrafficWindow{
+	return append(out, model.TrafficWindow{
 		Window:     "30d",
-		Start:      quota.Window30DStart,
-		End:        quota.Window30DEnd,
-		TotalBytes: total30d,
-	})
-	return out, nil
+		Start:      start.UTC().Format(time.RFC3339),
+		End:        until.UTC().Format(time.RFC3339),
+		TotalBytes: usage[email],
+	}), nil
 }
 
 func diagnosticsHints(user *model.UserAccessStatus, conn model.UserConnectionDiagnostics) []string {
 	hints := []string{"shared UUID; source networks are not exact device count"}
 	if user != nil {
 		if user.BlockedByQuota {
-			hints = append(hints, "user is currently blocked by rolling quota")
+			hints = append(hints, "user is currently blocked by the traffic quota")
 		}
 		if !user.EffectiveEnabled {
 			hints = append(hints, "user is not effectively enabled")
@@ -319,6 +316,17 @@ func registerHTTPRoutes(ctx context.Context, mux *http.ServeMux, d routeDeps) {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid request"})
 			return
 		}
+		if req.Allowance != nil {
+			if err := req.Allowance.Check(); err != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+				return
+			}
+			if err := d.store.SetAllowance(r.Context(), *req.Allowance); err != nil {
+				d.logger.Warn("traffic allowance not saved", "error", err)
+				writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
+				return
+			}
+		}
 		if err := d.store.ReplaceQuotaPolicies(r.Context(), req.Users); err != nil {
 			d.logger.Warn("quota sync failed", "error", err)
 			d.metrics.OnDBWriteError("replace_quota_policy")
@@ -367,6 +375,11 @@ func registerHTTPRoutes(ctx context.Context, mux *http.ServeMux, d routeDeps) {
 			d.metrics.OnDBWriteError("quota_status")
 			writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 			return
+		}
+		if email == "" {
+			if status.Allowance, err = d.store.AllowanceStatus(r.Context(), time.Now().UTC()); err != nil {
+				d.logger.Warn("traffic allowance not read", "error", err)
+			}
 		}
 		writeJSON(w, http.StatusOK, status)
 	})
@@ -615,7 +628,7 @@ func registerHTTPRoutes(ctx context.Context, mux *http.ServeMux, d routeDeps) {
 			return
 		}
 		// Quota state is authoritative for runtime add decisions. This prevents deploy/runtime sync
-		// from re-adding a user that is still blocked by the rolling 30d hard cap.
+		// from re-adding a user that is still blocked by the traffic cap.
 		qs, found, err := d.store.GetQuotaState(r.Context(), req.Email)
 		if err != nil {
 			d.logger.Warn("runtime add quota-state lookup failed", "email", req.Email, "error", err)
@@ -646,7 +659,7 @@ func registerHTTPRoutes(ctx context.Context, mux *http.ServeMux, d routeDeps) {
 			} else {
 				d.metrics.observeRuntime("add", "blocked_by_quota")
 				writeJSON(w, http.StatusConflict, map[string]any{
-					"error": "user is blocked by rolling 30d quota",
+					"error": "user is blocked by the traffic quota",
 					"email": req.Email,
 				})
 				return

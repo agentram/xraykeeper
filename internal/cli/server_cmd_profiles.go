@@ -38,7 +38,7 @@ func (a *App) newServerProfileListCmd() *cobra.Command {
 			for _, p := range srv.NormalizedEnabledProfiles() {
 				enabled[p] = true
 			}
-			if a.internal {
+			if a.internal || a.result != nil {
 				facts, err := a.store.ProfileFacts(a.ctx, srv.ID)
 				if err != nil {
 					return err
@@ -52,7 +52,9 @@ func (a *App) newServerProfileListCmd() *cobra.Command {
 					return err
 				}
 			}
-			fmt.Fprintln(a.output(), renderServerProfileTable(*srv, enabled))
+			if a.result == nil {
+				fmt.Fprintln(a.output(), renderServerProfileTable(*srv, enabled))
+			}
 			return nil
 		},
 	}

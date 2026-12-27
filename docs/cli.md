@@ -3,6 +3,8 @@
 This guide covers daily work with the `xraykeeper` command: servers, users, statistics and diagnostics.
 For the first installation, follow the [quick start](../README.md#quick-start). When something does not work, start with [troubleshooting](troubleshooting.md). `./xraykeeper <command> --help` shows every flag.
 
+For JSON output and exit statuses see [scripts](scripts.md).
+
 The examples run `./xraykeeper` from the source folder. If you installed the binary in your `PATH`, use `xraykeeper`.
 
 ## Operating model
@@ -25,7 +27,7 @@ Global flags:
 ```
 
 Use `--dry-run` for previews: it changes neither servers nor local state. User changes, `deploy`, `server cleanup`, `server set-host` and `server remove` print what they would do; a command with no preview stops with an error. A dry run writes nothing under the data directory: it reads a snapshot of the workspace, upgraded in a temporary copy when the schema is older, and stops if there is no workspace yet.
-Use `--debug` only for operator-side CLI troubleshooting; targeted per-user debug is a different feature and does not enable global debug logging.
+Use `--debug` only for operator-side CLI troubleshooting; targeted per-user debug is a different feature and does not enable global debug logging. A `deploy` with `--debug` also makes Xray write details, with addresses of people and sites, to the log of its container; deploy again without it when you are done.
 `--verbose` and `--debug` also print one `progress:` line per step to stderr, with its duration and retries.
 
 The SSH calls of one command share one connection per server through OpenSSH connection multiplexing; the private control socket is removed when the command ends. Set `XRAYKEEPER_SSH_MULTIPLEX=off` to open a connection per call.
@@ -54,10 +56,13 @@ The SSH calls of one command share one connection per server through OpenSSH con
 | Include recent logs in doctor | `./xraykeeper doctor <server> --include-logs --tail 100` |
 | Compose status | `./xraykeeper server status <server>` |
 | Service logs | `./xraykeeper server logs <server> --service xray --tail 200` |
+| Choose which servers people can use | `./xraykeeper group create <group> --servers <server> --users <user>` ([guide](#groups)) |
+| Add or change several users at once | `./xraykeeper user add --file people.csv --links <folder>` ([guide](#several-users-at-once)) |
 | Restart runtime | `./xraykeeper restart <server>` |
 | Show the settings of a server: Telegram bot, security profile, diagnostics, images | `./xraykeeper server settings <server>` |
 | Save such a setting for the next deploys | `./xraykeeper server set-settings <server> <NAME>=<value>` |
 | Backup runtime | `./xraykeeper server backup <server>` |
+| Remove the images of earlier versions | `./xraykeeper server free-space <server>` ([guide](upgrades.md#disk-space)) |
 | Verify and update SSH settings | `./xraykeeper server set-ssh <server> --ssh-user <user> --ssh-identity <path>` |
 | List backups and their reasons | `./xraykeeper server backup list <server>` |
 | Restore runtime | `./xraykeeper server restore <server> --remote-path /opt/xraykeeper-backups/<archive>.tgz` |
@@ -305,9 +310,17 @@ Expiry:
 ```bash
 ./xraykeeper user expiry-set --username alice --date 2026-12-31
 ./xraykeeper user expiry-clear --username alice
+./xraykeeper user extend alice --period 1m
+./xraykeeper user expiry-set alice --date 2026-12-31 --renew 1m
 ```
 
 Expiry is date-only and remains valid through the end of that UTC day.
+
+`extend` adds a period (`30d`, `1m`, `1y`) to the end date, or to today when the access has ended, and enables the user. A month that does not have the day ends on its last day.
+
+A new end date, also with `extend` and `expiry-clear`, enables a user whom you disabled. The command names these users before the change.
+
+`--renew` moves the end date on by the period each time it comes, also while your computer is switched off. The servers and the subscription get no end date for such a user, so `server status`, Grafana and the Telegram bot show none. `expiry-set` without `--renew` makes the date an end again, and `expiry-clear` removes both.
 
 Quota:
 
@@ -316,9 +329,13 @@ Quota:
 ./xraykeeper user quota-set --username alice --monthly-bytes 322122547200
 ./xraykeeper user quota-set --username alice --enabled=false
 ./xraykeeper user quota-reset --username alice
+./xraykeeper user quota-period alice --day 15
+./xraykeeper user quota-period alice --day rolling
 ```
 
 `--monthly-gb` uses `1024^3` bytes per GB.
+A limit counts the last 30 days. With `quota-period --day 15` it counts from the 15th of each month at 00:00 UTC, and the limit itself stays. The days are 1 to 28, because every month has them. The servers need XrayKeeper 2.4.0; the command names those that you have to deploy first.
+The first day or renewal closes the workspace to versions before 2.4.0, as the first [group](#groups) does.
 `quota-reset` clears a quota block and re-adds the user to runtime access.
 
 Top traffic consumers:
@@ -331,6 +348,43 @@ Top traffic consumers:
 When you add a new enabled VPN server, users are materialized from canonical local state during deploy.
 You should not need a separate sync command for normal multi-server operation.
 
+### Several users at once
+
+`user add`, `rm`, `enable`, `disable`, `expiry-set`, `expiry-clear`, `extend`, `quota-set` and `quota-period` take several names, a CSV file or the standard input (`--file -`). All but `add` also take the people of groups with `--group`.
+
+```bash
+./xraykeeper user add anna boris clara --expiry 2030-12-31 --links ~/new-links --qr
+./xraykeeper user add --file people.csv --dry-run
+./xraykeeper user expiry-set --group family --date 2031-12-31
+./xraykeeper user quota-set anna boris --monthly-gb 100
+./xraykeeper user links --group family --out ~/new-links
+```
+
+A file has one name in a line, or a first line that names its columns. The columns are `username`, `email`, `uuid`, `expiry`, `quota-bytes`, `group`, `notes` and `tags`. An empty cell takes the value of the flag. `expiry-set` reads the names and the end dates, and the other commands only the names.
+
+```csv
+username,expiry,group
+anna,2030-12-31,family
+boris,,"family,work"
+```
+
+- The whole list is checked first. If anything is wrong, you see every problem with its line, and nothing changes.
+- The list is one change of each server. A server that does not answer catches up as after a change of [one user](#when-a-server-does-not-answer).
+- `--links` writes a text file for each user with the links of the servers that the user can use, and `--qr` adds a PNG for each link. Only you can read the folder. Its files give access: send each to its owner and delete them.
+
+The time does not grow with the list, but for the work of Xray itself. Measured with two fake servers that answer at once, 50 ms for each SSH session and 150 ms for each new connection ([method](testing.md#long-lists-of-users)):
+
+| Change | 1 user | 200 users | 1,000 users |
+| --- | --- | --- | --- |
+| `user add` | 4.8 s | 4.6 s | 4.4 s |
+| `user quota-set` | | 5.1 s | 4.2 s |
+| `user expiry-set` | | 3.7 s | 3.6 s |
+| `user disable` | | 4.5 s | 5.2 s |
+| `user enable` | | 4.5 s | 5.8 s |
+| `user rm` | | 3.7 s | 4.6 s |
+
+One by one, 200 new users would take about 16 minutes. Each change needs 20 to 26 SSH sessions for both servers together, whatever the length of the list.
+
 ### When a server does not answer
 
 A user change is saved for all servers first and then applied to each of them. If a server cannot be reached, the command ends with an error that names the servers that still wait. Finish the change when the server is back, in any of these ways:
@@ -342,6 +396,30 @@ A user change is saved for all servers first and then applied to each of them. I
 Until then that server serves its old users. Other users can be changed meanwhile, and a deploy never brings back a removed or disabled user. `./xraykeeper doctor <server>` warns while changes wait.
 
 If the server is gone for good, use `server disable` or `server remove`.
+
+## Groups
+
+Without groups, every user can use every server in use. A group limits that: it has servers and people, and its people can use only its servers.
+
+```bash
+./xraykeeper group create family --servers home,spare --users anna,boris --dry-run
+./xraykeeper group create family --servers home,spare --users anna,boris
+./xraykeeper group list
+./xraykeeper group show family --json
+./xraykeeper group servers family --add third --remove spare
+./xraykeeper group users family --add clara --remove boris
+./xraykeeper group rename family relatives
+./xraykeeper group remove relatives
+./xraykeeper user add --username dan --group family
+```
+
+- A person in several groups can use the servers of all of them. A person in no group can use every server, so taking somebody out of the last group gives every server.
+- The ID, the end date, the limit and the subscription of a person stay the same. The subscription lists only the servers that the person can use.
+- Each command shows who gets and who loses which server before it changes anything. `--dry-run` only shows it.
+- A lost server removes the person: nobody can go on with an old link. If the server is down, it catches up as after a change of [one user](#when-a-server-does-not-answer). A deploy, `user reconcile`, a restore or `server enable` does not bring the person back.
+- A command refuses to leave a person without any server. `--allow-no-server` permits it; the person is kept and gets access again with the next server. `server remove` and `server cleanup` do not ask, because you confirm them already.
+- All servers of an [HA proxy](ha.md) have the same people. Name the entry in a group; its backends follow.
+- **No way back for the workspace.** From the first group on, it opens only in XrayKeeper 2.4.0 or later, also after you remove the last group. Update the command line and XrayKeeper Desk on every computer first. A workspace without groups does not change.
 
 ## Transport Profiles
 
@@ -405,7 +483,7 @@ Connection diagnostics answer support questions without enabling global debug lo
 
 Diagnostics are enabled by default with the [setting](upgrades.md#settings-of-a-server) `CONNECTION_DIAGNOSTICS=basic`.
 That is an intentional support tradeoff: the operator gets per-user connection metadata for troubleshooting, but no payloads, URLs, full source IPs, real UUIDs, or raw lines are stored in SQLite.
-Disable before deploy if needed:
+The counts are kept for 7 days. With `off`, Xray writes no access log at all. Disable before deploy if needed:
 
 ```bash
 ./xraykeeper server set-settings <server> CONNECTION_DIAGNOSTICS=off
@@ -414,9 +492,10 @@ Disable before deploy if needed:
 
 Default storage model:
 
-- raw Xray access log is scratch data under `/opt/xraykeeper/logs`
-- raw access log is capped at `30 MiB`
-- raw access log is not backed up
+- the raw access log of Xray has full addresses of people and sites; it stays in the memory of the server, not in a file on its disk
+- `xraykeeper-agent` counts new lines every 30 seconds and erases them at once
+- when the agent does not run, the log stops growing at 16 MiB; the agent counts it and erases it when it starts
+- the raw access log is not in backups, and a restart of the server clears it
 - SQLite stores aggregates by default
 - targeted debug stores only events for active debug sessions
 

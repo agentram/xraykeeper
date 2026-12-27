@@ -28,18 +28,20 @@ func buildUserAuditRows(users []model.User, quotaByEmail map[string]model.QuotaU
 		quota := quotaByEmail[strings.TrimSpace(u.Email)]
 		expired := model.IsExpiredAt(u.ExpiryDate, now)
 		effectiveEnabled := model.IsEffectivelyEnabled(u.Enabled, u.ExpiryDate, now)
-		daysUntil, hasExpiry := model.DaysUntilExpiry(u.ExpiryDate, now)
+		daysUntil, hasExpiry := model.DaysUntilExpiry(u.ServerExpiry(), now)
 		state := userOperationalState(quota.BlockedByQuota, expired, effectiveEnabled, hasExpiry, daysUntil)
 
 		expiry := model.ExpiryDateString(u.ExpiryDate)
 		if expiry == "" {
 			expiry = "none"
+		} else if u.Renewal != "" {
+			expiry += ", then +" + u.Renewal.Period()
 		}
 
 		usageQuota := "n/a"
 		pct := 0.0
 		if quota.Window30DQuotaByte > 0 {
-			usageQuota = fmt.Sprintf("%s / %s", formatTrafficBytes(quota.Window30DUsageByte), formatTrafficBytes(quota.Window30DQuotaByte))
+			usageQuota = fmt.Sprintf("%s / %s", formatTrafficBytes(quota.Window30DUsageByte), formatTrafficBytes(quota.Window30DQuotaByte)) + sinceText(quota.QuotaDay, now)
 			pct = quotaPercent(quota.Window30DUsageByte, quota.Window30DQuotaByte)
 		}
 
@@ -75,7 +77,7 @@ func buildUserAuditRows(users []model.User, quotaByEmail map[string]model.QuotaU
 func renderUserAuditTable(rows []userAuditRow) string {
 	tw := table.NewWriter()
 	tw.SetStyle(table.StyleRounded)
-	tw.AppendHeader(table.Row{"#", "User", "Email", "State", "Expiry", "30d Usage/Quota", "Quota %", "UUID"})
+	tw.AppendHeader(table.Row{"#", "User", "Email", "State", "Expiry", "Usage/Quota (30d)", "Quota %", "UUID"})
 	for i, row := range rows {
 		tw.AppendRow(table.Row{i + 1, row.Username, row.Email, row.State, row.Expiry, row.UsageQuota, row.QuotaPctUI, row.UUIDShort})
 	}

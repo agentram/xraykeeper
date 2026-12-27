@@ -233,12 +233,9 @@ func TestRenderBundleWithOverride(t *testing.T) {
 	if !strings.Contains(string(gotCompose), `- "127.0.0.1:${XRAYKEEPER_AGENT_HOST_PORT:-19000}:9090"`) {
 		t.Fatalf("expected xraykeeper-agent host port mapping variable for host-local control plane access, got:\n%s", string(gotCompose))
 	}
-	if !strings.Contains(string(gotCompose), `- ./logs:/var/log/xraykeeper`) ||
+	if !strings.Contains(string(gotCompose), `- xraykeeper-logs:/var/log/xraykeeper`) ||
 		!strings.Contains(string(gotCompose), `--connection-diagnostics`) {
 		t.Fatalf("expected diagnostics log mount and agent flags, got:\n%s", string(gotCompose))
-	}
-	if _, err := os.Stat(filepath.Join(bundle.Dir, "logs")); err != nil {
-		t.Fatalf("expected logs dir in bundle: %v", err)
 	}
 	if !strings.Contains(string(gotEnv), "PROMETHEUS_IMAGE="+defaults.DefaultPrometheusImage) {
 		t.Fatalf("missing prometheus image in env: %q", string(gotEnv))
@@ -395,8 +392,9 @@ func TestRenderBundleConnectionDiagnosticsModeControlsAccessLog(t *testing.T) {
 		t.Fatalf("render diagnostics off bundle: %v", err)
 	}
 	defer CleanupBundle(offBundle)
-	if strings.Contains(string(offBundle.ConfigRaw), `"access"`) {
-		t.Fatalf("access log should be omitted when diagnostics are off:\n%s", string(offBundle.ConfigRaw))
+	// Without the field Xray writes the access log to the log of its container.
+	if !strings.Contains(string(offBundle.ConfigRaw), `"access": "none"`) {
+		t.Fatalf("the access log is not off:\n%s", string(offBundle.ConfigRaw))
 	}
 }
 
@@ -888,8 +886,11 @@ func TestDeployRemoteCommandSequence(t *testing.T) {
 	if !strings.Contains(r.execCmds[5], "sudo chown 0:65532 /opt/xraykeeper/xray/config.json") || !strings.Contains(r.execCmds[5], "sudo chmod 640 /opt/xraykeeper/xray/config.json") {
 		t.Fatalf("sixth command should lock down xray config to the xray runtime group, got %q", r.execCmds[5])
 	}
-	if !strings.Contains(r.execCmds[5], "sudo chown 65532:65532 /opt/xraykeeper/logs") || !strings.Contains(r.execCmds[5], "sudo chmod 770 /opt/xraykeeper/logs") {
-		t.Fatalf("sixth command should make access log directory writable by xray runtime, got %q", r.execCmds[5])
+	if all := strings.Join(r.execCmds, "\n"); !strings.Contains(all, "-exec find {} -mindepth 1 -delete") {
+		t.Fatalf("a snapshot keeps the raw connection log: %q", r.execCmds)
+	}
+	if !strings.HasSuffix(strings.TrimRight(r.execCmds[6], "'; fi"), "sudo rm -rf /opt/xraykeeper/logs") {
+		t.Fatalf("the raw connection log of an earlier version stays on the disk: %q", r.execCmds[6])
 	}
 	if !strings.Contains(r.execCmds[6], "docker compose --env-file .env -f docker-compose.yml") || !strings.Contains(r.execCmds[6], "up -d --force-recreate --remove-orphans") {
 		t.Fatalf("expected compose up command, got %q", r.execCmds[6])
@@ -912,12 +913,14 @@ func TestDeployRemoteCommandSequence(t *testing.T) {
 	if !strings.Contains(r.execCmds[7], "docker compose ps") {
 		t.Fatalf("expected final status command, got %q", r.execCmds[7])
 	}
+	if !strings.Contains(r.execCmds[4], "docker run --rm --read-only ") {
+		t.Errorf("the test of the configuration can write where the service cannot: %s", r.execCmds[4])
+	}
 	if !strings.Contains(r.execCmds[4], "$XRAY_IMAGE run -test -config /etc/xray/config.json") {
 		t.Fatalf("fourth command should validate xray config with image entrypoint-aware syntax, got %q", r.execCmds[4])
 	}
-	if !strings.Contains(r.execCmds[4], "-v /opt/xraykeeper/.incoming/logs:/var/log/xraykeeper") ||
-		!strings.Contains(r.execCmds[4], "sudo chown 65532:65532 /opt/xraykeeper/.incoming/logs") {
-		t.Fatalf("fourth command should mount a writable access log directory for xray validation, got %q", r.execCmds[4])
+	if !strings.Contains(r.execCmds[4], "--tmpfs /var/log/xraykeeper:size=1m,uid=65532,gid=65532") {
+		t.Fatalf("fourth command should give the validation a writable place for the log, got %q", r.execCmds[4])
 	}
 	for _, want := range []string{
 		"XRAYKEEPER_TLS_SELFSNI_CERT_DIR",
@@ -1036,9 +1039,6 @@ func TestUploadBundleCopiesAndExtracts(t *testing.T) {
 	}
 	if !strings.Contains(r.execCmds[0], "sudo chown 0:65532 /opt/xraykeeper/.incoming/xray/config.json") || !strings.Contains(r.execCmds[0], "sudo chmod 640 /opt/xraykeeper/.incoming/xray/config.json") {
 		t.Fatalf("extract command should lock down staged xray config to the xray runtime group before validation, got %#v", r.execCmds)
-	}
-	if !strings.Contains(r.execCmds[0], "sudo chown 65532:65532 /opt/xraykeeper/.incoming/logs") || !strings.Contains(r.execCmds[0], "sudo chmod 770 /opt/xraykeeper/.incoming/logs") {
-		t.Fatalf("extract command should prepare staged logs dir for xray access logging, got %#v", r.execCmds)
 	}
 }
 

@@ -105,7 +105,7 @@ func (a *App) deployServer(srv model.Server, bootstrap bool) (err error) {
 		return err
 	}
 	if a.dryRun {
-		if err := a.refuseOutdated(srv); err != nil {
+		if err := a.refuseChange(srv); err != nil {
 			fmt.Fprintf(a.output(), "warning: the deploy will stop: %v\n", err)
 		}
 		a.printSettings(srv, settings)
@@ -202,7 +202,7 @@ func (a *App) deployServer(srv model.Server, bootstrap bool) (err error) {
 	}
 	if bootstrap && !srv.Enabled {
 		// `server cleanup` took the server out of use; a new installation takes it back.
-		if _, err := a.takeServerIntoUse(srv); err != nil {
+		if _, _, err := a.takeServerIntoUse(srv); err != nil {
 			fmt.Fprintf(a.output(), "warning: server %s stays disabled: %v\nrun `xraykeeper server enable %s` after you fix it\n", srv.Name, err, srv.Name)
 		}
 	}
@@ -583,6 +583,9 @@ func (a *App) persistConfig(srv model.Server) error {
 // is written, gets the ownership and mode a deploy installs before it is renamed into
 // place on the same filesystem, and is removed on any failure; a readable config.json
 // would leak the REALITY key and UUIDs.
+//
+// Containers of a version before 2.4 have no network for the management interface, and Xray cannot
+// start with an address that it does not have. There it listens as before until the next deploy.
 func persistConfigCommand(remoteDir string, gid int, config []byte) string {
 	sum := sha256.Sum256(config)
 	dir := shellQuote(remoteDir + "/xray")
@@ -590,8 +593,9 @@ func persistConfigCommand(remoteDir string, gid int, config []byte) string {
 	// HUP and TERM unless they exit through it. The traps come before the file exists.
 	return fmt.Sprintf(
 		"set -e; mkdir -p %[1]s; tmp=''; trap 'rm -f \"$tmp\"' EXIT; trap 'exit 1' HUP INT TERM; tmp=$(mktemp %[1]s/.config.json.XXXXXX); cat > \"$tmp\"; "+
-			"printf '%%s  %%s\\n' %[3]s \"$tmp\" | sha256sum -c - >/dev/null; sudo -n chown 0:%[2]d \"$tmp\"; sudo -n chmod 640 \"$tmp\"; mv -f \"$tmp\" %[1]s/config.json; trap - EXIT",
-		dir, gid, hex.EncodeToString(sum[:]),
+			"printf '%%s  %%s\\n' %[3]s \"$tmp\" | sha256sum -c - >/dev/null; "+
+			"if [ -e %[5]s ] && ! grep -qF 'ipv4_address: %[4]s' %[5]s; then old=$(sed 's/\"listen\": *\"%[4]s\"/\"listen\": \"0.0.0.0\"/' \"$tmp\"); printf '%%s' \"$old\" > \"$tmp\"; fi; sudo -n chown 0:%[2]d \"$tmp\"; sudo -n chmod 640 \"$tmp\"; mv -f \"$tmp\" %[1]s/config.json; trap - EXIT",
+		dir, gid, hex.EncodeToString(sum[:]), deploy.APIAddress, shellQuote(remoteDir+"/docker-compose.yml"),
 	)
 }
 
@@ -625,10 +629,19 @@ func (a *App) quotaPolicies(srv model.Server) (map[string]any, error) {
 				InboundTag:       inboundTag,
 				QuotaEnabled:     u.QuotaEnabled,
 				MonthlyQuotaByte: u.TrafficLimitByte,
+				QuotaDay:         u.QuotaDay,
 			})
 		}
 	}
-	return map[string]any{"users": policies}, nil
+	settings, err := a.settingsOf(srv)
+	if err != nil {
+		return nil, err
+	}
+	allowance, err := settings.allowance()
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"users": policies, "allowance": allowance}, nil
 }
 
 func (a *App) pushQuotaPolicy(srv model.Server) error {
@@ -681,7 +694,7 @@ func (a *App) userPolicies(srv model.Server, gone ...model.User) (map[string]any
 				Email:      u.Email,
 				UUID:       u.UUID,
 				Enabled:    u.Enabled,
-				ExpiryAt:   cloneTimePtr(u.ExpiryDate),
+				ExpiryAt:   cloneTimePtr(u.ServerExpiry()),
 				InboundTag: inboundTag,
 			})
 		}

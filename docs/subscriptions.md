@@ -4,6 +4,8 @@ A subscription groups a user's active server profiles behind one URL. Publish a 
 
 ## Managed subscriptions
 
+A subscription lists only the servers that the person can use. After a change of the [groups](cli.md#groups) the same link has the new list.
+
 In Desk, open **Users** and select **Create and share** to create a VPN user and issue either a one-time setup code or a personal HTTPS link. The user scans it or enters it in XrayKeeper Tunnel. The same link works in clients that accept a Base64 list of links, and [opens a page](#page-for-people) in a browser. Subscriptions use the existing per-server traffic quotas.
 
 1. Choose where subscriptions are served. On a server with the [TLS profile](transports.md#tls-profile) and a domain, run `xraykeeper server delivery <server> --enable` and deploy it: the server then answers `/sub/`, `/activate` and `/device/` on its own HTTPS origin. Otherwise run the delivery service with access to the workspace's `delivery/bundles` and `delivery/invites` directories behind HTTPS.
@@ -14,7 +16,9 @@ The HTTPS link of a new subscription leaves out `vless-xhttp-plain` when the ser
 
 With a delivery server, XrayKeeper copies changed bundles and new setup codes to it over SSH after each change and before its deploy. App activations are recorded on the server and copied back to the workspace on every sync, so activated devices keep working when the delivery domain moves to another server. Links and codes contain the delivery domain, so a new domain needs new access. A failed copy is reported and retried by the next `xraykeeper subscription sync` (Desk runs it every five minutes).
 
-`xraykeeper server delivery <server> --disable` saves the server's activations, removes subscription files from it at once and stops the service with the next deploy. Use `--offline` only when the server is gone. Disable delivery before `server remove` or `server cleanup` of its server; both refuse until then. Enable delivery on one server at a time. An HA entry server and its backends cannot deliver: backends keep REALITY on `443/tcp`, so use another server with self-SNI TLS or an external delivery service. A delivery server answers subscription and activation paths with XrayKeeper version headers, so active probing of its web origin can identify it as an XrayKeeper delivery server.
+`xraykeeper server delivery <server> --disable` saves the server's activations, removes subscription files from it at once and stops the service with the next deploy. Use `--offline` only when the server is gone. Disable delivery before `server remove` or `server cleanup` of its server; both refuse until then. Enable delivery on one server at a time. An HA entry server and its backends cannot deliver: backends keep REALITY on `443/tcp`, so use another server with self-SNI TLS or an external delivery service.
+
+A request without a valid link or code gets the same answer as any unknown page of the site, for every address and method, so the server does not show that it delivers subscriptions. For this, unknown pages of a delivery server answer `404` with the usual page of the web server, or with your own `404.html`; servers without delivery still show the first page there. `xraykeeper doctor` checks the service from inside the server.
 
 XrayKeeper publishes profiles from the most recent verified deploy. `server restore` keeps them published; `server cleanup` withdraws the server until it is deployed again. A new or changed provider endpoint is published after deployment, and XrayKeeper Tunnel refreshes when it opens and the saved list is stale. Its background schedule is subject to the operating system. Desk retries transient failures and reconciles quota state every five minutes while open. To keep reconciliation running on a headless control host, schedule `xraykeeper subscription sync` every five minutes in that workspace. The HTTP delivery service can continue serving existing files while the publisher is offline.
 
@@ -22,7 +26,7 @@ XrayKeeper publishes profiles from the most recent verified deploy. `server rest
 
 A subscription link opened in a browser shows a page: whether access is on, the last day, the traffic left,
 buttons for common apps, a QR code and the link. The language is English, Russian or Chinese, as the browser asks.
-The page has no scripts and loads nothing from other sites. An unknown link gets the same empty `404` as before,
+The page has no scripts and loads nothing from other sites. An unknown link gets the `404` of any unknown page,
 and a turned-off subscription says so.
 
 Apps still get the list of links. The page is shown only when the browser says that a person opened the address
@@ -178,7 +182,7 @@ The default listener is `127.0.0.1:8088`, suitable for a local TLS reverse proxy
   --listen 0.0.0.0:8443 --tls-cert <fullchain.pem> --tls-key <private-key.pem>
 ```
 
-Use a base URL matching the public HTTPS origin and port. Plain HTTP is permitted only on literal loopback addresses, including a base URL such as `http://127.0.0.1:8088` for local testing. The default service accepts `GET` and `HEAD`, exposes `/health`, and requires no local control database, inventory or SSH keys. Mount only the bundle directory read-only when isolating it in a container; publish or synchronize individual files in that directory. Requests are not logged by the service. Configure any reverse proxy to suppress `/sub/` URLs in access logs and tracing: the URL is a credential.
+Use a base URL matching the public HTTPS origin and port. Plain HTTP is permitted only on literal loopback addresses, including a base URL such as `http://127.0.0.1:8088` for local testing. The default service accepts `GET` and `HEAD` and requires no local control database, inventory or SSH keys. Mount only the bundle directory read-only when isolating it in a container; publish or synchronize individual files in that directory. Requests are not logged by the service. Everything but a valid link or code gets the same empty `404`. `/health` answers `ok` only over plain HTTP from the same host and without an `X-Forwarded-For` header, so set that header in a reverse proxy (`proxy_set_header X-Forwarded-For unknown;` in nginx), or pass on only `/sub/`, `/activate` and `/device/`. Configure any reverse proxy to suppress `/sub/` URLs in access logs and tracing: the URL is a credential.
 
 Unexpired profiles are selected at request time. Other state changes require republishing or revocation; the service has no connection to the control database. Responses disable caching and advertise a six-hour refresh interval; client behavior can differ. Published subscriptions advertise no quota or traffic header; managed subscriptions report [access status](#access-status).
 

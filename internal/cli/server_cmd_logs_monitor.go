@@ -24,7 +24,7 @@ func (a *App) newServerLogsCmd() *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if tail <= 0 {
-				return errors.New("--tail must be > 0")
+				return usagef("--tail must be > 0")
 			}
 			serviceArg, err := validateComposeService(service)
 			if err != nil {
@@ -161,7 +161,7 @@ func (a *App) newServerMonitorTelegramSetupCmd() *cobra.Command {
 				token = envOr("XRAYKEEPER_TELEGRAM_BOT_TOKEN", "")
 			}
 			if strings.TrimSpace(token) == "" {
-				return errors.New("telegram token is required; pass --token or set XRAYKEEPER_TELEGRAM_BOT_TOKEN / XRAYKEEPER_TELEGRAM_BOT_TOKEN_FILE")
+				return usagef("telegram token is required; pass --token or set XRAYKEEPER_TELEGRAM_BOT_TOKEN / XRAYKEEPER_TELEGRAM_BOT_TOKEN_FILE")
 			}
 
 			notifyChatIDs, ownerUserID := strings.TrimSpace(setup.notifyChatIDs), strings.TrimSpace(setup.ownerUserID)
@@ -210,7 +210,7 @@ func (a *App) newServerMonitorTelegramSetupCmd() *cobra.Command {
 				return fmt.Errorf("invalid owner user id: %w", err)
 			}
 			if len(ownerIDs) != 1 {
-				return errors.New("owner user id is required when notify chat ids are empty; provide exactly one numeric telegram user id")
+				return usagef("owner user id is required when notify chat ids are empty; provide exactly one numeric telegram user id")
 			}
 			ownerUserID, notifyChatIDs = fmt.Sprintf("%d", ownerIDs[0]), cleanSetting(setNotifyChatIDs, notifyChatIDs)
 			if notifyChatIDs == "" {

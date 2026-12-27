@@ -3,7 +3,6 @@ package cli
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"os"
 	"time"
@@ -25,7 +24,7 @@ func (a *App) machineCmd() *cobra.Command {
 		Annotations: map[string]string{"xraykeeper.local-state": "none", sshMuxAnnotation: "per-job", ownErrors: "yes"},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if !stdio || requestedProtocol != protocol.Version || a.dryRun {
-				return fmt.Errorf("machine requires --stdio --protocol %d and does not support --dry-run", protocol.Version)
+				return usagef("machine requires --stdio --protocol %d and does not support --dry-run", protocol.Version)
 			}
 			detach, err := a.attachWorker(cmd.Context())
 			if err != nil {

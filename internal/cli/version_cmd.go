@@ -16,7 +16,9 @@ func (a *App) versionCmd() *cobra.Command {
 		Annotations: map[string]string{"xraykeeper.local-state": "none"},
 		Short:       "Print pinned xraykeeper version",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			fmt.Fprintln(a.output(), version.Current())
+			if !a.show(map[string]string{"version": version.Current()}) {
+				fmt.Fprintln(a.output(), version.Current())
+			}
 			return nil
 		},
 	}

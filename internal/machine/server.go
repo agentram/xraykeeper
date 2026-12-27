@@ -35,6 +35,11 @@ type accessBackend interface {
 	InstallAccess(context.Context, dto.AccessRequest) (dto.Access, error)
 }
 
+type groupReader interface {
+	Groups(context.Context) (dto.GroupPage, error)
+	GroupPeople(context.Context, string, string, int) (dto.GroupPeoplePage, error)
+}
+
 type observerBackend interface {
 	ObserverStatus(context.Context) (dto.ObserverSnapshot, error)
 	ObserverConfigure(context.Context, dto.ObservationPolicy) (dto.ObservationPolicy, error)
@@ -85,6 +90,9 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer, backend Backend) er
 				if _, ok := backend.(checkUserLister); ok {
 					capabilities = append(capabilities, "checks.users.read")
 				}
+				if _, ok := backend.(groupReader); ok {
+					capabilities = append(capabilities, "groups.read")
+				}
 				if _, ok := backend.(observerBackend); ok {
 					capabilities = append(capabilities, "observer.read", "observer.configure", "observer.run", "integrations.install", "diagnostics.run")
 				}
@@ -106,6 +114,7 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer, backend Backend) er
 			var safe *app.Error
 			if errors.As(err, &safe) {
 				response.Error = wireError(safe.Code)
+				response.Error.Details = safe.Details
 			} else {
 				response.Error = wireError("INTERNAL_ERROR")
 			}
@@ -199,6 +208,27 @@ func dispatch(ctx context.Context, backend Backend, request protocol.Request) (a
 		}
 		if users, ok := backend.(checkUserLister); ok {
 			return users.CheckUsers(ctx, params.ServerID, params.Cursor, params.Limit)
+		}
+		return nil, &app.Error{Code: "METHOD_NOT_FOUND"}
+	case "groups.list":
+		if protocol.Decode(request.Params, &struct{}{}) != nil {
+			return nil, bad
+		}
+		if groups, ok := backend.(groupReader); ok {
+			return groups.Groups(ctx)
+		}
+		return nil, &app.Error{Code: "METHOD_NOT_FOUND"}
+	case "groups.people":
+		var params struct {
+			Group  string `json:"group"`
+			Cursor string `json:"cursor,omitempty"`
+			Limit  int    `json:"limit,omitempty"`
+		}
+		if protocol.Decode(request.Params, &params) != nil {
+			return nil, bad
+		}
+		if groups, ok := backend.(groupReader); ok {
+			return groups.GroupPeople(ctx, params.Group, params.Cursor, params.Limit)
 		}
 		return nil, &app.Error{Code: "METHOD_NOT_FOUND"}
 	case "users.plan":

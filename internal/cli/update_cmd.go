@@ -85,7 +85,7 @@ returns to the backup and the remaining servers are not touched. --dry-run shows
 the plan.`,
 		Args: func(cmd *cobra.Command, args []string) error {
 			if all == (len(args) > 0) {
-				return fmt.Errorf("name the servers to update or pass --all")
+				return usagef("name the servers to update or pass --all")
 			}
 			return nil
 		},

@@ -3,6 +3,16 @@ services:
     image: ${XRAY_IMAGE}
     container_name: xraykeeper-xray
     restart: unless-stopped
+    read_only: true
+    cap_drop:
+      - ALL
+    # Only for an image of your own that runs as root: the log directory belongs to another user.
+    cap_add:
+      - DAC_OVERRIDE
+    security_opt:
+      - no-new-privileges:true
+    # No memory limit: Xray needs more with every open connection, and a limit would disconnect everybody.
+    pids_limit: 1024
     command: ["run", "-config", "/etc/xray/config.json"]
     environment:
       # Go listens with MPTCP by default; the public port must not (CVE-2026-98432).
@@ -10,11 +20,9 @@ services:
     ports:
       - "443:443/tcp"
       # XRAYKEEPER_XRAY_PROFILE_PORTS
-    expose:
-      - "10085"
     volumes:
       - ./xray/config.json:/etc/xray/config.json:ro
-      - ./logs:/var/log/xraykeeper
+      - xraykeeper-logs:/var/log/xraykeeper
       - ./geodata/geosite.dat:/usr/local/share/xray/geosite.dat:ro
       - ./geodata/geoip.dat:/usr/local/share/xray/geoip.dat:ro
       # XRAYKEEPER_XRAY_TLS_SELFSNI_VOLUMES
@@ -27,7 +35,9 @@ services:
         max-size: "10m"
         max-file: "5"
     networks:
-      - xraykeeper-net
+      xraykeeper-net:
+      xraykeeper-api:
+        ipv4_address: 192.0.2.2
 
   # XRAYKEEPER_CAMOUFLAGE_WEB_SERVICE
 
@@ -35,6 +45,13 @@ services:
     image: ${HAPROXY_IMAGE}
     container_name: xraykeeper-haproxy
     restart: unless-stopped
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 1024
+    mem_limit: 1g
     command: ["haproxy", "-W", "-db", "-f", "/usr/local/etc/haproxy/haproxy.cfg"]
     expose:
       - "15443"
@@ -53,9 +70,24 @@ services:
     image: ${XRAYKEEPER_AGENT_IMAGE}
     container_name: xraykeeper-agent
     restart: unless-stopped
-    command: ["/usr/local/bin/xraykeeper-agent", "--listen", ":9090", "--xray-api", "xray:10085", "--db-path", "/var/lib/xraykeeper-agent", "--poll-interval", "30s", "--log-level", "${XRAYKEEPER_AGENT_LOG_LEVEL:-info}", "--cert-file", "${XRAYKEEPER_AGENT_CERT_FILE:-}", "--connection-diagnostics", "${XRAYKEEPER_CONNECTION_DIAGNOSTICS:-basic}", "--xray-access-log", "${XRAYKEEPER_XRAY_ACCESS_LOG:-/var/log/xraykeeper/xray-access.log}", "--access-log-max-bytes", "${XRAYKEEPER_XRAY_ACCESS_LOG_MAX_BYTES:-31457280}"]
+    read_only: true
+    cap_drop:
+      - ALL
+    # The files on the server belong to the account that deploys.
+    cap_add:
+      - DAC_OVERRIDE
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp
+    pids_limit: 512
+    mem_limit: 512m
+    oom_score_adj: 200
+    command: ["/usr/local/bin/xraykeeper-agent", "--listen", ":9090", "--xray-api", "192.0.2.2:10085", "--db-path", "/var/lib/xraykeeper-agent", "--poll-interval", "30s", "--log-level", "${XRAYKEEPER_AGENT_LOG_LEVEL:-info}", "--cert-file", "${XRAYKEEPER_AGENT_CERT_FILE:-}", "--connection-diagnostics", "${XRAYKEEPER_CONNECTION_DIAGNOSTICS:-basic}", "--xray-access-log", "${XRAYKEEPER_XRAY_ACCESS_LOG:-/var/log/xraykeeper/xray-access.log}", "--access-log-max-bytes", "${XRAYKEEPER_XRAY_ACCESS_LOG_MAX_BYTES:-31457280}"]
     environment:
       - XRAYKEEPER_AGENT_TOKEN=${XRAYKEEPER_AGENT_TOKEN:-}
+      # Go frees memory before the limit of the container.
+      - GOMEMLIMIT=400MiB
       - XRAYKEEPER_HAPROXY_METRICS_URL=http://haproxy:8404/metrics
     ports:
       - "127.0.0.1:${XRAYKEEPER_AGENT_HOST_PORT:-19000}:9090"
@@ -63,7 +95,7 @@ services:
       - ./agent/xraykeeper-agent:/usr/local/bin/xraykeeper-agent:ro
       - xraykeeper-agent-data:/var/lib/xraykeeper-agent
       - ${XRAYKEEPER_CERT_FULLCHAIN_PATH:-/dev/null}:${XRAYKEEPER_AGENT_CERT_FILE:-/tmp/xraykeeper-agent-cert.pem}:ro
-      - ./logs:/var/log/xraykeeper
+      - xraykeeper-logs:/var/log/xraykeeper
     depends_on:
       - xray
     logging:
@@ -72,11 +104,30 @@ services:
         max-size: "10m"
         max-file: "5"
     networks:
-      - xraykeeper-net
+      xraykeeper-net:
+      xraykeeper-api:
+        ipv4_address: 192.0.2.3
 
 volumes:
   xraykeeper-agent-data:
+  # The raw connection log stays in memory. When nobody reads it, it stops growing at this size.
+  xraykeeper-logs:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "size=16m,mode=0770,uid=65532,gid=65532,nosuid,nodev,noexec"
 
 networks:
   xraykeeper-net:
     driver: bridge
+  # Only the agent reaches the management interface of Xray. The addresses are from a range for
+  # documentation, so they meet no real network and take nothing from the address pools of Docker.
+  xraykeeper-api:
+    internal: true
+    ipam:
+      config:
+        - subnet: 192.0.2.0/29
+          # After a restart Docker starts containers in any order. The fixed addresses are outside this range,
+          # so no other container can take the one of Xray, which would then not start.
+          ip_range: 192.0.2.4/30

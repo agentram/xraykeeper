@@ -48,11 +48,11 @@ func TestAppsKeepTheirAnswer(t *testing.T) {
 	expiry := time.Date(2027, 2, 1, 0, 0, 0, 0, time.UTC)
 	id, path := managedFixture(t, store, []Entry{{Link: fixtureLink}},
 		&Status{State: StateActive, ExpiresAt: &expiry, QuotaBytes: int64p(100), UsedBytes: int64p(40)})
-	// The whole answer of version 2.1.0.
+	// The whole answer of version 2.1.0, without the version header that no app reads.
 	list := base64.StdEncoding.EncodeToString([]byte(fixtureLink + "\n"))
 	headers := http.Header{
 		"Cache-Control": {"no-store, private"}, "Pragma": {"no-cache"}, "Referrer-Policy": {"no-referrer"},
-		"X-Content-Type-Options": {"nosniff"}, "Ovpn-Delivery-Version": {"1"}, "Ovpn-Subscription-Id": {id},
+		"X-Content-Type-Options": {"nosniff"}, "Ovpn-Subscription-Id": {id},
 		"Ovpn-Subscription-Revision": {ProfileRevision(list)},
 		"Subscription-Userinfo":      {"upload=0; download=40; total=100; expire=1801440000"},
 		"Content-Type":               {"text/plain; charset=utf-8"},
@@ -222,7 +222,7 @@ func TestPageTextsAreComplete(t *testing.T) {
 			t.Errorf("%s is incomplete", language)
 		}
 		for i, value := range []string{text.On, text.OnHint, text.Expired, text.AskHint, text.Quota, text.QuotaHint, text.Disabled,
-			text.DisabledHint, text.Empty, text.EmptyHint, text.Until, text.NoEnd, text.Left, text.LeftOf, text.LeftNote, text.Measured,
+			text.DisabledHint, text.Empty, text.EmptyHint, text.Until, text.NoEnd, text.Left, text.LeftOf, text.LeftNote, text.Since, text.Measured,
 			text.Support, text.Website, text.Connect, text.ScanHint, text.CopyFromBrowser, text.Add, text.Get, text.PasteHint,
 			text.LinkTitle, text.LinkHint, text.Others, text.OtherLinks, text.Connections, text.Private} {
 			if value == "" {

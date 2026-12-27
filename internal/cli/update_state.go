@@ -52,7 +52,7 @@ type runtimeVersions struct {
 // Docker's DNS resolver listens with MPTCP on 127.0.0.11 inside the container; only listeners that
 // can be reached from outside count.
 const runtimeVersionsCommand = `set -eu
-names=$(sudo -n docker ps --format 'IMAGE_{{.Names}}={{.Image}}')
+names=$(sudo -n docker ps --no-trunc --format 'IMAGE_{{.Names}}={{.Image}}')
 printf '%s\n' "$names" | grep '^IMAGE_xraykeeper-' || true
 if [ -e /var/run/reboot-required ]; then echo RESTART_NEEDED=1; fi
 pid=$(sudo -n docker inspect -f '{{.State.Pid}}' xraykeeper-xray 2>/dev/null || echo 0)
@@ -239,9 +239,12 @@ func (a *App) updateState(srv model.Server) (serverUpdate, error) {
 	}
 	want := deployImages(u.targetXray, settings)
 	for _, name := range sortedKeys(versions.Images) {
-		if have := versions.Images[name]; have != want[name] {
+		if have := versions.Images[name]; !defaults.SameImage(have, want[name]) {
 			_, from := defaults.SplitImage(have)
 			_, to := defaults.SplitImage(want[name])
+			if defaults.WithoutDigest(have) == defaults.WithoutDigest(want[name]) {
+				to += " (new build)"
+			}
 			u.Changes = append(u.Changes, versionChange{strings.TrimPrefix(name, "xraykeeper-"), from, to})
 		}
 	}

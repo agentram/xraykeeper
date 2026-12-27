@@ -268,6 +268,7 @@ func remoteRestore(ctx context.Context, runner *ssh.Runner, cfg ssh.Config, serv
 
 // buildRemoteRestoreScript renders the shell script that restores a backup archive into the runtime directory.
 // Archives do not hold logs, and Xray does not start when it cannot write its access log.
+// Images of earlier versions are removed from the server, so the missing ones are downloaded while it still runs.
 // An empty snapshotPath leaves out the backup of the present state.
 func buildRemoteRestoreScript(archiveRemotePath, snapshotPath string) string {
 	prepare, snapshot := "set -e\n", ""
@@ -289,6 +290,9 @@ trap 'exit 1' HUP INT TERM
 sudo tar -xzf %[1]s -C "$TMP"
 sudo test -f "$TMP/stack/docker-compose.yml"
 sudo -n true
+FAILED='the images of the backup are not on the server and could not be downloaded, so nothing was changed'
+%[7]s
+FAILED=''
 %[3]s`+certificateEndFunction+`KEEP=""
 if [ "$(certificate_end %[2]s/certs)" -gt "$(certificate_end "$TMP/stack/certs")" ]; then KEEP=1; fi
 if sudo test -f %[2]s/docker-compose.yml; then (cd %[2]s && sudo docker compose --env-file .env -f docker-compose.yml down); fi
@@ -312,7 +316,7 @@ if [ -n "$VOLUME" ] && [ -d "$TMP/stats" ]; then
 fi
 cd %[2]s
 sudo docker compose --env-file .env -f docker-compose.yml up -d --force-recreate
-`, archiveRemotePath, deploy.RemoteDir, snapshot, deploy.XrayRuntimeGID, certificate.SettingsFile, deploy.CertificateContainer) + remoteListScript()
+`, archiveRemotePath, deploy.RemoteDir, snapshot, deploy.XrayRuntimeGID, certificate.SettingsFile, deploy.CertificateContainer, deploy.PullForRestore(`"$TMP/stack"`)) + remoteListScript()
 }
 
 func safeArchivePath(archive string) bool {

@@ -189,6 +189,21 @@ func injectTLSSelfSNIWeb(composeTpl []byte, profiles []string) []byte {
     image: ${XRAYKEEPER_WEB_IMAGE}
     container_name: xraykeeper-web
     restart: unless-stopped
+    read_only: true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - SETGID
+      - SETUID
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /run
+      - /var/cache/nginx
+    pids_limit: 1024
+    mem_limit: 1g
     expose:
       - "8080"
     volumes:
@@ -311,7 +326,7 @@ func RenderBundle(in Input) (*Bundle, error) {
 		LimitFallbackDownload:   in.RealityLimitFallbackDownload,
 		ShortIDs:                util.ParseCSV(in.Server.RealityShortIDs),
 		EnabledProfiles:         in.Server.NormalizedEnabledProfiles(),
-		APIListen:               "0.0.0.0",
+		APIListen:               APIAddress,
 		APIPort:                 10085,
 		LogLevel:                in.XrayLogLevel,
 		AccessLogPath:           AccessLogPath(in.ConnectionDiagnostics, in.XrayAccessLogPath),
@@ -339,7 +354,6 @@ func RenderBundle(in Input) (*Bundle, error) {
 	for _, sub := range []string{
 		"xray",
 		"agent",
-		"logs",
 		"web",
 		"haproxy",
 		"geodata",
@@ -420,6 +434,14 @@ func RenderBundle(in Input) (*Bundle, error) {
 		return nil, err
 	}
 	if err := os.WriteFile(filepath.Join(tmpDir, "docker-compose.monitoring.yml"), monitoringComposeTpl, 0o644); err != nil {
+		return nil, err
+	}
+	// The server decides whether it is used, because the token can be only there; see botDockerScript.
+	telegramAdminTpl, err := AssetFS.ReadFile("templates/docker-compose.telegram-admin.yml.tmpl")
+	if err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(filepath.Join(tmpDir, telegramAdminCompose), telegramAdminTpl, 0o644); err != nil {
 		return nil, err
 	}
 	if err := os.WriteFile(filepath.Join(tmpDir, ".env"), []byte(env), 0o600); err != nil {
@@ -515,10 +537,11 @@ func RenderBundle(in Input) (*Bundle, error) {
 	return &Bundle{Dir: tmpDir, ConfigRaw: configRaw}, nil
 }
 
-// AccessLogPath is where Xray writes its access log, or empty when connection diagnostics are off.
+// AccessLogPath is where Xray writes its access log. Without a path Xray would write it to the log of
+// its container, so "none" turns it off.
 func AccessLogPath(mode string, path string) string {
 	if strings.EqualFold(strings.TrimSpace(mode), "off") {
-		return ""
+		return "none"
 	}
 	return strings.TrimSpace(path)
 }

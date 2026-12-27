@@ -240,6 +240,7 @@ func TestHAApplyVerifiesAnEntryWithoutBackends(t *testing.T) {
 
 func TestBackendAttachSavesNothingWhenThePoolIsIncompatible(t *testing.T) {
 	a := newGlobalUsersTestApp(t)
+	a.dryRun = false
 	entry := addServerBackendTestServer(t, a, "entry-attach", model.ServerRoleProxy, "entry-public", "")
 	first := addServerBackendTestServer(t, a, "relay-a", model.ServerRoleVPN, "pool-public", "")
 	second := addServerBackendTestServer(t, a, "relay-b", model.ServerRoleVPN, "other-public", "")
@@ -267,6 +268,7 @@ func TestBackendAttachSavesNothingWhenThePoolIsIncompatible(t *testing.T) {
 
 func TestRepeatedBackendAttachKeepsThePriority(t *testing.T) {
 	a := newGlobalUsersTestApp(t)
+	a.dryRun = false
 	entry := addServerBackendTestServer(t, a, "entry-attach", model.ServerRoleProxy, "entry-public", "")
 	backend := addServerBackendTestServer(t, a, "relay-a", model.ServerRoleVPN, "pool-public", "")
 	attach := func(args ...string) int {

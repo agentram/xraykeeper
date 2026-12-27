@@ -14,6 +14,7 @@ import (
 	"xraykeeper/internal/model"
 	"xraykeeper/internal/ssh"
 	"xraykeeper/internal/util"
+	"xraykeeper/internal/version"
 	"xraykeeper/internal/xraycfg"
 )
 
@@ -108,6 +109,101 @@ func TestOutdatedWorkspaceIsRefused(t *testing.T) {
 	}
 	if out, err := f.run(t, "server", "take-over", "main"); err != nil || !strings.Contains(out, "already") {
 		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
+func TestOlderVersionIsRefused(t *testing.T) {
+	clearSettingVariables(t)
+	f := newUpdateFixture(t).installed()
+	if err := f.app.store.AddKnownChange(f.app.ctx, "own"); err != nil {
+		t.Fatal(err)
+	}
+	const newer = "own 2026-01-02T03:04:05Z 99.1.0\n"
+	change := newer
+	f.lastChange(f.main, &change)
+	for _, args := range [][]string{
+		{"deploy", "main"}, {"server", "init", "main"}, {"server", "monitor", "telegram-setup", "main", "--token", "1:synthetic", "--owner-user-id", "7"},
+		{"user", "add", "--username", "newcomer"}, {"user", "add", "newcomer", "another"},
+	} {
+		_, err := f.run(t, args...)
+		if errtext.Code(err) != serverNewer || !strings.Contains(errtext.Format(err), "99.1.0") || !strings.Contains(errtext.Format(err), "--allow-older-version") {
+			t.Fatalf("%v: err = %v", args, err)
+		}
+	}
+	if out, err := f.run(t, "--dry-run", "deploy", "main"); err != nil || !strings.Contains(out, "the deploy will stop") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if _, err := f.app.store.GetUser(f.app.ctx, f.first.ID, "newcomer"); !isNotFoundErr(err) {
+		t.Fatalf("the user was saved: %v", err)
+	}
+	for _, part := range []string{"/opt/xraykeeper/.incoming", "snapshot ", "docker compose"} {
+		if f.commands(t, f.main, part) != 0 {
+			t.Fatalf("a refused change ran %q on the server", part)
+		}
+	}
+	// A backup of the server brings its version along, and one is no change at all.
+	if _, err := f.run(t, "server", "backup", "main"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.run(t, "server", "restore", "main", "--remote-path", "/opt/xraykeeper-backups/main-1.tgz"); errtext.Code(err) == serverNewer {
+		t.Fatal(err)
+	}
+	change = newer
+	if _, err := f.run(t, "user", "add", "newcomer", "another", "--allow-older-version"); errtext.Code(err) == serverNewer {
+		t.Fatal(err)
+	}
+	if _, err := f.app.store.GetUser(f.app.ctx, f.first.ID, "newcomer"); err != nil {
+		t.Fatal(err)
+	}
+	change = newer
+	if out, err := f.run(t, "deploy", "main", "--allow-older-version"); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+
+	// The entry of a pool, with a record from a version that does not write the release.
+	change = "own 2026-01-02T03:04:05Z\n"
+	f.lastChange(f.entry, &change)
+	if err := f.app.store.AddDeployRevision(f.app.ctx, &model.DeployRevision{ServerID: f.entry.ID, Revision: "newer", Status: "ok", Description: "core=99.1.0 commit=unknown"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.run(t, "server", "ha-apply", f.entry.Name); errtext.Code(err) != serverNewer {
+		t.Fatalf("err = %v", err)
+	}
+	if _, err := f.run(t, "server", "ha-apply", f.entry.Name, "--allow-older-version"); errtext.Code(err) == serverNewer {
+		t.Fatal(err)
+	}
+}
+
+// A deploy writes its release into the record, and a change of users leaves that release there.
+func TestRecordOfAChangeKeepsTheRelease(t *testing.T) {
+	a := newGlobalUsersTestApp(t)
+	a.dryRun = false
+	bundle := &deploy.Bundle{Dir: t.TempDir()}
+	if err := a.markBundle(bundle); err != nil {
+		t.Fatal(err)
+	}
+	record, err := os.ReadFile(filepath.Join(bundle.Dir, "last-change"))
+	if fields := strings.Fields(string(record)); err != nil || len(fields) != 3 || fields[2] != version.Current() {
+		t.Fatalf("%q, %v", record, err)
+	}
+
+	bin, live := t.TempDir(), t.TempDir()
+	if err := errors.Join(os.WriteFile(filepath.Join(bin, "sudo"), []byte("#!/bin/sh\nshift\nexec \"$@\"\n"), 0o700), os.WriteFile(filepath.Join(live, "docker-compose.yml"), nil, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(live, "last-change")
+	for before, want := range map[string]string{"": "new now\n", "old then\n": "new now\n", "old then 9.8.7\n": "new now 9.8.7\n"} {
+		if err := os.WriteFile(file, []byte(before), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("sh", "-c", strings.ReplaceAll(writeChangeCommand("new now"), deploy.RemoteDir, live))
+		cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+		if got, _ := os.ReadFile(file); string(got) != want {
+			t.Fatalf("after %q: %q, want %q", before, got, want)
+		}
 	}
 }
 

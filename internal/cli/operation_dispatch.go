@@ -42,12 +42,24 @@ func attachOperationHandlers(root *cobra.Command, a *App) {
 		id := actionID(command)
 		if original := command.RunE; original != nil && definitions[id].Mutation {
 			command.RunE = func(command *cobra.Command, args []string) error {
+				if !a.internal {
+					several, err := a.severalPeople(command, args)
+					if err != nil {
+						return err
+					}
+					if several != nil {
+						return a.runSeveral(command, several)
+					}
+					if command.Annotations[severalPeopleKey] != "" {
+						args = nil // a single name is the username now
+					}
+				}
 				if a.internal || a.dryRun {
 					return original(command, args)
 				}
 				request := operations.Request{Action: id, Values: map[string]string{}, Arguments: args}
 				command.Flags().Visit(func(flag *pflag.Flag) {
-					if root.PersistentFlags().Lookup(flag.Name) == nil {
+					if root.PersistentFlags().Lookup(flag.Name) == nil && flag.Name != jsonFlag {
 						request.Values[flag.Name] = flag.Value.String()
 					}
 				})
@@ -83,11 +95,12 @@ func attachOperationHandlers(root *cobra.Command, a *App) {
 				if err != nil {
 					return errorDetail(err)
 				}
+				a.sayAccess(plan.Access)
 				job, err := service.Start(command.Context(), operations.Start{PlanID: plan.ID, Digest: plan.Digest, Key: operationRequestKey(), Confirmed: true})
 				if err != nil {
 					return err
 				}
-				a.sayLeftOut(command.Context(), command.ErrOrStderr(), plan)
+				a.sayLeftOut(command.Context(), plan)
 				done, interrupted := ctx.Done(), false
 				ticker := time.NewTicker(50 * time.Millisecond)
 				defer ticker.Stop()
@@ -108,7 +121,7 @@ func attachOperationHandlers(root *cobra.Command, a *App) {
 								waitForJob(service, job.ID, updateRollbackTimeout)
 							}
 							if err := a.savedChangeStopped(plan); err != nil {
-								return err
+								return partialError{err}
 							}
 							return ctx.Err()
 						}
@@ -123,19 +136,22 @@ func attachOperationHandlers(root *cobra.Command, a *App) {
 						case "queued", "running":
 							continue
 						}
-						if row.State != "succeeded" && userGlobalMutation(subscriptionUserAction(id)) {
+						a.keepSteps(row, service.TargetFailure)
+						if row.State != "succeeded" && accessMutation(id) {
 							if err := a.partialUserChange(plan, row, service.TargetFailure); err != nil {
 								if result, e := service.Result(job.ID); e == nil && result.Warnings != "" {
 									fmt.Fprintln(a.output(), result.Warnings)
 								}
-								return err
+								return partialError{err}
 							}
 						}
 						if result, err := service.Result(job.ID); err == nil {
 							if result.Text != "" {
 								fmt.Fprintln(a.output(), result.Text)
 							}
-							if result.Content != "" {
+							if a.result != nil {
+								a.sharedContent, a.sharedData = result.Content, result.Data
+							} else if result.Content != "" {
 								fmt.Fprintln(a.output(), result.Content)
 							}
 						}
@@ -168,8 +184,9 @@ func attachOperationHandlers(root *cobra.Command, a *App) {
 
 // failedSteps says for each server that failed why, or returns nil when no step kept a reason.
 func failedSteps(job operations.Job, cause func(job, target string) error) error {
-	code, lines := "", []string{}
+	code, lines, done := "", []string{}, false
 	for _, step := range job.Steps {
+		done = done || step.State == "succeeded"
 		err := cause(job.ID, step.Target.ID)
 		if err == nil {
 			continue
@@ -188,7 +205,11 @@ func failedSteps(job operations.Job, cause func(job, target string) error) error
 	if len(lines) == 0 {
 		return nil
 	}
-	return &detailedError{code: code, detail: errors.New(strings.Join(lines, "\n"))}
+	err := &detailedError{code: code, detail: errors.New(strings.Join(lines, "\n"))}
+	if done {
+		return partialError{err}
+	}
+	return err
 }
 
 func operationRequestKey() string { return strings.ReplaceAll(uuid.NewString(), "-", "") }

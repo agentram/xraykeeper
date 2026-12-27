@@ -90,7 +90,7 @@ func (a *App) statsCmd() *cobra.Command {
 			if day == "" {
 				day = time.Now().UTC().Format("2006-01-02")
 			} else if _, err := time.Parse("2006-01-02", day); err != nil {
-				return fmt.Errorf("--date must be YYYY-MM-DD")
+				return usagef("--date must be YYYY-MM-DD")
 			}
 			srv, err := a.store.GetServerByName(a.ctx, server)
 			if err != nil {
@@ -105,6 +105,13 @@ func (a *App) statsCmd() *cobra.Command {
 			var rows []model.UserTraffic
 			if err := json.Unmarshal(body, &rows); err != nil {
 				return err
+			}
+			users := make([]trafficData, len(rows))
+			for i, row := range rows {
+				users[i] = trafficData{Email: row.Email, UplinkBytes: row.UplinkBytes, DownlinkBytes: row.DownlinkBytes}
+			}
+			if a.show(map[string]any{"server": srv.Name, "date": day, "users": users}) {
+				return nil
 			}
 			fmt.Fprintln(a.output(), renderDailyTrafficTable(rows, day))
 			return nil

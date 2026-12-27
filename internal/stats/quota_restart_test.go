@@ -3,6 +3,7 @@ package stats
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"path/filepath"
@@ -63,6 +64,10 @@ func (x *fakeXray) RemoveUser(_ context.Context, tag, email string) error {
 	}
 	delete(x.live[tag], email)
 	return nil
+}
+
+func (x *fakeXray) Uptime(context.Context) (time.Duration, error) {
+	return 0, errors.New("not known")
 }
 
 func (x *fakeXray) QueryStats(_ context.Context, prefix string, _ bool) (map[string]int64, error) {

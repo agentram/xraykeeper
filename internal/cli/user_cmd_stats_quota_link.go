@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -57,6 +58,13 @@ func (a *App) newUserTopCmd() *cobra.Command {
 				}
 			}
 			rows := buildUserTopRows(totals, users, quotaByEmail, top.limit)
+			top := make([]trafficData, len(rows))
+			for i, row := range rows {
+				top[i] = trafficData{strings.TrimPrefix(row.Username, "-"), row.Email, row.UplinkBytes, row.DownlinkBytes}
+			}
+			if a.show(map[string]any{"server": srv.Name, "users": top}) {
+				return nil
+			}
 			if len(rows) == 0 {
 				fmt.Fprintln(a.output(), "no traffic rows")
 				return nil
@@ -90,6 +98,14 @@ func (a *App) newUserQuotaResetCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			access, err := a.store.Access(a.ctx)
+			if err != nil {
+				return err
+			}
+			targets = slices.DeleteFunc(targets, func(srv model.Server) bool { return !access.Allows(quotaReset.username, srv.ID) })
+			if len(targets) == 0 {
+				return withoutServerNow(quotaReset.username)
+			}
 			for _, srv := range targets {
 				if _, err := a.store.GetUser(a.ctx, srv.ID, quotaReset.username); err != nil {
 					if isNotFoundErr(err) {
@@ -121,9 +137,9 @@ func (a *App) newUserQuotaResetCmd() *cobra.Command {
 }
 
 // newUserQuotaSetCmd builds the `user quota-set` command that changes a user's rolling quota.
-func (a *App) newUserQuotaSetCmd() *cobra.Command {
+func (a *App) newUserQuotaSetCmd(many bool) *cobra.Command {
+	who := peopleFlags{many: many}
 	var quotaSet struct {
-		username    string
 		monthlyByte int64
 		monthlyGB   int64
 		enabled     bool
@@ -131,21 +147,12 @@ func (a *App) newUserQuotaSetCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "quota-set",
 		Short: "Set per-user rolling 30d quota policy",
-		Args: func(cmd *cobra.Command, args []string) error {
-			if len(args) == 0 {
-				return nil
-			}
-			if len(args) == 1 && strings.EqualFold(args[0], "gb") && cmd.Flags().Changed("monthly-gb") {
-				return nil
-			}
-			return fmt.Errorf("unexpected argument %q; use --monthly-gb 400 or --monthly-bytes <bytes>", args[0])
-		},
+		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			username, err := requiredFlagValue("--username", quotaSet.username)
+			people, err := who.people(a)
 			if err != nil {
 				return err
 			}
-			quotaSet.username = username
 			monthlyByte, err := quotaBytesFromFlags(
 				quotaSet.monthlyByte,
 				quotaSet.monthlyGB,
@@ -159,30 +166,29 @@ func (a *App) newUserQuotaSetCmd() *cobra.Command {
 			if monthlyByte > 0 {
 				quota = &monthlyByte
 			}
-			return a.runUserChange(userChange{action: "quota-set", username: quotaSet.username, quota: quota, enforce: quotaSet.enabled})
+			return a.runUserChange(userChange{action: "quota-set", people: people, many: many, quota: quota, enforce: quotaSet.enabled})
 		},
 	}
-	cmd.Flags().StringVar(&quotaSet.username, "username", "", "Username")
+	who.register(cmd)
 	cmd.Flags().Int64Var(&quotaSet.monthlyByte, "monthly-bytes", 0, "Rolling 30d quota in bytes (0 uses default 300GB)")
 	cmd.Flags().Int64Var(&quotaSet.monthlyGB, "monthly-gb", 0, "Rolling 30d quota in GB, using 1024^3 bytes per GB (0 uses default 300GB)")
 	cmd.Flags().BoolVar(&quotaSet.enabled, "enabled", true, "Enable rolling 30d quota enforcement for this user")
-	_ = cmd.MarkFlagRequired("username")
 	return cmd
 }
 
 func quotaBytesFromFlags(monthlyBytes int64, monthlyGB int64, monthlyBytesSet bool, monthlyGBSet bool) (int64, error) {
 	if monthlyBytes < 0 {
-		return 0, fmt.Errorf("--monthly-bytes must be >= 0")
+		return 0, usagef("--monthly-bytes must be >= 0")
 	}
 	if monthlyGB < 0 {
-		return 0, fmt.Errorf("--monthly-gb must be >= 0")
+		return 0, usagef("--monthly-gb must be >= 0")
 	}
 	if monthlyBytesSet && monthlyGBSet {
-		return 0, fmt.Errorf("use only one of --monthly-bytes or --monthly-gb")
+		return 0, usagef("use only one of --monthly-bytes or --monthly-gb")
 	}
 	if monthlyGBSet {
 		if monthlyGB > (1<<63-1)/quotaGBBytes {
-			return 0, fmt.Errorf("--monthly-gb is too large")
+			return 0, usagef("--monthly-gb is too large")
 		}
 		return monthlyGB * quotaGBBytes, nil
 	}
@@ -236,7 +242,7 @@ func (a *App) newUserLinkCmd() *cobra.Command {
 			}
 			a.sharedContent = vless
 			fmt.Fprintln(a.output(), vless)
-			if link.qr {
+			if link.qr && a.result == nil {
 				qrText, err := renderTerminalQRCode(vless)
 				if err != nil {
 					return fmt.Errorf("render QR: %w", err)
@@ -247,7 +253,7 @@ func (a *App) newUserLinkCmd() *cobra.Command {
 				if err := writeQRCodePNG(vless, link.qrFile); err != nil {
 					return fmt.Errorf("write QR file: %w", err)
 				}
-				fmt.Fprintf(os.Stderr, "QR saved: %s\n", filepath.Clean(link.qrFile))
+				a.note("QR saved: %s", filepath.Clean(link.qrFile))
 			}
 			return nil
 		},
@@ -314,7 +320,7 @@ func (a *App) newUserQRCmd() *cobra.Command {
 			if err := writeQRCodePNG(vless, out); err != nil {
 				return fmt.Errorf("write QR file: %w", err)
 			}
-			fmt.Fprintf(os.Stderr, "QR saved: %s\n", filepath.Clean(out))
+			a.note("QR saved: %s", filepath.Clean(out))
 			return nil
 		},
 	}
@@ -372,7 +378,7 @@ func (a *App) newUserExportCmd() *cobra.Command {
 				return err
 			}
 			if export.format != "links" && export.format != "xray-checker" {
-				return fmt.Errorf("--format must be links or xray-checker")
+				return usagef("--format must be links or xray-checker")
 			}
 			info, err := os.Stat(out)
 			if err != nil {
@@ -382,10 +388,10 @@ func (a *App) newUserExportCmd() *cobra.Command {
 				return fmt.Errorf("output path is not a directory: %s", out)
 			}
 			if strings.TrimSpace(export.fingerprint) != "" && strings.TrimSpace(export.fingerprints) != "" {
-				return fmt.Errorf("use only one of --fingerprint or --fingerprints")
+				return usagef("use only one of --fingerprint or --fingerprints")
 			}
 			if export.legacyReality && strings.TrimSpace(export.fingerprints) != "" {
-				return fmt.Errorf("use only one of --legacy-reality or --fingerprints")
+				return usagef("use only one of --legacy-reality or --fingerprints")
 			}
 			profiles := []string{export.profile}
 			if export.allProfiles {

@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"os"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 	"unicode/utf8"
 
 	"xraykeeper/internal/app/dto"
+	"xraykeeper/internal/store/local"
 )
 
 func (s ReadService) CheckUsers(ctx context.Context, server, cursor string, limit int) (dto.CheckUserPage, error) {
@@ -59,6 +62,24 @@ func (s ReadService) Users(ctx context.Context, cursor string, limit int) (dto.U
 	if err != nil {
 		return result, &Error{Code: "WORKSPACE_UNAVAILABLE"}
 	}
+	access, err := st.Access(ctx)
+	if err != nil {
+		return result, &Error{Code: "WORKSPACE_UNAVAILABLE"}
+	}
+	without, err := st.ListPeopleWithoutServer(ctx)
+	if err != nil {
+		return result, &Error{Code: "WORKSPACE_UNAVAILABLE"}
+	}
+	noServer := map[string]bool{}
+	for _, u := range without {
+		noServer[u.Username] = true
+		if u.Username > cursor && !slices.ContainsFunc(users, func(v local.UserInventory) bool { return v.Username == u.Username }) {
+			users = append(users, local.InventoryWithoutServer(u))
+		}
+	}
+	if len(noServer) > 0 {
+		slices.SortFunc(users, func(a, b local.UserInventory) int { return strings.Compare(a.Username, b.Username) })
+	}
 	more := len(users) > limit
 	if more {
 		users = users[:limit]
@@ -78,17 +99,17 @@ func (s ReadService) Users(ctx context.Context, cursor string, limit int) (dto.U
 		}
 	}
 	for _, u := range users {
-		missing := len(enabled)
-		for _, id := range assignments[u.Username] {
-			if enabled[id] {
-				missing--
+		missing := 0
+		for id := range enabled {
+			if access.Allows(u.Username, id) && !slices.Contains(assignments[u.Username], id) {
+				missing++
 			}
 		}
 		nodes := []string{}
 		for _, id := range assignments[u.Username] {
 			nodes = append(nodes, "node-"+strconv.FormatInt(id, 10))
 		}
-		result.Items = append(result.Items, dto.User{NodeIDs: nodes, MissingNodes: missing, Username: u.Username, ConfiguredNodes: u.ConfiguredNodes, EnabledNodes: u.EnabledNodes,
+		result.Items = append(result.Items, dto.User{Groups: access.GroupsOf(u.Username), WithoutServer: noServer[u.Username], NodeIDs: nodes, MissingNodes: missing, Username: u.Username, ConfiguredNodes: u.ConfiguredNodes, EnabledNodes: u.EnabledNodes,
 			EligibleNodes: u.EligibleNodes, DisabledNodes: u.DisabledNodes, ExpiredNodes: u.ExpiredNodes, BlockedNodes: u.BlockedNodes,
 			EarliestExpiry: u.EarliestExpiry, QuotaMinBytes: u.QuotaMinBytes, QuotaMaxBytes: u.QuotaMaxBytes, DefaultQuotaNodes: u.DefaultQuotaNodes, UnmeteredNodes: u.UnmeteredNodes, PolicyDiff: u.PolicyDiff, IdentityConflict: u.IdentityConflict})
 	}
