@@ -466,7 +466,9 @@ func (a *App) planPerson(change userChange, person changedPerson, targets []mode
 		}
 	}
 	now := time.Now().UTC()
-	if len(targets) == 0 {
+	// The end of a subscription asks about every server, so there can be targets that do not have the person.
+	recorded := parked != nil && len(on) == 0 && change.action != "add" && change.action != "rm"
+	if len(targets) == 0 || recorded {
 		switch change.action {
 		case "add":
 			if parked == nil {
@@ -480,7 +482,7 @@ func (a *App) planPerson(change userChange, person changedPerson, targets []mode
 			}
 		case "rm":
 		default:
-			if parked != nil {
+			if recorded {
 				after := change.apply(person, *parked, now)
 				if change.turnsOn(*parked, after) {
 					plan.turnedOn = append(plan.turnedOn, person.username)

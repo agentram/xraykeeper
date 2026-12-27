@@ -274,6 +274,25 @@ func TestPersonWithoutAServer(t *testing.T) {
 	}
 }
 
+// The end of a subscription disables the person also while no server in use has them.
+func TestEndOfASubscriptionWithoutAServer(t *testing.T) {
+	f := newFleet(t)
+	f.mustRun("group", "create", "g", "--servers", "second", "--users", "alice")
+	f.mustRun("group", "servers", "g", "--remove", "second", "--allow-no-server")
+
+	plan := f.mustPlan(disableSubscription, map[string]string{"username": "alice"})
+	st := f.open()
+	defer st.Close()
+	d := &deskControl{dataDir: f.dir, template: f.app(st), interactive: true}
+	if err := d.BeforeApply(context.Background(), plan); err != nil {
+		t.Fatal(err)
+	}
+	f.mustRun("group", "servers", "g", "--add", "second")
+	if u := f.user("second", "alice"); u == nil || u.Enabled {
+		t.Fatalf("alice has access again: %+v", u)
+	}
+}
+
 func TestUserAddIntoAGroup(t *testing.T) {
 	f := newFleet(t)
 	f.failRun([]string{"there is no group"}, "user", "add", "--username", "carol", "--group", "g")
