@@ -22,7 +22,9 @@ const (
 	defaultCleanupInterval   = time.Hour
 	defaultMaxAccessLogBytes = 30 * 1024 * 1024
 	// quietTime is how long nothing was written before the empty shell of the file is cut.
-	quietTime            = time.Minute
+	quietTime = time.Minute
+	// cutBusyBytes is how much of the log stays when it can be erased only by cutting it and Xray never pauses.
+	cutBusyBytes         = 4 << 20
 	readChunk            = 1 << 20
 	finalReadTimeout     = 3 * time.Second
 	DefaultAccessLogPath = "/var/log/xraykeeper/xray-access.log"
@@ -191,15 +193,39 @@ func (t *Tailer) collect(ctx context.Context, now time.Time) error {
 	if erased == nil && now.Sub(t.lastWritten) < quietTime {
 		return nil
 	}
-	// This file system cannot erase in place, or nobody writes.
-	if size, err = fileSize(f); err != nil || size != t.offset {
+	if size, err = fileSize(f); err != nil || erased == nil && size != t.offset {
 		return err
 	}
+	if size != t.offset && t.offset < cutBusyBytes {
+		// The counted lines cannot be erased while Xray writes. Their text goes at once, and their space
+		// when Xray pauses.
+		return overwrite(f, t.offset)
+	}
+	// Xray can write a line between the last look at the size and the cut. It is lost: after a quiet time
+	// that is very rare, and a busy log that cannot be erased must not fill its volume.
 	if err := f.Truncate(0); err != nil {
 		return errors.Join(erased, err)
 	}
+	uncounted := size - t.offset
 	t.offset = 0
-	return t.Store.SetMeta(ctx, remote.ConnectionLogOffsetKey, "0")
+	if err := t.Store.SetMeta(ctx, remote.ConnectionLogOffsetKey, "0"); err != nil {
+		return err
+	}
+	if uncounted > 0 {
+		return fmt.Errorf("the counted lines cannot be erased in place, so the log was cut with %d bytes that were not counted: %w", uncounted, erased)
+	}
+	return nil
+}
+
+// overwrite writes zeros over the first bytes of the file.
+func overwrite(f *os.File, length int64) error {
+	zeros := make([]byte, readChunk)
+	for at := int64(0); at < length; at += readChunk {
+		if _, err := f.WriteAt(zeros[:min(readChunk, length-at)], at); err != nil {
+			return fmt.Errorf("overwrite the counted lines: %w", err)
+		}
+	}
+	return nil
 }
 
 func fileSize(f *os.File) (int64, error) {

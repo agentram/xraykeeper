@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -83,7 +84,7 @@ func TestCountedLinesAreErased(t *testing.T) {
 	l.write(line + line + "not a line of Xray\n" + line[:40])
 	tailer := l.tailer()
 	l.collect(tailer, now, 2)
-	if left := l.left(); left != line[:40] && erasesInPlace {
+	if left := l.left(); left != line[:40] {
 		t.Fatalf("the file still has %q", left)
 	}
 	l.write(line[40:])
@@ -192,6 +193,34 @@ func TestAFileSystemThatCannotEraseInPlace(t *testing.T) {
 	if st, err := os.Stat(l.path); err != nil || st.Size() != 0 {
 		t.Fatalf("the file keeps its lines: %v, %v", st.Size(), err)
 	}
+}
+
+func TestABusyLogThatCannotBeErased(t *testing.T) {
+	l, now := newRawLog(t), time.Now()
+	line := accessLine(now)
+	tailer := l.tailer()
+	tailer.erase = func(*os.File, int64) error {
+		l.write(line) // Xray writes after each reading
+		return errors.ErrUnsupported
+	}
+	l.write(line)
+	l.collect(tailer, now, 1)
+	if left := l.left(); left != line {
+		t.Fatalf("counted lines stay, or a new one is gone: %q", left)
+	}
+	l.collect(tailer, now, 2)
+
+	// The volume must not fill up, also when Xray never pauses.
+	l.write(strings.Repeat("-", cutBusyBytes) + "\n")
+	if err := tailer.collect(context.Background(), now); !errors.Is(err, errors.ErrUnsupported) {
+		t.Fatalf("nobody hears about the cut: %v", err)
+	}
+	if st, err := os.Stat(l.path); err != nil || st.Size() != 0 {
+		t.Fatalf("the log grows: %v, %v", st.Size(), err)
+	}
+	tailer.erase = nil
+	l.write(line)
+	l.collect(tailer, now, 4)
 }
 
 func TestOldLinesAfterALongStopAreErased(t *testing.T) {
