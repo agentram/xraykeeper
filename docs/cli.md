@@ -176,7 +176,7 @@ Cleanup defaults are conservative:
 
 - keeps remote backups
 - removes xraykeeper Docker volumes
-- includes monitoring cleanup if present
+- removes the monitoring
 - takes the server out of use; `server init` takes it back
 - does not remove local metadata; `--remove-local` still works but is deprecated in favour of `server remove`
 
@@ -630,7 +630,16 @@ For step-by-step support, see [troubleshooting](troubleshooting.md).
 
 ## Monitoring commands
 
-Start/stop the optional monitoring stack:
+The service that finds problems by itself ([guide](monitoring.md#problems-found-by-the-server)):
+
+```bash
+./xraykeeper monitor on <server>
+./xraykeeper monitor on --all --set disk=20
+./xraykeeper monitor status
+./xraykeeper monitor off <server>
+```
+
+Start/stop the monitoring stack with Prometheus and Grafana:
 
 ```bash
 ./xraykeeper server monitor up <server>

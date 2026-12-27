@@ -43,11 +43,12 @@ An optional entry server adds HAProxy in front of several VPN hosts. See [high a
 - `cmd/xraykeeper` + `internal/cli`: runtime lifecycle and operator workflows
 - `cmd/xraykeeper-agent`: runtime API and metrics collector, subscription delivery, certificate renewal
 - `cmd/xraykeeper-telegram-bot`: monitoring and operator audit interface
+- `cmd/xraykeeper-monitor`: finds problems on the server itself; it runs on the host, not in a container
 
 ## Repository map
 
 ```text
-cmd/xraykeeper, cmd/xraykeeper-agent, cmd/xraykeeper-telegram-bot   programs
+cmd/xraykeeper, cmd/xraykeeper-agent, cmd/xraykeeper-monitor, cmd/xraykeeper-telegram-bot   programs
 internal/cli                                                        commands
 internal/roster                                                     rules for lists of people, groups and their servers
 internal/deploy, ssh, backup, doctor                                work on a server
@@ -113,7 +114,7 @@ ANSIBLE_CONFIG=ansible.cfg ansible-playbook -i inventories/example/hosts.yml pla
 
 ## Embedded runtime files
 
-`make build` puts the Linux `xraykeeper-agent` and `xraykeeper-telegram-bot` binaries inside the `xraykeeper` executable. After the build, `xraykeeper` needs neither Go nor the source folder. Set `XRAYKEEPER_REPO_ROOT` only for a development build without these files, or to deploy to an architecture that is not embedded:
+`make build` puts the Linux `xraykeeper-agent`, `xraykeeper-monitor` and `xraykeeper-telegram-bot` binaries inside the `xraykeeper` executable. After the build, `xraykeeper` needs neither Go nor the source folder. Set `XRAYKEEPER_REPO_ROOT` only for a development build without these files, or to deploy to an architecture that is not embedded:
 
 ```bash
 export XRAYKEEPER_REPO_ROOT=/absolute/path/to/xraykeeper

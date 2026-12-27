@@ -75,6 +75,7 @@ xraykeeper user add anna boris --json
 | `subscription list` | `subscriptions`: `username`, `id`, `state`, `profiles`, `revision`, `updated_at` |
 | `subscription info` | `support_url`, `profile_page_url`, `announce` |
 | `observe status`, `user plan`, `config render` | The document that they print without `--json` |
+| `monitor status` | `servers`: `server`, `state` (`off`, `works`, `silent` when it is installed and does not work, `unknown`), `last_seen`, `changed_limits`, `error`, `problems`: `check`, `level` (`warning`, `critical`), `text`, `started`, `hidden` (another problem hides whether it is still there), `next` |
 | `version` | `version` |
 
 `server status` and `server monitor status` have only `output`; for checks use `doctor --json`.

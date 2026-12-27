@@ -21,7 +21,7 @@ Xray is the VPN server program. VLESS is its protocol, and REALITY makes the tra
 
 There is no web panel to expose and no account to create: servers, users and keys are kept on your computer.
 
-[Quick start](#quick-start) · [Try it in the browser](https://agentram.github.io/xraykeeper/demo/) · [Documentation](docs/README.md) · [Client setup](docs/clients.md) · [Project site](https://agentram.github.io/xraykeeper/) · [Release 2.5.0](https://github.com/agentram/xraykeeper/releases/tag/2.5.0)
+[Quick start](#quick-start) · [Try it in the browser](https://agentram.github.io/xraykeeper/demo/) · [Documentation](docs/README.md) · [Client setup](docs/clients.md) · [Project site](https://agentram.github.io/xraykeeper/) · [Release 2.6.0](https://github.com/agentram/xraykeeper/releases/tag/2.6.0)
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/images/quick-start-light.svg">
@@ -157,6 +157,7 @@ Something does not work? See [troubleshooting](docs/troubleshooting.md).
 | Give one link or code that keeps profiles up to date | `xraykeeper user subscription create` | [Subscriptions](docs/subscriptions.md) |
 | Add a second way to connect for difficult networks | `xraykeeper server profile enable` | [Connection profiles](docs/transports.md) |
 | Put one entry address in front of several servers | `xraykeeper server backend attach` | [High availability](docs/ha.md) |
+| Let a server find problems by itself | `xraykeeper monitor on` | [Monitoring](docs/monitoring.md#problems-found-by-the-server) |
 | See graphs and get Telegram alerts | `xraykeeper server monitor up` | [Monitoring](docs/monitoring.md) |
 | Find out why a person cannot connect | `xraykeeper user diagnose` | [Troubleshooting](docs/troubleshooting.md) |
 | Update servers | `xraykeeper update` | [Update your servers](docs/upgrades.md#update-your-servers) |

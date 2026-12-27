@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 The format is based on Keep a Changelog and this repository uses plain semantic versions without a `v` prefix.
 
+## 2.6.0
+
+Monitoring without Prometheus:
+
+- `xraykeeper monitor on <server>` installs a small service that finds problems by itself: Xray, containers, memory,
+  disk, connection table, certificate, monthly traffic, the REALITY target and the servers behind an entry. It needs no
+  container, has no rights and opens no port (#208).
+- `monitor status` shows the open problems of one server or all, also as JSON, and `doctor` warns about them (#208).
+- A problem has to last before it counts, and one cause gives one problem. `--set` changes every limit (#208).
+- `setup` turns the monitoring on for a new server. On a present server nothing changes until `monitor on` (#208).
+- A server has either this monitoring or the one with Prometheus and Grafana, not both (#208).
+
 ## 2.5.0
 
 The Ansible playbooks **go away in 2.6.0**. What they set on a server stays and keeps working. A new server does not
