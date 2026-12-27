@@ -59,6 +59,9 @@ type Server struct {
 	CreatedAt               time.Time  `json:"created_at"`
 	UpdatedAt               time.Time  `json:"updated_at"`
 	LastDeployAt            *time.Time `json:"last_deploy_at,omitempty"`
+	// Delivers is set when the server delivers subscriptions. The store reads it from a table of its own
+	// and never saves it with the server.
+	Delivers bool `json:"-"`
 }
 
 type ProxyBackend struct {

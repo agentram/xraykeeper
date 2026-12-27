@@ -200,9 +200,23 @@ func (s Server) UsesReality() bool {
 	})
 }
 
-// UsesCertificate reports whether any enabled profile needs a certificate for the domain.
+// OwnSiteBehindReality reports whether the server shows its own site to visitors who ask for its domain
+// while REALITY holds 443/tcp. It does so only to deliver subscriptions; the TLS profile has the site anyway.
+func (s Server) OwnSiteBehindReality() bool { return s.Delivers && s.CanShowOwnSite() }
+
+// CanShowOwnSite reports whether REALITY holds 443/tcp of a vpn server.
+func (s Server) CanShowOwnSite() bool {
+	return s.IsVPN() && !s.IsTransportProfileEnabled(TransportProfileTLSSelfSNIWeb) &&
+		(s.IsTransportProfileEnabled(TransportProfileRealityTCPVision) || s.IsTransportProfileEnabled(TransportProfileXHTTPReality))
+}
+
+func (s Server) hasDeliveryProfile() bool {
+	return s.IsTransportProfileEnabled(TransportProfileTLSSelfSNIWeb) || s.CanShowOwnSite()
+}
+
+// UsesCertificate reports whether an enabled profile or the own site needs a certificate for the domain.
 func (s Server) UsesCertificate() bool {
-	return slices.ContainsFunc(s.NormalizedEnabledProfiles(), needsCertificate)
+	return s.OwnSiteBehindReality() || slices.ContainsFunc(s.NormalizedEnabledProfiles(), needsCertificate)
 }
 
 // clientProfileOrder is the order in which clients receive profiles: the main

@@ -42,7 +42,7 @@ func (a *App) checkSubscriptionDelivery(runner *ssh.Runner, cfg ssh.Config, srv 
 		check.Status = doctor.StatusFail
 		check.Message = "subscription delivery is enabled but this server cannot host it"
 		check.Details = []string{err.Error()}
-		check.Hint = fmt.Sprintf("Enable the self-SNI profile and a server domain, or run `xraykeeper server delivery %s --disable`.", srv.Name)
+		check.Hint = fmt.Sprintf("Give the server a domain and REALITY or the TLS profile on port 443, or run `xraykeeper server delivery %s --disable`.", srv.Name)
 		return check
 	}
 	res, err := a.execRemote(runner, cfg, 25*time.Second, buildDeliveryProbeCommand(strings.TrimSpace(srv.Domain)))

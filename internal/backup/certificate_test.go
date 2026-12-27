@@ -138,7 +138,7 @@ func TestRemoteRestoreKeepsTheCertificateThatIsValidLonger(t *testing.T) {
 					t.Errorf("files of the two certificates are mixed: %s, %v", other, err)
 				}
 			}
-			notes := strings.Join(certificateNotes(string(out), "main"), "\n")
+			notes := strings.Join(restoreNotes(string(out), "main"), "\n")
 			if strings.Contains(notes, "keeps its TLS certificate") != (tc.want == "live") {
 				t.Errorf("notes: %s", notes)
 			}

@@ -322,10 +322,12 @@ func (f Facts) journalSetting() Setting {
 	switch {
 	case !s.journalKnown:
 		return settingUnknown("its settings could not be read")
-	case setBy(s.journal["SystemMaxUse"], journalFile):
-		return settingReady("it takes at most 200 MB")
 	case s.journalDisk == 0 || storage == "volatile" || storage == "none":
 		return settingReady("it is not kept on the disk")
+	}
+	// The last file wins, and an empty value takes the limit back.
+	if limits := s.journal["SystemMaxUse"]; len(limits) > 0 && limits[len(limits)-1].file == journalFile {
+		return settingReady("it takes at most 200 MB")
 	}
 	for _, key := range []string{"SystemMaxUse", "SystemKeepFree", "MaxRetentionSec"} {
 		if theirs := chosen(s.journal[key], journalFile); theirs.value != "" {
@@ -415,10 +417,9 @@ func (f Facts) fail2banSetting(passwords bool) Setting {
 		return settingReady("fail2ban watches SSH")
 	case s.fail2ban && !ours:
 		return settingKept("fail2ban is installed, but does not watch SSH", "Turn its jail sshd on.")
+	case s.fail2ban && !s.jail:
+		return settingKept("fail2ban does not watch SSH, though "+jailFile+" says so", "Look at `sudo fail2ban-client status` on the server.")
 	case s.fail2ban && (!f.Operator.IsValid() || slices.Contains(s.ignored, f.Operator.String())):
-		if !s.jail {
-			return settingKept("fail2ban does not watch SSH, though "+jailFile+" says so", "Look at `sudo fail2ban-client status` on the server.")
-		}
 		return settingReady("fail2ban watches SSH")
 	case !f.Operator.IsValid():
 		return settingKept("your address is not known, so fail2ban could block you", "")

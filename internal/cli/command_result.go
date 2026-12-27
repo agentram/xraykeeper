@@ -123,7 +123,7 @@ func exitStatus(err error) int {
 const jsonFlag = "json"
 
 // withoutResult are commands that run until they are stopped, ask questions, or copy a stream.
-var withoutResult = map[string]bool{"machine": true, "setup": true, "server.logs": true, "observe.run": true, "subscription.serve": true}
+var withoutResult = map[string]bool{"machine": true, "setup": true, "server.logs": true, "logs": true, "observe.run": true, "subscription.serve": true}
 
 // attachResults gives --json to every command that has no JSON output of its own.
 func attachResults(command *cobra.Command, a *App) {

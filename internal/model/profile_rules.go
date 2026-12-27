@@ -174,8 +174,8 @@ func (s Server) ProfileReasons(change ProfileChange, profile string, facts Profi
 				fmt.Sprintf("run `xraykeeper server ha-apply %s` first", facts.Entry), append(params, "routed")...)
 		}
 	}
-	if facts.Delivery && s.IsTransportProfileEnabled(TransportProfileTLSSelfSNIWeb) && !after.IsTransportProfileEnabled(TransportProfileTLSSelfSNIWeb) {
-		add(ReasonDeliveryRequires, false, fmt.Sprintf("%s delivers subscriptions, which needs %s: delivery stops and the next deploy is refused", s.Name, TransportProfileTLSSelfSNIWeb),
+	if facts.Delivery && s.hasDeliveryProfile() && !after.hasDeliveryProfile() {
+		add(ReasonDeliveryRequires, false, fmt.Sprintf("%s delivers subscriptions, which needs REALITY or %s on 443/tcp: delivery stops and the next deploy is refused", s.Name, TransportProfileTLSSelfSNIWeb),
 			fmt.Sprintf("turn delivery off with `xraykeeper server delivery %s --disable`, or keep the profile", s.Name), "profile", TransportProfileTLSSelfSNIWeb)
 	}
 	return reasons
@@ -222,4 +222,5 @@ type DeployedProfiles struct {
 	Known   bool
 	Primary string
 	Enabled []string
+	OwnSite bool // behind REALITY, see Server.OwnSiteBehindReality
 }

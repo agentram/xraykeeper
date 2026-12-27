@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -126,13 +127,13 @@ func validateComposeService(svc string) (string, error) {
 	if strings.TrimSpace(svc) == "" {
 		return "", nil
 	}
-	switch svc {
-	case "xray", "haproxy", "xraykeeper-agent", "xraykeeper-certificate", "prometheus", "alertmanager", "grafana", "node-exporter", "cadvisor", "xraykeeper-telegram-bot":
+	if slices.Contains(composeServices, svc) {
 		return " " + svc, nil
-	default:
-		return "", fmt.Errorf("unsupported --service %q (allowed: xray, haproxy, xraykeeper-agent, xraykeeper-certificate, prometheus, alertmanager, grafana, node-exporter, cadvisor, xraykeeper-telegram-bot)", svc)
 	}
+	return "", fmt.Errorf("unsupported --service %q (allowed: %s)", svc, strings.Join(composeServices, ", "))
 }
+
+var composeServices = []string{"xray", "haproxy", "xraykeeper-agent", "xraykeeper-web", "xraykeeper-delivery", "xraykeeper-certificate", "prometheus", "alertmanager", "grafana", "node-exporter", "cadvisor", "xraykeeper-telegram-bot"}
 
 // emptyAsAll returns "all" when v is empty, for display of unscoped operations.
 func emptyAsAll(v string) string {

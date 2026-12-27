@@ -57,7 +57,7 @@ func (a *App) newServerLogsCmd() *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&service, "service", "", "Service name: xray|xraykeeper-agent|xraykeeper-certificate|prometheus|alertmanager|grafana|node-exporter|cadvisor|xraykeeper-telegram-bot (default: all)")
+	cmd.Flags().StringVar(&service, "service", "", "Service name: "+strings.Join(composeServices, "|")+" (default: all)")
 	cmd.Flags().IntVar(&tail, "tail", 200, "Number of lines from the end of logs")
 	cmd.Flags().BoolVar(&follow, "follow", false, "Follow log output")
 	return cmd

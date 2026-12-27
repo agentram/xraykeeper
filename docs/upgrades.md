@@ -345,6 +345,8 @@ workspace](workspace-copy.md) in another place.
 
 From 2.4.0 on a server remembers the release that deployed it. An older version refuses to deploy it or to change its users (`SERVER_NEWER`), because that would take away what only the newer one knows. Update XrayKeeper on that computer. To go back on purpose, run `xraykeeper deploy <server> --allow-older-version`; `server restore` works without it. Versions before 2.4.0 do not check this.
 
+XrayKeeper Desk has a version of XrayKeeper inside, so update it together with the server. With `--allow-older-version`, a version before 2.6.0 also takes the subscriptions away from a REALITY server: it does not know the page of the server, and the subscriptions stop when Xray starts again. A deploy with 2.6.0 brings them back.
+
 ### Back to 2.3 or earlier
 
 A workspace with a [group](cli.md#groups) opens only in 2.4.0 or later, also after you remove the group. Go back only with a backup of the workspace from before the first one. Earlier versions give every server to everybody, so remove the people by hand where they should have no access.

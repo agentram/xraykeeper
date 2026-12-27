@@ -106,3 +106,21 @@ func TestReplaceSensitiveAttrRedactsHysteria2URLs(t *testing.T) {
 		}
 	}
 }
+
+func TestHidePeople(t *testing.T) {
+	for line, want := range map[string]string{
+		`msg="command failed" chat_id=298765 user_id=42 username=alice error="no answer"`: `msg="command failed" chat_id=[identity] user_id=[identity] username=[identity] error="no answer"`,
+		`msg=sent user="Alice Example" status=200`:                                        `msg=sent user=[identity] status=200`,
+		`{"user_name":"alice","chatId": 298765,"status":200}`:                             `{"user_name":[identity],"chatId": [identity],"status":200}`,
+		`user: alice, chat_id: 298765`:                                                    `user: [identity], chat_id: [identity]`,
+		`owner_user_id=42 notify_chat_ids=42,43 x=1`:                                      `owner_user_id=[identity] notify_chat_ids=[identity] x=1`,
+		`email=alice status=1`:                                                            `email=[identity] status=1`,
+		`Authorization: Bearer abc.def path=/x`:                                           `Authorization: [REDACTED] path=/x`,
+		`X-Agent-Token: abc password="a b" next=1`:                                        `X-Agent-Token: [REDACTED] password=[REDACTED] next=1`,
+		`user alice was added; users=3 superuser=no`:                                      `user alice was added; users=3 superuser=no`,
+	} {
+		if got := HidePeople(line); got != want {
+			t.Errorf("got  %s\nwant %s", got, want)
+		}
+	}
+}

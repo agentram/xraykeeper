@@ -48,9 +48,10 @@ This checks SSH access and everything the installation needs, and changes nothin
 ```bash
 ./xraykeeper doctor <server> --include-logs
 ./xraykeeper server status <server>
-./xraykeeper server logs <server> --service xray --tail 200
-./xraykeeper server logs <server> --service xraykeeper-agent --tail 100
+./xraykeeper logs <server> --since 1h --errors
 ```
+
+`logs` finds lines from before the last deploys too, and hides addresses and names. See [logs](cli.md#logs).
 
 If the problem began after a change, see [rollback](upgrades.md#rollback-runbook).
 

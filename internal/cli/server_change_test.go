@@ -458,7 +458,15 @@ func TestTakeOverTakesTheAddressesOfTheServer(t *testing.T) {
 		}
 		return string(out), true
 	}
-	out, err := f.run(t, "server", "take-over", "main", "--confirm", "main")
+	// The preview names whose address ends, and changes nothing.
+	out, err := f.run(t, "server", "take-over", "main")
+	if err != nil || !strings.Contains(out, "ends for good: changed, disabled, removed\n") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if b, err := here.Read(ids["changed"]); err != nil || !b.TokenFits(old["changed"]) {
+		t.Fatalf("the preview ended an address: %v", err)
+	}
+	out, err = f.run(t, "server", "take-over", "main", "--confirm", "main")
 	if err != nil || !strings.Contains(out, "does not come back") {
 		t.Fatalf("%v\n%s", err, out)
 	}

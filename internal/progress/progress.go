@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"net/netip"
 	"regexp"
 	"strings"
 	"sync"
@@ -93,18 +92,7 @@ func Message(err error) string {
 	}
 	msg := logx.Sanitize(err.Error())
 	msg = hideHosts(msg)
-	msg = bareIPv6.ReplaceAllStringFunc(msg, func(value string) string {
-		// The match may take in the punctuation after an address: "addr: error".
-		for v := value; v != ""; v = v[:len(v)-1] {
-			if addr, err := netip.ParseAddr(v); err == nil && addr.Is6() {
-				return "[address]" + value[len(v):]
-			}
-			if c := v[len(v)-1]; c != ':' && c != '.' {
-				break
-			}
-		}
-		return value
-	})
+	msg = logx.HideIPv6(msg)
 	if len(msg) > maxMessage {
 		cut := maxMessage
 		for cut > 0 && !utf8.RuneStart(msg[cut]) {
@@ -122,7 +110,6 @@ const maxMessage = 240
 // IPv6 addresses that logx.Sanitize leaves when they are not bracketed.
 var (
 	hostName = regexp.MustCompile(`(?i)\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62}\b`)
-	bareIPv6 = regexp.MustCompile(`(?i)[0-9a-f:]*:[0-9a-f:.]*:[0-9a-f.]*`)
 	// Endings of file names that commands print, not domains. Names that are also
 	// country domains, such as .sh, count as files only inside a path.
 	fileSuffix = map[string]bool{"json": true, "conf": true, "service": true, "yaml": true, "yml": true, "db": true, "key": true, "log": true, "dat": true, "txt": true, "gz": true, "tar": true, "zst": true, "pem": true, "lock": true, "sqlite": true, "socket": true, "sock": true, "tmp": true}

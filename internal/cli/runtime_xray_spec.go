@@ -53,6 +53,7 @@ func (a *App) buildXraySpec(srv model.Server, users []model.User) (xraycfg.Spec,
 		APIPort:                 10085,
 		LogLevel:                a.xrayLogLevel(),
 		AccessLogPath:           settings.accessLogPath(),
+		OwnSite:                 srv.OwnSiteBehindReality(),
 		Users:                   users,
 	}
 	serviceUsers, err := a.vpnServiceUsers(srv)

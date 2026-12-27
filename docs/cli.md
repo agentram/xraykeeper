@@ -55,6 +55,7 @@ The SSH calls of one command share one connection per server through OpenSSH con
 | Export a multi-server subscription | `./xraykeeper user subscription export --username <user> --out ./subscription.txt` |
 | Include recent logs in doctor | `./xraykeeper doctor <server> --include-logs --tail 100` |
 | Compose status | `./xraykeeper server status <server>` |
+| Logs of all servers in one list | `./xraykeeper logs --since 1h --errors` ([guide](#logs)) |
 | Service logs | `./xraykeeper server logs <server> --service xray --tail 200` |
 | Choose which servers people can use | `./xraykeeper group create <group> --servers <server> --users <user>` ([guide](#groups)) |
 | Add or change several users at once | `./xraykeeper user add --file people.csv --links <folder>` ([guide](#several-users-at-once)) |
@@ -148,7 +149,25 @@ Normal deploy after config/user/runtime changes:
 | Tracked connections | the table is 70% full or more; when it is full, new connections fail |
 | System settings | one of the [settings of the system](first-server.md#settings-of-the-system) is missing. What `server protect` leaves alone is no warning |
 
-Inspect logs:
+### Logs
+
+```bash
+./xraykeeper logs                                  # all servers and services, the last lines of each
+./xraykeeper logs --since 2h --errors              # only errors of the last two hours
+./xraykeeper logs <server> --service xray --follow # new lines as they come
+```
+
+The lines are sorted by time, and each starts with the server and the service. `--since` takes `30m`, `2h`, `3d` or a
+time in UTC, such as `2026-12-27T18:00`. Without `--tail` you see the last 100 lines of each service, and with `--since`
+or `--errors` the last 5,000. A server that does not answer is named at the end, and the others are shown.
+
+Addresses, IDs and names of people are hidden, domains are not. `--show-private` shows everything.
+
+A deploy and a return to a backup replace the containers, and Docker deletes their logs. So the server keeps the last
+2,000 lines of each service, 1 MB at most, in `/var/lib/xraykeeper-logs` for 7 days. Only `root` can read them, and
+`--since` finds them. When the disk has no room for them, the deploy goes on without this copy and says so.
+
+The log of one server as Docker writes it, with everything in it:
 
 ```bash
 ./xraykeeper server logs <server> --tail 200
@@ -157,7 +176,7 @@ Inspect logs:
 ./xraykeeper server logs <server> --service xraykeeper-agent --tail 100 --follow
 ```
 
-Supported service names include `xray`, `xraykeeper-agent`, `prometheus`, `alertmanager`, `grafana`, `node-exporter`, `cadvisor`, and `xraykeeper-telegram-bot`.
+Service names: `xray`, `haproxy`, `xraykeeper-agent`, `xraykeeper-web`, `xraykeeper-delivery`, `xraykeeper-certificate`, `prometheus`, `alertmanager`, `grafana`, `node-exporter`, `cadvisor` and `xraykeeper-telegram-bot`.
 
 Back up before risky work:
 
@@ -230,10 +249,11 @@ The TLS profile, Hysteria2 and subscriptions from a server need a certificate fo
 
 ```bash
 ./xraykeeper server delivery <server> --enable
+./xraykeeper server certificate <server>
 ./xraykeeper deploy <server>
 ```
 
-The server needs the [TLS profile](transports.md#tls-profile) and a domain. `./xraykeeper doctor <server>` then also checks that delivery answers over HTTPS. See [client subscriptions](subscriptions.md).
+The server needs a domain, and REALITY or the [TLS profile](transports.md#tls-profile). REALITY and all links stay as they are. `./xraykeeper doctor <server>` then also checks that delivery answers over HTTPS. See [client subscriptions](subscriptions.md).
 
 Tell all users whom to ask and what is planned:
 

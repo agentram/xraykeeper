@@ -41,9 +41,12 @@ type Spec struct {
 	TLSSelfSNICertFile      string
 	TLSSelfSNIKeyFile       string
 	TLSSelfSNIFallbackDest  string
-	Users                   []model.User
-	ServiceUsers            []ServiceUser
-	ProxyRelay              *ProxyRelay
+	// OwnSite shows the site of the domain to visitors who ask REALITY for the domain. All others still
+	// see the REALITY target.
+	OwnSite      bool
+	Users        []model.User
+	ServiceUsers []ServiceUser
+	ProxyRelay   *ProxyRelay
 }
 
 type FallbackRateLimit struct {
@@ -126,7 +129,7 @@ func RenderServerJSON(spec Spec) ([]byte, error) {
 		spec.ThreatDNSServers = append([]string(nil), defaultThreatDNSServers...)
 	}
 	spec.EnabledProfiles = normalizeEnabledProfiles(spec.EnabledProfiles)
-	if includesProfile(spec.EnabledProfiles, model.TransportProfileTLSSelfSNIWeb) || includesProfile(spec.EnabledProfiles, model.TransportProfileHysteria2) {
+	if spec.OwnSite || includesProfile(spec.EnabledProfiles, model.TransportProfileTLSSelfSNIWeb) || includesProfile(spec.EnabledProfiles, model.TransportProfileHysteria2) {
 		if strings.TrimSpace(spec.TLSSelfSNICertFile) == "" {
 			spec.TLSSelfSNICertFile = DefaultTLSSelfSNICertFile
 		}
@@ -162,6 +165,9 @@ func RenderServerJSON(spec Spec) ([]byte, error) {
 		"privateKey":  spec.RealityPrivateKey,
 		"shortIds":    spec.ShortIDs,
 	}
+	if spec.OwnSite {
+		realitySettings["target"] = OwnTarget
+	}
 	if spec.RealityMinClientVersion != "" {
 		realitySettings["minClientVer"] = spec.RealityMinClientVersion
 	}
@@ -186,6 +192,9 @@ func RenderServerJSON(spec Spec) ([]byte, error) {
 			"inboundTag":  []string{"api"},
 			"outboundTag": "api",
 		},
+	}
+	if spec.OwnSite {
+		rules = append(rules, ownSiteRules(spec)...)
 	}
 	private, domainStrategy := privateRules(spec)
 	rules = append(rules, private...)
@@ -234,6 +243,10 @@ func RenderServerJSON(spec Spec) ([]byte, error) {
 		Outbounds: baseOutbounds(spec),
 	}
 	cfg.Inbounds = append(cfg.Inbounds, buildProfileInbounds(spec, realitySettings)...)
+	if spec.OwnSite {
+		cfg.Inbounds = append(cfg.Inbounds, ownSiteInbounds(spec)...)
+		cfg.Outbounds = append(cfg.Outbounds, ownSiteOutbounds()...)
+	}
 	if spec.SecurityProfile == SecurityProfileMinimal {
 		dns := map[string]any{
 			"queryStrategy": "UseIPv4",
@@ -703,6 +716,11 @@ func ValidateSpec(spec Spec) error {
 		name := model.NormalizeTransportProfile(raw)
 		if name == "" {
 			return fmt.Errorf("unsupported transport profile %q", raw)
+		}
+	}
+	if spec.OwnSite {
+		if err := checkOwnSite(spec); err != nil {
+			return err
 		}
 	}
 	if includesProfile(spec.EnabledProfiles, model.TransportProfileTLSSelfSNIWeb) {

@@ -25,6 +25,10 @@ import (
 // restarting: Docker waits up to a minute between the attempts. `doctor` has the same value.
 const recentRestart = 90 * time.Second
 
+// realityTargetTag is the inbound that stands in front of the target when the server shows its own site
+// next to REALITY. See internal/xraycfg.
+const realityTargetTag = "reality-target"
+
 // oldMonitoring are the services of `server monitor up`. The VPN works without them.
 var oldMonitoring = []string{"prometheus", "alertmanager", "grafana", "node-exporter", "cadvisor", "xraykeeper-telegram-bot"}
 
@@ -121,6 +125,11 @@ func (c Collector) connections() *Connections {
 func (c Collector) target() string {
 	var config struct {
 		Inbounds []struct {
+			Tag      string `json:"tag"`
+			Settings struct {
+				Address string `json:"address"`
+				Port    uint16 `json:"port"`
+			} `json:"settings"`
 			Stream struct {
 				Reality struct {
 					Target string `json:"target"`
@@ -139,6 +148,11 @@ func (c Collector) target() string {
 		return ""
 	}
 	for _, inbound := range config.Inbounds {
+		if inbound.Tag == realityTargetTag {
+			return plainTarget(net.JoinHostPort(inbound.Settings.Address, strconv.Itoa(int(inbound.Settings.Port))))
+		}
+	}
+	for _, inbound := range config.Inbounds {
 		target := inbound.Stream.Reality.Target
 		if target == "" {
 			target = inbound.Stream.Reality.Dest
@@ -146,12 +160,20 @@ func (c Collector) target() string {
 		if _, err := strconv.ParseUint(target, 10, 16); err == nil || target == "" {
 			continue // only a port: a service of this server
 		}
-		if _, _, err := net.SplitHostPort(target); err != nil || len(target) > 260 || strings.ContainsFunc(target, func(r rune) bool { return r <= ' ' || r > '~' }) {
-			return ""
-		}
-		return target
+		return plainTarget(target)
 	}
 	return ""
+}
+
+func plainTarget(target string) string {
+	host, _, err := net.SplitHostPort(target)
+	if err != nil || len(target) > 260 || strings.ContainsFunc(target, func(r rune) bool { return r <= ' ' || r > '~' }) {
+		return ""
+	}
+	if ip := net.ParseIP(host); host == "localhost" || ip != nil && ip.IsLoopback() {
+		return "" // inside the container, out of reach from here
+	}
+	return target
 }
 
 // certificate reads the certificate that a service of this server uses, if one does.

@@ -20,6 +20,7 @@ import (
 	"xraykeeper/internal/errtext"
 	"xraykeeper/internal/model"
 	"xraykeeper/internal/ssh"
+	"xraykeeper/internal/xraycfg"
 )
 
 // Delivery hosts receive only published bundles, invitations and device claims.
@@ -72,7 +73,12 @@ func (a *App) newServerDeliveryCmd() *cobra.Command {
 			if err := a.store.SetSubscriptionDelivery(a.ctx, srv.ID, true); err != nil {
 				return err
 			}
-			fmt.Fprintf(a.output(), "subscription delivery enabled for %s at https://%s\nnext: xraykeeper deploy %s\n", srv.Name, srv.Domain, srv.Name)
+			fmt.Fprintf(a.output(), "subscription delivery enabled for %s at https://%s\n", srv.Name, srv.Domain)
+			if srv.CanShowOwnSite() {
+				fmt.Fprintf(a.output(), "REALITY, its keys and all links stay as they are. The domain has to lead to %s, and it needs a certificate; port 80 stays open for its renewal.\nnext: xraykeeper server certificate %s\n      xraykeeper deploy %s\n", srv.Host, srv.Name, srv.Name)
+				return nil
+			}
+			fmt.Fprintf(a.output(), "next: xraykeeper deploy %s\n", srv.Name)
 			return nil
 		},
 	}
@@ -124,13 +130,21 @@ func (a *App) disableDelivery(srv model.Server, offline bool) error {
 	return nil
 }
 
-// validateDeliveryHost requires a server that terminates TLS for its own domain.
+// validateDeliveryHost requires a server that can show its own domain on port 443.
 func validateDeliveryHost(srv model.Server) error {
 	if srv.IsProxy() {
 		return errors.New("subscription delivery needs a backend server, not an HA proxy")
 	}
 	if !usesSelfSNIProfile(srv) {
-		return errors.New("subscription delivery needs the self-SNI TLS profile enabled on this server")
+		if !srv.CanShowOwnSite() {
+			return errors.New("subscription delivery needs REALITY or the TLS profile on port 443 of this server")
+		}
+		if err := xraycfg.CheckNames(srv.Domain, srv.RealityServerName); err != nil {
+			return err
+		}
+		if err := xraycfg.CheckTarget(srv.RealityTarget); err != nil {
+			return err
+		}
 	}
 	domain := strings.TrimSpace(srv.Domain)
 	if domain == "" || net.ParseIP(domain) != nil {
@@ -174,13 +188,18 @@ func (a *App) deliveryWarning(before, after model.Server) (string, bool, error) 
 func deliveryChange(before, after model.Server) (string, bool) {
 	current := "https://" + strings.TrimSpace(before.Domain)
 	if err := validateDeliveryHost(after); err != nil {
-		return fmt.Sprintf("subscription delivery at %s stops: %v; the next deploy of %s is refused until the self-SNI profile and a domain are restored, or delivery is disabled with `xraykeeper server delivery %s --disable`", current, err, after.Name, after.Name), true
+		return fmt.Sprintf("subscription delivery at %s stops: %v; the next deploy of %s is refused until it has a domain and one of these profiles, or delivery is disabled with `xraykeeper server delivery %s --disable`", current, err, after.Name, after.Name), true
 	}
 	next := "https://" + strings.TrimSpace(after.Domain)
 	if strings.EqualFold(current, next) {
 		return "", false
 	}
 	return fmt.Sprintf("subscription delivery moves from %s to %s after the next deploy; subscription URLs and setup codes issued for %s stop working, so users must import new ones (`xraykeeper user invite`)", current, next, current), false
+}
+
+// showsOwnDomain reports whether port 443 answers for the domain of the server with its certificate.
+func showsOwnDomain(srv model.Server) bool {
+	return usesSelfSNIProfile(srv) || srv.OwnSiteBehindReality()
 }
 
 func usesSelfSNIProfile(srv model.Server) bool {

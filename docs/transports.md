@@ -291,6 +291,26 @@ The CLI refuses to disable the current primary profile; switch primary first, de
 
 Link and QR commands fail early when a requested profile is unknown or disabled. That is intentional: they should not print a secret that cannot work on the selected server. The removed profile names are reported as unsupported.
 
+## Own site next to REALITY
+
+A server with REALITY can show its own site too, with a certificate for its domain. `server delivery --enable` turns this on, because [subscriptions](subscriptions.md#from-your-own-server) need an HTTPS address. The REALITY target is then a part of the same Xray. It reads the name that a visitor asks for:
+
+| Who connects | What they get |
+| --- | --- |
+| A person with a link | The VPN, as before |
+| A visitor who asks for the domain of the server | The page of the server, with its own certificate |
+| Everybody else, also without a name | The target site, as before |
+
+The VPN does not depend on the web page: it goes on when the service `xraykeeper-web` is down.
+
+There were three ways to deliver subscriptions from a server with REALITY:
+
+- **Another port**, such as 8443. Networks that allow only port 443 block it, and it shows the certificate of the domain to everybody who tries the address, so the address and the domain can be linked.
+- **Port 443, behind REALITY.** Only somebody who knows the domain sees that the server has it. Lists of all certificates are public, so choose a domain whose name says nothing. This is what XrayKeeper does.
+- **A file host.** Nothing changes on the server, but setup codes do not work there, because they need a program.
+
+The target must have a port, such as `www.example.net:443`. `server set-domain` refuses a new domain while such a server delivers: turn delivery off first.
+
 ## REALITY Target And SNI
 
 `reality_target` and `reality_server_name` are server-side settings stored per server. Do not rotate them casually:

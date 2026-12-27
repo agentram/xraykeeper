@@ -20,13 +20,25 @@ The [quick start](../README.md#quick-start) needs one command. This page helps y
 | --- | --- | --- |
 | `22/tcp`, or your SSH port | always | only you |
 | `443/tcp` | always | everyone who uses the VPN |
-| `80/tcp` | only for the TLS profile and Hysteria2, to get and renew its certificate | the certificate authority |
+| `80/tcp` | only for subscriptions from the server, the TLS profile and Hysteria2, to get and renew the certificate | the certificate authority |
 | `443/udp` | only with the profile `hysteria2` | everyone who uses this profile |
 | `8443/tcp` | only with `vless-xhttp-reality` next to the TLS profile | everyone who uses this profile |
 | `13180/tcp` | only with the profile `vless-xhttp-vlessenc` | everyone who uses this profile |
 | `13179/tcp` | only with the profile `vless-xhttp-plain` | everyone who uses this profile |
 
 A firewall can be in two places: in the panel of the provider, and on the server. The first one is yours to change. [`server protect`](#protect-the-server) opens the ports on the server.
+
+### Domain
+
+`setup` offers a domain, and you can go on without one. Decide with this:
+
+| You want | Domain |
+| --- | --- |
+| A few links, as simple as possible | Not needed. The links have the address of the server in them. When somebody blocks this address, or the server moves, **everybody needs a new link** |
+| Links that survive a new address | Yes. You change the record of the domain, and the links go on |
+| [Subscriptions](subscriptions.md): people get new servers and settings without a new link | Yes, from the start. Links from before the domain have the address in them and do not update themselves |
+
+Any domain will do, also a cheap one. Its name is visible to the networks of the people, so choose one that says nothing about a VPN. For subscriptions keep REALITY, the default, and [turn delivery on](subscriptions.md#from-your-own-server) after `setup`: a second server or another profile is not needed.
 
 ## Protect the server
 
@@ -122,14 +134,14 @@ The TLS profile needs [a domain](#add-a-domain-later), open port 80 and a certif
 
 ## Add a domain later
 
-`setup` works with the bare address of the server. A domain makes links survive a new address, and [subscriptions](subscriptions.md) and the TLS profile need one. Create an `A` record that points to the server, then:
+`setup` works with the bare address of the server. [A domain](#domain) makes links survive a new address, and [subscriptions](subscriptions.md) and the TLS profile need one. Create an `A` record that points to the server, then:
 
 ```bash
 ./xraykeeper server set-domain <server> <domain>
 ./xraykeeper deploy <server>
 ```
 
-New links use the domain. The old ones keep working while the address stays the same.
+New links use the domain. The old ones keep working while the address stays the same. When it changes or somebody blocks it, their owners need a new link, so replace them in good time.
 
 ## Set up without questions
 

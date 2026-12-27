@@ -862,6 +862,9 @@ func (a *App) applyPendingUsers(srv model.Server) error {
 		covered = withProfiles(srv, allProfiles())
 	}
 	redeploy := func(failed []model.User, cause error) error {
+		if a.unattended {
+			return fmt.Errorf("%s did not take the change of %s: %w; `xraykeeper deploy %s` applies it and restarts the connections", srv.Name, userNames(failed), cause, srv.Name)
+		}
 		a.log().Warn("runtime user change failed, running deploy fallback", "server", srv.Name, "username", userNames(failed), "error", cause)
 		a.deployForUser = true
 		defer func() { a.deployForUser = false }()

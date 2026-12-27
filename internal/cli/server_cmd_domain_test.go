@@ -42,14 +42,14 @@ func TestServerSetDomain(t *testing.T) {
 			t.Errorf("accepted %q", wrong)
 		}
 	}
-	// The addresses of subscriptions follow the domain, so people have to import them again.
+	// The addresses of subscriptions and the certificate are for the domain.
 	if err := app.store.SetSubscriptionDelivery(context.Background(), srv.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	out.Reset()
-	runServerCommand(t, app, "set-domain", "main", "third.example.net")
-	if !strings.Contains(out.String(), "warning: subscription delivery") {
-		t.Errorf("no word about subscriptions:\n%s", out)
+	cmd := app.serverCmd()
+	cmd.SetArgs([]string{"set-domain", "main", "third.example.net"})
+	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "delivery main --disable") {
+		t.Errorf("changed the domain of a server with REALITY that delivers subscriptions: %v", err)
 	}
 	if srv, err = app.store.GetServerByName(context.Background(), "main"); err != nil {
 		t.Fatal(err)
@@ -59,7 +59,7 @@ func TestServerSetDomain(t *testing.T) {
 	if err := app.store.UpdateServer(context.Background(), srv); err != nil {
 		t.Fatal(err)
 	}
-	cmd := app.serverCmd()
+	cmd = app.serverCmd()
 	cmd.SetArgs([]string{"set-domain", "main", "other.example.org"})
 	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "delivery main --disable") {
 		t.Errorf("changed the domain of a server that delivers subscriptions: %v", err)

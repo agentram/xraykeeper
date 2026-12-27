@@ -91,6 +91,8 @@ Optional settings of the fallback rate limit:
 - `REALITY_LIMIT_FALLBACK_DOWNLOAD_BYTES_PER_SEC`
 - `REALITY_LIMIT_FALLBACK_DOWNLOAD_BURST_BYTES_PER_SEC`
 
+On a REALITY server that delivers subscriptions, these limits also slow its own page and the updates of the subscriptions.
+
 Note: Xray docs warn fallback rate limits may be fingerprintable. Use intentionally.
 
 ## Optional self-SNI HTTPS fallback

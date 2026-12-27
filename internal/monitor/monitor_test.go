@@ -15,6 +15,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"xraykeeper/internal/model"
+	"xraykeeper/internal/xraycfg"
 )
 
 var start = time.Date(2027, 1, 10, 12, 0, 0, 0, time.UTC)
@@ -411,5 +414,25 @@ func TestCollect(t *testing.T) {
 	collector.Dir = filepath.Join(dir, "gone")
 	if facts := collector.Collect(context.Background(), Facts{}); facts.Installed || facts.Agent != nil {
 		t.Fatalf("facts without XrayKeeper: %+v", facts)
+	}
+}
+
+// The own site next to REALITY stands in front of the target, which is what has to be tried.
+func TestTargetBehindTheOwnSite(t *testing.T) {
+	spec := xraycfg.Spec{Domain: "vpn.example.test", RealityPrivateKey: "priv", RealityPublicKey: "pub", ShortIDs: []string{"abcd"}, RealityServerName: "www.example.net",
+		EnabledProfiles: []string{model.TransportProfileRealityTCPVision}, OwnSite: true}
+	for target, want := range map[string]string{"www.example.net:443": "www.example.net:443", "[2001:db8::1]:8443": "[2001:db8::1]:8443", "8443": "", "127.0.0.1:8443": ""} {
+		spec.RealityTarget = target
+		config, err := xraycfg.RenderServerJSON(spec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir := t.TempDir()
+		if err := errors.Join(os.Mkdir(filepath.Join(dir, "xray"), 0o700), os.WriteFile(filepath.Join(dir, "xray/config.json"), config, 0o600)); err != nil {
+			t.Fatal(err)
+		}
+		if got := (Collector{Dir: dir}).target(); got != want {
+			t.Errorf("%s: %q, want %q", target, got, want)
+		}
 	}
 }

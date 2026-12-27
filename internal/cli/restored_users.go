@@ -11,6 +11,7 @@ import (
 	"xraykeeper/internal/deploy"
 	"xraykeeper/internal/model"
 	"xraykeeper/internal/store/local"
+	"xraykeeper/internal/xraycfg"
 )
 
 // A backup brings the users of its time back in three places: the running Xray, its configuration
@@ -220,8 +221,13 @@ func (c serverConfig) dropUsers(keep func(uuid, email string) bool) []model.User
 	return dropped
 }
 
-// withItsProfiles returns the server with the profiles that this configuration has.
+// withItsProfiles returns the server with the profiles and the own site that this configuration has.
 func (c serverConfig) withItsProfiles(srv model.Server) model.Server {
+	inbounds, _ := c.root["inbounds"].([]any)
+	srv.Delivers = slices.ContainsFunc(inbounds, func(item any) bool {
+		inbound, _ := item.(map[string]any)
+		return inbound["tag"] == xraycfg.OwnSiteTag
+	})
 	return withProfiles(srv, c.profiles())
 }
 

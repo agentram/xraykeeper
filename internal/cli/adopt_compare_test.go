@@ -22,6 +22,7 @@ import (
 	"xraykeeper/internal/model"
 	"xraykeeper/internal/ssh"
 	"xraykeeper/internal/stats"
+	"xraykeeper/internal/xraycfg"
 )
 
 // client returns the settings of a user in the first connection method.
@@ -599,3 +600,21 @@ func TestAdoptInAnEncryptedWorkspace(t *testing.T) {
 
 // testEncrypted makes the adopt tests use a secret key.
 const testEncrypted = "XRAYKEEPER_TEST_ENCRYPTED"
+
+func TestAdoptReadsTheTargetBehindTheOwnSite(t *testing.T) {
+	for want, raw := range map[string]string{
+		"www.example.net:443": `{"inbounds":[{"tag":"vless-reality"},{"tag":"reality-target","settings":{"address":"www.example.net","port":443}}]}`,
+		"":                    `{"inbounds":[{"tag":"vless-reality"}]}`,
+	} {
+		config, err := parseAdoptedConfig([]byte(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := config.realityTarget(xraycfg.OwnTarget); got != want {
+			t.Errorf("target %q, want %q", got, want)
+		}
+		if got := config.realityTarget("other.example.net:443"); got != "other.example.net:443" {
+			t.Errorf("target %q", got)
+		}
+	}
+}

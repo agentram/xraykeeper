@@ -385,6 +385,9 @@ func (a *App) printCertificateNext(srv model.Server, plan certificatePlan, issue
 		if !srv.IsProxy() {
 			fmt.Fprintf(out, "To add Hysteria2 instead and keep the other profiles: xraykeeper server profile enable %s %s\n", srv.Name, model.TransportProfileHysteria2)
 		}
+		if srv.CanShowOwnSite() {
+			fmt.Fprintf(out, "To deliver subscriptions and keep REALITY with its links: xraykeeper server delivery %s --enable\n", srv.Name)
+		}
 		if usesRealityTarget(srv) && srv.LastDeployAt != nil {
 			fmt.Fprintln(out, "The TLS profile takes the place of REALITY on port 443: links with REALITY stop working, subscriptions update themselves.")
 		}
@@ -425,7 +428,7 @@ const certificateCheckName = "TLS certificate"
 // this check complains.
 func (a *App) checkCertificate(runner *ssh.Runner, cfg ssh.Config, srv model.Server) doctor.Check {
 	domain := strings.ToLower(strings.TrimSpace(srv.Domain))
-	facts, err := a.certificateFacts(runner, cfg, domain, usesSelfSNIProfile(srv))
+	facts, err := a.certificateFacts(runner, cfg, domain, showsOwnDomain(srv))
 	if err != nil {
 		return doctor.Check{
 			Name: certificateCheckName, Status: doctor.StatusWarn, Message: "the certificate could not be read",

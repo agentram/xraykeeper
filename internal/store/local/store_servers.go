@@ -160,7 +160,14 @@ func (s *Store) selectServers() string {
 		ssh_strict_host_key, xray_version, reality_private_key, reality_public_key, reality_short_ids,
 		reality_server_name, reality_target, reality_min_client_version, vless_client_encryption, vless_server_decryption,
 		primary_profile, enabled_profiles,
-		proxy_preset, proxy_service_uuid, enabled, created_at, updated_at, last_deploy_at, ` + s.countryColumns() + ` FROM servers`
+		proxy_preset, proxy_service_uuid, enabled, created_at, updated_at, last_deploy_at, ` + s.countryColumns() + `, ` + s.deliveryColumn() + ` FROM servers`
+}
+
+func (s *Store) deliveryColumn() string {
+	if s.noDelivery {
+		return "0"
+	}
+	return "EXISTS (SELECT 1 FROM delivery_hosts WHERE server_id=servers.id)"
 }
 
 // countryColumns read as unset in a read-only workspace that an older version created.

@@ -52,7 +52,7 @@ xraykeeper user add anna boris --json
 - The document comes when the command ends. Log lines go to the standard error.
 - If the command line cannot be read at all, for example because of an unknown flag before `--json`, there is only the text on the standard error and status 2.
 - `doctor`, `update`, `stats`, `server test`, `server reality check`, `server reality suggest`, `user probe`, `user diagnose`, `user debug list` and `user debug show` had `--json` before 2.4.0. They keep their own documents without these fields; their errors go to the standard error, and the exit status is the one above.
-- `setup`, `server logs`, `observe run`, `subscription serve` and `machine` have no `--json`.
+- `setup`, `logs`, `server logs`, `observe run`, `subscription serve` and `machine` have no `--json`.
 
 ### Lists
 
