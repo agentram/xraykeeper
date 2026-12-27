@@ -886,7 +886,7 @@ func TestDeployRemoteCommandSequence(t *testing.T) {
 	if !strings.Contains(r.execCmds[5], "sudo chown 0:65532 /opt/xraykeeper/xray/config.json") || !strings.Contains(r.execCmds[5], "sudo chmod 640 /opt/xraykeeper/xray/config.json") {
 		t.Fatalf("sixth command should lock down xray config to the xray runtime group, got %q", r.execCmds[5])
 	}
-	if all := strings.Join(r.execCmds, "\n"); !strings.Contains(all, "-exec rm -rf {} +") {
+	if all := strings.Join(r.execCmds, "\n"); !strings.Contains(all, "-exec find {} -mindepth 1 -delete") {
 		t.Fatalf("a snapshot keeps the raw connection log: %q", r.execCmds)
 	}
 	if !strings.HasSuffix(strings.TrimRight(r.execCmds[6], "'; fi"), "sudo rm -rf /opt/xraykeeper/logs") {

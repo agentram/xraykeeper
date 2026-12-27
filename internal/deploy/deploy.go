@@ -159,9 +159,10 @@ func UploadBundle(ctx context.Context, runner Runner, cfg ssh.Config, bundleDir 
 }
 
 // buildDeployBackupCommand renders the script that snapshots the live runtime dir and prunes old snapshots.
-// The raw connection log of versions before 2.4.0 does not stay in them.
+// The raw connection log of versions before 2.4.0 does not stay in them, but its empty folder does: those
+// versions mount it, and Docker would make a missing one that Xray cannot write to.
 func buildDeployBackupCommand(backupStamp string) string {
-	return fmt.Sprintf("set -e; sudo install -d -m 0700 -o root -g root %[2]s; if [ -d %[1]s ]; then sudo cp -a %[1]s %[2]s/xraykeeper-%[3]s; fi; sudo find %[2]s -mindepth 2 -maxdepth 2 -type d -path '*/xraykeeper-*/logs' -exec rm -rf {} +; old_snapshots=$(sudo find %[2]s -mindepth 1 -maxdepth 1 -type d -name 'xraykeeper-*' -printf '%%T@ %%p\\n' | sort -nr | awk 'NR>%[4]d {print $2}'); if [ -n \"$old_snapshots\" ]; then printf '%%s\\n' \"$old_snapshots\" | xargs -r sudo rm -rf; fi", RemoteDir, RemoteBackupDir, backupStamp, SnapshotRetentionCount)
+	return fmt.Sprintf("set -e; sudo install -d -m 0700 -o root -g root %[2]s; if [ -d %[1]s ]; then sudo cp -a %[1]s %[2]s/xraykeeper-%[3]s; fi; sudo find %[2]s -mindepth 2 -maxdepth 2 -type d -path '*/xraykeeper-*/logs' -exec find {} -mindepth 1 -delete \\;; old_snapshots=$(sudo find %[2]s -mindepth 1 -maxdepth 1 -type d -name 'xraykeeper-*' -printf '%%T@ %%p\\n' | sort -nr | awk 'NR>%[4]d {print $2}'); if [ -n \"$old_snapshots\" ]; then printf '%%s\\n' \"$old_snapshots\" | xargs -r sudo rm -rf; fi", RemoteDir, RemoteBackupDir, backupStamp, SnapshotRetentionCount)
 }
 
 // buildDeployComposeValidateCommand renders the `docker compose config` validation for a staged bundle.
@@ -234,15 +235,18 @@ const botDockerScript = "bot_docker=''; admin_token=monitoring/secrets/telegram_
 // monitoringFilesScript sets $monitor_files when this host runs the optional monitoring stack.
 const monitoringFilesScript = botDockerScript + "; monitor_files=''; monitor_services='xraykeeper-prometheus|xraykeeper-alertmanager|xraykeeper-grafana|xraykeeper-node-exporter|xraykeeper-cadvisor|xraykeeper-telegram-bot'; if [ -f docker-compose.monitoring.yml ] && sudo docker ps -a --format '{{.Names}}' | grep -Eq \"^($monitor_services)$\"; then monitor_files=\"-f docker-compose.monitoring.yml $bot_docker --profile monitoring\"; fi"
 
+// logsFolderScript prepares the folder of the raw connection log for a bundle from before 2.4.0, which is
+// live again after a return to it, and sets $logs_mounted. Since 2.4.0 the log is in memory.
+var logsFolderScript = fmt.Sprintf("logs_mounted=''; if sudo grep -q '[.]/logs:/' docker-compose.yml; then logs_mounted=1; sudo install -d -m 0770 -o %[1]d -g %[1]d logs; fi", XrayRuntimeGID)
+
 // buildDeployUpCommand renders the `docker compose up` that force-recreates services, preserving an already-enabled monitoring stack.
 func buildDeployUpCommand() string {
 	// Force recreate so updated binaries/config mounts are guaranteed to be picked up
 	// by running containers on every deploy. Preserve an already-enabled monitoring stack
 	// by including the monitoring compose file only when monitoring containers already exist.
-	// Before 2.4.0 the raw connection log was in the logs folder; nothing writes there any more.
 	return fmt.Sprintf(
-		"set -e; cd %[1]s; %[2]s; if [ -n \"$monitor_files\" ] && [ ! -s monitoring/secrets/telegram_bot_token ]; then eval sudo docker compose --env-file .env -f docker-compose.yml $monitor_files up -d --force-recreate --remove-orphans --scale xraykeeper-telegram-bot=0; else eval sudo docker compose --env-file .env -f docker-compose.yml $monitor_files up -d --force-recreate --remove-orphans; fi; sudo rm -rf %[1]s/logs",
-		RemoteDir, monitoringFilesScript,
+		"set -e; cd %[1]s; %[2]s; %[3]s; if [ -n \"$monitor_files\" ] && [ ! -s monitoring/secrets/telegram_bot_token ]; then eval sudo docker compose --env-file .env -f docker-compose.yml $monitor_files up -d --force-recreate --remove-orphans --scale xraykeeper-telegram-bot=0; else eval sudo docker compose --env-file .env -f docker-compose.yml $monitor_files up -d --force-recreate --remove-orphans; fi; if [ -z \"$logs_mounted\" ]; then sudo rm -rf %[1]s/logs; fi",
+		RemoteDir, monitoringFilesScript, logsFolderScript,
 	)
 }
 
