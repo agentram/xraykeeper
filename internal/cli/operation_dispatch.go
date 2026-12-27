@@ -59,7 +59,7 @@ func attachOperationHandlers(root *cobra.Command, a *App) {
 				}
 				request := operations.Request{Action: id, Values: map[string]string{}, Arguments: args}
 				command.Flags().Visit(func(flag *pflag.Flag) {
-					if root.PersistentFlags().Lookup(flag.Name) == nil && flag.Name != jsonFlag {
+					if root.PersistentFlags().Lookup(flag.Name) == nil && flag.Name != jsonFlag && (id != newLinkAction && id != issueSubscription || flag.Annotations[terminalFlag] == nil) {
 						request.Values[flag.Name] = flag.Value.String()
 					}
 				})
@@ -137,15 +137,11 @@ func attachOperationHandlers(root *cobra.Command, a *App) {
 							continue
 						}
 						a.keepSteps(row, service.TargetFailure)
-						if row.State != "succeeded" && accessMutation(id) {
-							if err := a.partialUserChange(plan, row, service.TargetFailure); err != nil {
-								if result, e := service.Result(job.ID); e == nil && result.Warnings != "" {
-									fmt.Fprintln(a.output(), result.Warnings)
-								}
-								return partialError{err}
+						show := func() {
+							result, err := service.Result(job.ID)
+							if err != nil {
+								return
 							}
-						}
-						if result, err := service.Result(job.ID); err == nil {
 							if result.Text != "" {
 								fmt.Fprintln(a.output(), result.Text)
 							}
@@ -155,6 +151,18 @@ func attachOperationHandlers(root *cobra.Command, a *App) {
 								fmt.Fprintln(a.output(), result.Content)
 							}
 						}
+						if row.State != "succeeded" && accessMutation(id) {
+							if err := a.partialUserChange(plan, row, service.TargetFailure); err != nil {
+								if id == newLinkAction {
+									// The person has the new ID on the other servers already.
+									show()
+								} else if result, e := service.Result(job.ID); e == nil && result.Warnings != "" {
+									fmt.Fprintln(a.output(), result.Warnings)
+								}
+								return partialError{err}
+							}
+						}
+						show()
 						if row.State != "succeeded" {
 							if err := failedSteps(row, service.TargetFailure); err != nil {
 								return err

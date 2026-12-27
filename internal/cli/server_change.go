@@ -254,6 +254,13 @@ the server now.`,
 				fmt.Fprintf(a.output(), "nothing changed. The other computer may have newer users, keys and settings. To drop them and go on from here, run `xraykeeper server take-over %s --confirm %s`\n", srv.Name, srv.Name)
 				return nil
 			}
+			taken, err := a.takeServerIDs(*srv)
+			if err != nil {
+				return err
+			}
+			if len(taken) > 0 {
+				fmt.Fprintf(a.output(), "these users have another ID on %s, and this computer has it now too: %s\n", srv.Name, nameList(taken, len(taken)))
+			}
 			if err := a.store.AddKnownChange(a.ctx, last.id); err != nil {
 				return err
 			}
@@ -268,9 +275,12 @@ the server now.`,
 // or changes.
 func (a *App) printUserDifference(srv model.Server) {
 	status, err := a.fetchUserStatus(srv)
-	var users []model.User
+	var users, other []model.User
 	if err == nil {
 		users, err = a.store.ListUsers(a.ctx, srv.ID)
+	}
+	if err == nil {
+		other, err = a.otherIDs(srv, identities(status.Users))
 	}
 	if err != nil {
 		fmt.Fprintf(a.output(), "warning: the users of %s could not be compared: %v\n", srv.Name, err)
@@ -279,15 +289,19 @@ func (a *App) printUserDifference(srv model.Server) {
 	same := func(u model.User, live model.UserAccessStatus) bool {
 		return u.UUID == live.UUID && u.Email == live.Email
 	}
+	newID := func(email string) bool {
+		return slices.ContainsFunc(other, func(u model.User) bool { return u.Email == email })
+	}
 	var removed, added, changed []string
 	for _, live := range status.Users {
-		if live.UUID != "" && live.Email != proxyServiceEmail() && !slices.ContainsFunc(users, func(u model.User) bool { return same(u, live) }) {
+		if live.UUID != "" && live.Email != proxyServiceEmail() && !newID(live.Email) && !slices.ContainsFunc(users, func(u model.User) bool { return same(u, live) }) {
 			removed = append(removed, live.Username)
 		}
 	}
 	for _, u := range users {
 		i := slices.IndexFunc(status.Users, func(live model.UserAccessStatus) bool { return same(u, live) })
 		switch {
+		case newID(u.Email):
 		case i < 0:
 			added = append(added, u.Username)
 		case !userApplied(a.asServed(u, status.Users[i]), status.Users[i]):
@@ -298,6 +312,7 @@ func (a *App) printUserDifference(srv model.Server) {
 		what  string
 		names []string
 	}{
+		{"with another ID on the server; this computer takes these IDs, so an old one does not come back", userNameList(other)},
 		{"on the server but not on this computer; the next deploy or user change removes them", removed},
 		{"on this computer but not on the server; the next deploy adds them", added},
 		{"with another access, end date or limit on the server; the next deploy or user change replaces these", changed},
@@ -306,7 +321,7 @@ func (a *App) printUserDifference(srv model.Server) {
 			fmt.Fprintf(a.output(), "users %s: %s\n", part.what, strings.Join(part.names, ", "))
 		}
 	}
-	if len(removed)+len(added)+len(changed) == 0 {
+	if len(other)+len(removed)+len(added)+len(changed) == 0 {
 		fmt.Fprintln(a.output(), "the users are the same; keys, profiles and settings can differ")
 	}
 }

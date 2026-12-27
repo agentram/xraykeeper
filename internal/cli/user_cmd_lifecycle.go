@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -277,11 +278,20 @@ func (a *App) newUserListCmd() *cobra.Command {
 			if quotaErr != nil {
 				a.note("quota runtime unavailable: %v", quotaErr)
 			}
-			if a.show(map[string]any{"server": srv.Name, "users": userList(users, quotaByEmail, now), "allowance": status.Allowance}) {
+			networks := map[string]int{}
+			if quotaErr == nil {
+				if live, err := a.fetchUserStatus(*srv); err == nil {
+					networks = sourceNetworks(live.Users)
+				}
+			}
+			if a.show(map[string]any{"server": srv.Name, "users": userList(users, quotaByEmail, networks, now), "allowance": status.Allowance}) {
 				return nil
 			}
-			rows := buildUserAuditRows(users, quotaByEmail, now)
+			rows := buildUserAuditRows(users, quotaByEmail, networks, now)
 			fmt.Fprintln(a.output(), renderUserAuditTable(rows))
+			if slices.ContainsFunc(rows, func(row userAuditRow) bool { return strings.HasSuffix(row.Networks, "(many)") }) {
+				fmt.Fprintf(a.output(), "many: more than %d networks in 24 hours. The link can be in other hands, or the person travels: `xraykeeper user diagnose --help`; a new link: `xraykeeper user new-link <name>`\n", unusualNetworks)
+			}
 			if status.Allowance != nil {
 				fmt.Fprintf(a.output(), "all users together: %s\n", status.Allowance)
 			}

@@ -239,11 +239,16 @@ func (a *App) materializeCanonicalUsersOnServer(target model.Server) error {
 }
 
 func userNames(users []model.User) string {
+	names := userNameList(users)
+	return nameList(names, len(names))
+}
+
+func userNameList(users []model.User) []string {
 	names := make([]string, len(users))
 	for i, u := range users {
 		names[i] = u.Username
 	}
-	return nameList(names, len(names))
+	return names
 }
 
 // What to do with users of a disabled server that no server in use has.
