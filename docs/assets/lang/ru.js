@@ -107,11 +107,13 @@ window.XRAYKEEPER_TEXT = {
   "High availability": "Высокая доступность",
   "Traffic probes": "Проверка трафика",
   "Automatic observation": "Автоматическое наблюдение",
+  "Scripts": "Скрипты",
   "Security model": "Модель безопасности",
   "menu: For developers": "Для разработчиков",
   "Development guide": "Руководство разработчика",
   "Contributing": "Как помочь проекту",
   "GitHub workflow": "Работа с GitHub",
+  "Protocol for programs": "Протокол для программ",
   "Testing": "Тестирование",
   "CI and releases": "CI и выпуски",
   "Changelog": "История изменений"

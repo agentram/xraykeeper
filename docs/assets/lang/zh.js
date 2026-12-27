@@ -107,11 +107,13 @@ window.XRAYKEEPER_TEXT = {
   "High availability": "高可用",
   "Traffic probes": "流量探测",
   "Automatic observation": "自动观测",
+  "Scripts": "脚本",
   "Security model": "安全模型",
   "menu: For developers": "面向开发者",
   "Development guide": "开发指南",
   "Contributing": "参与贡献",
   "GitHub workflow": "GitHub 工作流程",
+  "Protocol for programs": "程序接口协议",
   "Testing": "测试",
   "CI and releases": "CI 与发布",
   "Changelog": "更新日志"

@@ -25,13 +25,14 @@ New here? Follow the [quick start](../README.md#quick-start). It goes from a cle
 - [High availability](ha.md): one entry server in front of several VPN servers
 - [Traffic probes](probes.md): check real HTTPS traffic through a user's access
 - [Automatic observation](observation.md): scheduled checks from your computer
-- [Scripts](scripts.md): JSON output and exit status of every command, and the [protocol](machine.md) for programs
+- [Scripts](scripts.md): JSON output and exit status of every command
 - [Security model](security.md): what is open, what is stored, what is blocked
 
 ## For developers
 
 - [Development guide](../DEVELOPMENT.md): architecture, code layout and invariants
 - [Contributing](../CONTRIBUTING.md) and the [GitHub workflow](github-workflow.md)
+- [Protocol for programs](machine.md): how XrayKeeper Desk talks to the command line tool
 - [Testing](testing.md)
 - [CI and releases](ci.md)
 - [Changelog](../CHANGELOG.md)

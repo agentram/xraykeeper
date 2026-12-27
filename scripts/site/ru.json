@@ -485,5 +485,7 @@
   "Your first server": "Первый сервер",
   "Source code of XrayKeeper Tunnel for iPhone": "Исходный код XrayKeeper Tunnel для iPhone",
   "With Homebrew it is one command:": "С Homebrew это одна команда:",
-  "There are also a <1>Scoop package for Windows</1> and <2>.deb and .rpm files for Linux</2>.": "Есть и <1>пакет Scoop для Windows</1>, и <2>файлы .deb и .rpm для Linux</2>."
+  "There are also a <1>Scoop package for Windows</1> and <2>.deb and .rpm files for Linux</2>.": "Есть и <1>пакет Scoop для Windows</1>, и <2>файлы .deb и .rpm для Linux</2>.",
+  "Scripts": "Скрипты",
+  "Protocol for programs": "Протокол для программ"
 }
