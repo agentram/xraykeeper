@@ -93,7 +93,7 @@ func TestOwnSiteAnswersRealityAtEveryStart(t *testing.T) {
 					mustCompatibilityDocker(t, "restart", "-t", "0", server)
 				}
 				t.Logf("connections to the target at each start: %v", seen)
-				// With the 200 inbounds and the default rules about 1 of 100 starts still loses a question; the VPN works
+				// With the 200 inbounds and the default rules 1 to 4 of 100 starts still lose a question; the VPN works
 				// then, and REALITY copies the target a little less exactly until the next start.
 				if missed := slices.DeleteFunc(slices.Clone(seen), func(n int) bool { return n == questions }); len(missed) > 3 {
 					t.Errorf("%d of %d starts without a full answer", len(missed), starts)
