@@ -63,7 +63,7 @@ The SSH calls of one command share one connection per server through OpenSSH con
 | Save such a setting for the next deploys | `./xraykeeper server set-settings <server> <NAME>=<value>` |
 | Backup runtime | `./xraykeeper server backup <server>` |
 | Remove the images of earlier versions | `./xraykeeper server free-space <server>` ([guide](upgrades.md#disk-space)) |
-| Protect the server: SSH logins, firewall, updates, swap | `./xraykeeper server protect <server>` ([guide](first-server.md#protect-the-server)) |
+| Protect the server: SSH logins, firewall, updates, swap, settings of the system | `./xraykeeper server protect <server>` ([guide](first-server.md#protect-the-server)) |
 | Verify and update SSH settings | `./xraykeeper server set-ssh <server> --ssh-user <user> --ssh-identity <path>` |
 | List backups and their reasons | `./xraykeeper server backup list <server>` |
 | Restore runtime | `./xraykeeper server restore <server> --remote-path /opt/xraykeeper-backups/<archive>.tgz` |
@@ -137,7 +137,7 @@ Normal deploy after config/user/runtime changes:
 ./xraykeeper doctor <server>
 ```
 
-`doctor` also tells which protection of the server is missing. These lines are never `FAIL`, so they change neither the exit status nor an update, and the check changes nothing on the server. What it cannot read, for example without administrator rights, is `SKIP` with "not known". [`server protect`](first-server.md#protect-the-server) changes the first four.
+`doctor` also tells which protection of the server is missing. These lines are never `FAIL`, so they change neither the exit status nor an update, and the check changes nothing on the server. What it cannot read, for example without administrator rights, is `SKIP` with "not known". [`server protect`](first-server.md#protect-the-server) changes all of them except a table of connections that is large enough and still fills up.
 
 | Check | `WARN` |
 | --- | --- |
@@ -146,6 +146,7 @@ Normal deploy after config/user/runtime changes:
 | Security updates | they do not install themselves |
 | Swap | none, with less than 1.5 GB of memory |
 | Tracked connections | the table is 70% full or more; when it is full, new connections fail |
+| System settings | one of the [settings of the system](first-server.md#settings-of-the-system) is missing. What `server protect` leaves alone is no warning |
 
 Inspect logs:
 
