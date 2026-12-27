@@ -317,6 +317,9 @@ type UserAccessStatus struct {
 	BlockedByQuota     bool       `json:"blocked_by_quota"`
 	BlockedAt          *time.Time `json:"blocked_at,omitempty"`
 	HasRuntimeIdentity bool       `json:"has_runtime_identity"`
+	// SourceNetworks counts the networks (/24 of IPv4, /56 of IPv6) that the person connected from in the
+	// last 24 hours. An older agent does not send it.
+	SourceNetworks *int `json:"source_networks,omitempty"`
 }
 
 type UserStatusResponse struct {

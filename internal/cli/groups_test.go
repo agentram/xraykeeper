@@ -572,7 +572,7 @@ func TestSubscriptionLeavesOutLostServers(t *testing.T) {
 			// The server that alice lost still answers with her, as before it catches up.
 			nodes = append(nodes, subscriptionNode{server: *srv, known: name == "main", users: map[string]bool{"alice\x00" + subscriptionIdentity(aliceUUID): true}})
 		}
-		last := []subscription.Entry{{Link: "vless://old", NodeID: f.servers["second"]}}
+		last := []subscription.Entry{{Link: "vless://" + aliceUUID + "@old", NodeID: f.servers["second"]}}
 		got, err := a.managedEntries(subscription.Bundle{Owner: "alice", ManagedKey: subscriptionIdentity(aliceUUID), Entries: last}, nodes, subscriptionLabels{})
 		if err != nil {
 			t.Fatal(err)

@@ -71,13 +71,13 @@ func TestNewSubscriptionLinkLeavesPlainXHTTPOutUntilAsked(t *testing.T) {
 		t.Fatalf("the operator is not told: %s", out)
 	}
 
-	bundle = issueForAlice(t, app, "--format", "link", "--plain-xhttp")
+	bundle = issueForAlice(t, app, "--format", "link", "--plain-xhttp", "--new-address", "--yes")
 	if len(bundle.LinkEntries()) != 2 {
 		t.Fatal("the operator asked for the profile")
 	}
 	// Later codes, links and refreshes do not take it away.
 	for _, format := range []string{"code", "link"} {
-		if bundle = issueForAlice(t, app, "--format", format); len(bundle.LinkEntries()) != 2 {
+		if bundle = issueForAlice(t, app, "--format", format, "--new-address", "--yes"); len(bundle.LinkEntries()) != 2 {
 			t.Fatalf("issuing a %s took the profile away", format)
 		}
 	}

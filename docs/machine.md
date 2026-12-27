@@ -63,6 +63,10 @@ Every change is an operation in three steps. All of them need the capability `op
 | `ACCESS_TURNED_ON` | `people`, `peopleTotal` | These people are disabled, and the new end date enables them |
 | `SERVER_WAITS` | `servers` | The workspace has the change already, but these servers still wait for it and get it now |
 | `SERVER_LOGIN` | | The change decides who can log in to the server itself. `server.protect` has it. A job without the value `yes` changes nothing, ends with `PROTECT_CONFIRM_REQUIRED` and returns the plan of the server as `text` |
+| `NEW_LINK_WAITS` | `servers` | These servers still have an older ID of the person. The operation finishes that and makes no other ID |
+| `ADDRESS_ENDS` | `phones`, `codes`, `addressSaved` | The address of the subscription ends. So many phones that were set up with a code, and so many unused codes, lose their updates |
+| `ADDRESS_STAYS` | `phones`, `codes`, `addressSaved` | The subscription keeps its address, and links and phones get the new ID with the next update |
+| `OPEN_CONNECTIONS` | `servers` | Xray on these servers can keep a connection that is open now |
 
 | Method | `params` | Result |
 |---|---|---|
@@ -72,6 +76,21 @@ Every change is an operation in three steps. All of them need the capability `op
 | `operations.resume` | `id` | Goes on with a job in the state `recovery_required` or `partial` |
 
 The `state` of a job is `queued`, `running`, `succeeded`, `partial` (some servers have the change), `failed`, `blocked` (another command works) or `recovery_required` (it stopped in the middle).
+
+### A new link for a person
+
+`user.new-link` gives a person a new ID. Everything else about the person stays.
+
+| Value | Content |
+|---|---|
+| `username` | The person |
+| `address` | `keep` or `new`: what happens to the address of the subscription. Without it the plan for a person with a subscription ends with `ADDRESS_CHOICE_REQUIRED`. Ask the operator whether somebody else got the address or a phone is lost: yes is `new`, no is `keep` |
+| `again` | `true` makes another ID although a server still waits to lose an older one |
+| `lang` | Language of the text for the person: `en`, `ru`, `zh` |
+
+The result has `content` when the person needs something new: the address of the subscription or the links, one on each line. Its `data` has `username`, `address` (`keep`, `new` or `none` for a person without a subscription), `sendLink`, `waiting` (servers where the old link still works) and `message`, the text for the person. A job in the state `partial` has this result too. While the program runs, it ends old IDs by itself on servers that answer again.
+
+`user.subscription.issue` with the `format` `link` returns the present address and changes nothing. When the workspace does not have the address, the plan ends with `LINK_NOT_SAVED`; then send `present-address` with the address that the person has, or `new-address` with `true`. The plan of a new address has the note `ADDRESS_ENDS`; show it before the start.
 
 `access.install` (`host`, `port`, `user`, `password`, `fingerprint`; capability `access.install`) logs in once with a password and installs an SSH key. It is no operation, because the journal of operations must not have the password.
 
@@ -89,5 +108,7 @@ The `state` of a job is `queued`, `running`, `succeeded`, `partial` (some server
 | `diagnostics.start` | `engine`, `targets`, `trafficConfirmed` | Start a diagnostic tool |
 | `integrations.install` | `engine` | Install a tool with a known checksum |
 | `integrations.setup` | `engine`, `path`, `sha256` | Use a tool that is there already |
+
+In a snapshot, `sourceNetworks` of a person is the number of networks of the last 24 hours. It is missing when the server does not say it.
 
 The capabilities are `telemetry.read` for `desk.*`, `observer.read`, `observer.configure`, `observer.run`, `diagnostics.run` and `integrations.install`. Checks send traffic through your servers, so they need `trafficConfirmed`.

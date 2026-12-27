@@ -102,7 +102,7 @@ func (a *App) newServerEnableCmd() *cobra.Command {
 				a.dryRunSummary()
 				return nil
 			}
-			if check, waits := a.checkWaitingUsers(*srv); waits {
+			if check, waits := a.checkWaitingUsers(*srv, true); waits {
 				fmt.Fprintf(a.output(), "%s: %s\n", check.Message, strings.Join(check.Details, "; "))
 			}
 			next := "xraykeeper deploy "
@@ -168,11 +168,30 @@ func (a *App) checkUserLists() (doctor.Check, bool) {
 	}, true
 }
 
-// checkWaitingUsers warns when the server has not applied every saved user change.
-func (a *App) checkWaitingUsers(srv model.Server) (doctor.Check, bool) {
+// checkWaitingUsers finds saved changes that the server does not have yet. An ID that still works there
+// although the person lost it is a failure for the doctor command. It is only a warning for an update or a
+// deploy, which must not go back because of it.
+func (a *App) checkWaitingUsers(srv model.Server, alone bool) (doctor.Check, bool) {
 	pending, err := a.store.ListPendingUserChanges(a.ctx, srv.ID)
 	if err != nil || len(pending) == 0 {
 		return doctor.Check{}, false
+	}
+	old, err := a.waitingRemovals(srv.ID)
+	if err != nil {
+		return doctor.Check{}, false
+	}
+	if len(old) > 0 {
+		status := doctor.StatusWarn
+		if alone {
+			status = doctor.StatusFail
+		}
+		return doctor.Check{
+			Name:    "User changes",
+			Status:  status,
+			Message: "saved user changes wait for this server, and people who lost their access or got a new link can still use the old one there",
+			Details: []string{"users: " + nameList(old, len(old))},
+			Hint:    fmt.Sprintf("Run `xraykeeper deploy %s`.", srv.Name),
+		}, true
 	}
 	seen := map[string]bool{}
 	var names []string

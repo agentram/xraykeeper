@@ -21,6 +21,21 @@ Ansible:
 - The playbooks are gone; `server init` and `server protect` prepare a server. Nothing changes on servers that were
   prepared with them. A new page says what stays there, what to change, and where the last playbooks are (#205).
 
+Links that got into other hands:
+
+- `user new-link` gives a person a new ID, and the old link stops on every server. The name, the limit, the end date, the
+  groups, the notes and the traffic stay. A server that is down loses the old ID when it answers again, and `doctor`
+  fails for it until then (#192).
+- A subscription gets the new ID by itself. The command asks whether its address changes too, says how many phones and
+  codes lose their updates, and prints a text for the person in English, Russian or Chinese (#192).
+- `user subscription issue --format link` shows the present address again. Before, it made another address every time,
+  and phones that were set up with a code got no more updates. `--new-address` makes one and asks first (#192).
+- The workspace keeps the address of a subscription encrypted. Without a secret key, and for addresses of earlier
+  versions, `--format link` ends with `LINK_NOT_SAVED` and names the ways to go on (#192).
+- `server take-over` takes the present IDs of people from the server, so an older copy of a workspace does not bring an
+  old link back. `doctor` finds IDs that came back with an image of the disk (#192).
+- `user list` shows from how many networks each person connected in the last 24 hours, and marks more than 10 (#192).
+
 ## 2.5.0
 
 The Ansible playbooks **go away in 2.6.0**. What they set on a server stays and keeps working. A new server does not

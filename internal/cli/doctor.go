@@ -19,7 +19,9 @@ import (
 type doctorOptions struct {
 	jsonOutput  bool
 	includeLogs bool
-	tail        int
+	// alone is set by the doctor command: no update or deploy decides with this report.
+	alone bool
+	tail  int
 }
 
 type agentHealth struct {
@@ -43,6 +45,7 @@ func (a *App) doctorCmd() *cobra.Command {
 			if opts.tail <= 0 {
 				return usagef("--tail must be > 0")
 			}
+			opts.alone = true
 			report, err := a.runDoctor(args[0], opts)
 			verboseOutput := a.verbose || a.debug || strings.EqualFold(a.logLevel, "debug")
 			if printErr := printDoctorReport(report, opts.jsonOutput, verboseOutput, a.output()); printErr != nil {
@@ -83,7 +86,7 @@ func (a *App) runDoctor(serverName string, opts doctorOptions) (doctor.Report, e
 	report.Add(checkLocalConfig(*srv))
 	report.Add(a.checkProxyTopology(*srv))
 	report.Add(a.doctorUserNames(*srv))
-	if check, waits := a.checkWaitingUsers(*srv); waits {
+	if check, waits := a.checkWaitingUsers(*srv, opts.alone); waits {
 		report.Add(check)
 	}
 	if check, differ := a.checkUserLists(); differ {
@@ -141,6 +144,9 @@ func (a *App) runDoctor(serverName string, opts doctorOptions) (doctor.Report, e
 		checks = append(checks, func() doctor.Check { return a.checkProfilePort(runner, cfg, port) })
 	}
 	checks = append(checks, add(a.checkXrayConfig), addServer(a.checkAgentHealth))
+	if opts.alone {
+		checks = append(checks, func() doctor.Check { return a.checkServerIDs(*srv) })
+	}
 	if settings, err := a.settingsOf(*srv); err == nil {
 		if allowance, err := settings.allowance(); err == nil && allowance.GB > 0 {
 			checks = append(checks, func() doctor.Check { return a.checkAllowance(*srv, allowance) })

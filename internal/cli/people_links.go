@@ -52,20 +52,10 @@ func (l linkFiles) prepare() error {
 
 // write writes the links of the people and says what it left out.
 func (l linkFiles) write(a *App, people []string) error {
-	servers, err := a.listEnabledServers()
+	servers, err := a.linkServers()
 	if err != nil {
 		return err
 	}
-	links, err := a.store.PoolLinks(a.ctx)
-	if err != nil {
-		return err
-	}
-	// People connect to the entry of an HA pool.
-	servers = slices.DeleteFunc(servers, func(srv model.Server) bool {
-		return slices.ContainsFunc(links, func(link model.PoolLink) bool {
-			return link.Backend == srv.ID && slices.ContainsFunc(servers, func(s model.Server) bool { return s.ID == link.Entry })
-		})
-	})
 	rows := make([]map[string]*model.User, len(servers))
 	for i, srv := range servers {
 		if rows[i], err = a.usersByName(srv.ID); err != nil {
@@ -111,6 +101,24 @@ func (l linkFiles) write(a *App, people []string) error {
 		fmt.Fprintf(a.output(), "no links, because these users have no access now: %s\n", nameList(without, len(without)))
 	}
 	return nil
+}
+
+// linkServers returns the servers in use that people connect to: of an HA pool only the entry.
+func (a *App) linkServers() ([]model.Server, error) {
+	servers, err := a.listEnabledServers()
+	if err != nil {
+		return nil, err
+	}
+	links, err := a.store.PoolLinks(a.ctx)
+	if err != nil {
+		return nil, err
+	}
+	all := slices.Clone(servers)
+	return slices.DeleteFunc(servers, func(srv model.Server) bool {
+		return slices.ContainsFunc(links, func(link model.PoolLink) bool {
+			return link.Backend == srv.ID && slices.ContainsFunc(all, func(s model.Server) bool { return s.ID == link.Entry })
+		})
+	}), nil
 }
 
 // linkFile is a file with the links of one person.

@@ -28,7 +28,7 @@ func TestBuildUserAuditRowsSortsByOperationalRisk(t *testing.T) {
 		"blocked@test":  {Window30DUsageByte: 10, Window30DQuotaByte: 200, BlockedByQuota: true},
 	}
 
-	rows := buildUserAuditRows(users, quota, now)
+	rows := buildUserAuditRows(users, quota, nil, now)
 	if len(rows) != 4 {
 		t.Fatalf("expected 4 rows, got %d", len(rows))
 	}

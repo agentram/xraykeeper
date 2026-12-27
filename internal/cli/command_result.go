@@ -98,14 +98,14 @@ func exitStatus(err error) int {
 	switch code := errtext.Code(err); code {
 	case "SUBSCRIPTION_NODE_UNAVAILABLE":
 		return exitPartial
-	case "INVALID_PARAMS", "PEOPLE_INVALID", "GROUP_INVALID", "TRAFFIC_CONFIRMATION_REQUIRED", "CERTIFICATE_TERMS_REQUIRED", protectConfirm:
+	case "INVALID_PARAMS", "PEOPLE_INVALID", "GROUP_INVALID", "TRAFFIC_CONFIRMATION_REQUIRED", "CERTIFICATE_TERMS_REQUIRED", protectConfirm, addressChoiceRequired, confirmRequired:
 		return exitUsage
 	case "SERVER_NOT_FOUND", "USER_NOT_FOUND", "GROUP_NOT_FOUND", "SUBSCRIPTION_USER_NOT_FOUND",
 		"WORKSPACE_BUSY", "SERVER_BUSY", protectRunning, "STALE_PLAN", "STATE_OUTDATED", "WORKSPACE_NEWER", "SERVER_IN_USE",
 		"SERVER_NOT_ACCEPTED", "SERVER_ADOPT_CONFLICT", "SERVER_TOO_OLD", "SERVER_NEWER", "SERVER_UPDATE_REQUIRED",
 		"IDENTITY_CONFLICT", "USER_ASSIGNMENT_CONFLICT", "PERSON_WITHOUT_SERVER", "GROUP_EXISTS", "GROUP_SERVER_IS_BACKEND", "USER_NOT_IN_GROUP", "NO_ENABLED_SERVERS",
 		"DELIVERY_UNAVAILABLE", "DELIVERY_HELD", "DELIVERY_HOST_ACTIVE", "HA_BACKENDS_REQUIRED", "HA_BACKENDS_INCOMPATIBLE",
-		codeMonitorOldStack, codeMonitorNoSystemd, codeMonitorNotDeployed, codeMonitorOn:
+		codeMonitorOldStack, codeMonitorNoSystemd, codeMonitorNotDeployed, codeMonitorOn, linkNotSaved:
 		return exitConflict
 	default:
 		if strings.HasPrefix(code, "SSH_") {

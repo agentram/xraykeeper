@@ -129,6 +129,7 @@ func (d *deskControl) Telemetry(ctx context.Context, presenceOnly bool) ([]dto.S
 							}
 							live.BlockedByQuota = &user.BlockedByQuota
 							live.RuntimeApplied = &user.HasRuntimeIdentity
+							live.SourceNetworks = user.SourceNetworks
 							if user.QuotaEnabled && (user.QuotaPolicyKnown || user.HasRuntimeIdentity) {
 								live.QuotaBytes = &quota
 								if collectedAt != "" && (user.TrafficKnown || user.HasRuntimeIdentity) {

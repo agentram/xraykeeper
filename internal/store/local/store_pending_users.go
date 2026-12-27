@@ -43,11 +43,13 @@ type UserChanges struct {
 	WithoutServer []model.User
 	// Forget names the people who are removed from the workspace.
 	Forget []string
+	// Moves are the new IDs that the subscriptions of these people still have to get.
+	Moves []SubscriptionMove
 }
 
 // Empty reports whether there is nothing to save.
 func (c UserChanges) Empty() bool {
-	return len(c.Add)+len(c.Update)+len(c.Delete)+len(c.Pending)+len(c.WithoutServer)+len(c.Forget) == 0 && c.EnableServer == 0 && c.DisableServer == 0 && c.Attach == nil && c.Detach == nil && !c.SetGroups
+	return len(c.Add)+len(c.Update)+len(c.Delete)+len(c.Pending)+len(c.WithoutServer)+len(c.Forget)+len(c.Moves) == 0 && c.EnableServer == 0 && c.DisableServer == 0 && c.Attach == nil && c.Detach == nil && !c.SetGroups
 }
 
 // SaveUserChanges writes the wanted state of users and what the servers still have to apply.
@@ -118,6 +120,9 @@ func (s *Store) SaveUserChanges(ctx context.Context, changes UserChanges) error 
 			if err := deleteProxyBackend(ctx, tx, changes.Detach.ProxyServerID, changes.Detach.BackendServerID); err != nil {
 				return err
 			}
+		}
+		if err := addSubscriptionMoves(ctx, tx, changes.Moves, now); err != nil {
+			return err
 		}
 		return savePeople(ctx, tx, changes.WithoutServer, changes.Forget)
 	})

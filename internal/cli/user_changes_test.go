@@ -46,6 +46,8 @@ type fleet struct {
 	onChange  func()
 	direct    bool   // the agents are behind the fake ssh; see overSSH
 	input     string // the standard input of the next command
+	// delivery replaces the check of the delivery service.
+	delivery func(origin, link string) error
 }
 
 const (
@@ -106,7 +108,7 @@ exec "` + real + `/ssh" "$@"
 }
 
 func (f *fleet) app(st *local.Store) *App {
-	app := &App{ctx: context.Background(), dataDir: f.dir, store: st, writer: io.Discard, remoteHTTPHook: f.agent, sleepHook: func(time.Duration) {}}
+	app := &App{ctx: context.Background(), dataDir: f.dir, store: st, writer: io.Discard, remoteHTTPHook: f.agent, sleepHook: func(time.Duration) {}, deliveryCheckHook: f.delivery}
 	if f.direct {
 		app.remoteHTTPHook = nil
 	}

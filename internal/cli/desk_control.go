@@ -249,7 +249,7 @@ func (d *deskControl) Prepare(ctx context.Context, request operations.Request) (
 	}
 	// Desk shows issued access as a PNG QR code next to the text, so the terminal QR code
 	// and its scanning hint stay out of the result.
-	if d.interactive && (request.Action == "user.link" || request.Action == createSubscription || request.Action == "user.subscription.issue") {
+	if d.interactive && (request.Action == "user.link" || request.Action == createSubscription || request.Action == issueSubscription) {
 		request.Values["qr"] = "false"
 	}
 	action := subscriptionUserAction(request.Action)
@@ -540,6 +540,18 @@ func (d *deskControl) Prepare(ctx context.Context, request operations.Request) (
 			if allow, _ := strconv.ParseBool(request.Values["allow-no-server"]); !allow && len(change.withoutServer) > 0 {
 				return operations.Plan{}, withoutServerError(change.withoutServer)
 			}
+		}
+		access = change.preview()
+	}
+	if request.Action == issueSubscription {
+		st, err := local.OpenReadOnly(ctx, d.dataDir)
+		if err != nil {
+			return operations.Plan{}, operations.ErrUnavailable
+		}
+		defer st.Close()
+		change, err := (&App{ctx: ctx, store: st, dataDir: d.dataDir}).planAddress(request)
+		if err != nil {
+			return operations.Plan{}, err
 		}
 		access = change.preview()
 	}
@@ -834,6 +846,15 @@ func (d *deskControl) Apply(ctx context.Context, p operations.Plan, target opera
 	}
 	if target.ID == "workspace" && accessMutation(managedAction) && managedAction != createSubscription && managedAction != disableSubscription {
 		// The change is saved, and the servers have it or will get it. Only the subscriptions are left.
+		if managedAction == newLinkAction {
+			result, err := a.finishNewLink(request)
+			result.Text = logx.Sanitize(result.Text)
+			if result.Content != "" {
+				result.MediaType = "text/plain"
+				result.QRData = qrData(result.Content)
+			}
+			return result, err
+		}
 		return operations.Result{Text: a.accessResult(request)}, a.refreshSubscriptions()
 	}
 	if request.Action == "user.reconcile" {
@@ -872,11 +893,7 @@ func (d *deskControl) Apply(ctx context.Context, p operations.Plan, target opera
 	if request.Action == "user.invite" || request.Action == "user.link" || request.Action == "subscription.invite" || request.Action == "user.subscription.publish" || request.Action == createSubscription || request.Action == "user.subscription.issue" {
 		metadata := strings.TrimSpace(strings.ReplaceAll(text, a.sharedContent, ""))
 		result = operations.Result{Text: logx.Sanitize(metadata), Content: a.sharedContent, Data: a.sharedData, MediaType: "text/plain"}
-		if a.sharedContent != "" {
-			if png, e := qrcode.Encode(a.sharedContent, qrcode.Medium, 384); e == nil {
-				result.QRData = "data:image/png;base64," + base64.StdEncoding.EncodeToString(png)
-			}
-		}
+		result.QRData = qrData(a.sharedContent)
 	}
 	if d.interactive {
 		// A job shows the result of the last step that ran, so each step has the note.
@@ -932,6 +949,18 @@ func (d *deskControl) Apply(ctx context.Context, p operations.Plan, target opera
 		return result, err
 	}
 	return result, a.updateSubscriptionsAfter(request.Action)
+}
+
+// qrData is the picture of one link or code. Several links have no picture.
+func qrData(content string) string {
+	if content == "" || strings.Contains(content, "\n") {
+		return ""
+	}
+	png, err := qrcode.Encode(content, qrcode.Medium, 384)
+	if err != nil {
+		return ""
+	}
+	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(png)
 }
 
 // updateSubscriptionsAfter records what a verified operation changed for managed subscriptions

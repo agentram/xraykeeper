@@ -6,6 +6,7 @@ import (
 
 	"xraykeeper/internal/model"
 	"xraykeeper/internal/operations"
+	"xraykeeper/internal/subscription"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -27,7 +28,7 @@ var deskTitles = map[string]string{
 	"group.list": "Groups", "group.show": "Group", "group.create": "Create group", "group.rename": "Rename group", "group.remove": "Remove group", "group.servers": "Change servers of a group", "group.users": "Change people of a group",
 	"user.invite": "Create setup code", "user.add": "Add user", "user.rm": "Delete user", "user.enable": "Enable access", "user.disable": "Disable access", "user.quota-set": "Change traffic limit", "user.quota-reset": "Remove traffic block", "user.expiry-set": "Set access end date", "user.expiry-clear": "Remove access end date",
 	"user.many.add": "Add several users", "user.many.rm": "Delete several users", "user.many.enable": "Enable access of several users", "user.many.disable": "Disable access of several users", "user.many.quota-set": "Change traffic limit of several users", "user.many.quota-period": "Choose the traffic period of several users", "user.many.expiry-set": "Set access end date of several users", "user.many.expiry-clear": "Remove access end date of several users",
-	"user.link": "Show connection link", "user.qr": "Save QR image", "user.export": "Export access", "user.reconcile": "Repair user records", "user.plan": "Review access change", "user.show": "User details", "user.list": "Users", "user.top": "Traffic leaders", "user.probe": "Check connection", "user.diagnose": "Explain connection problem",
+	"user.new-link": "Give a new link", "user.link": "Show connection link", "user.qr": "Save QR image", "user.export": "Export access", "user.reconcile": "Repair user records", "user.plan": "Review access change", "user.show": "User details", "user.list": "Users", "user.top": "Traffic leaders", "user.probe": "Check connection", "user.diagnose": "Explain connection problem",
 	"user.debug.start": "Start detailed recording", "user.debug.stop": "Stop detailed recording", "user.debug.list": "Active recordings", "user.debug.show": "Connection recording",
 	"user.subscription.export": "Export profile list", "user.subscription.publish": "Publish profile list", "subscription.invite": "Create setup code", "subscription.revoke": "Revoke profile updates", "subscription.serve": "Start profile delivery",
 	"server.ha-apply": "Apply HA configuration", "server.inspect": "Check server address", "server.test": "Check SSH access", "server.add": "Add server", "server.init": "Install XrayKeeper", "server.list": "Servers", "server.status": "Check services", "server.backup": "Create backup", "server.backup.list": "Backups", "server.free-space": "Remove old images", "server.protect": "Protect server", "server.restore": "Restore backup", "server.cleanup": "Remove XrayKeeper from server", "server.logs": "View logs",
@@ -44,7 +45,7 @@ func actionID(command *cobra.Command) string {
 	return strings.ReplaceAll(strings.TrimPrefix(command.CommandPath(), "xraykeeper "), " ", ".")
 }
 func secretField(name string) bool {
-	for _, word := range []string{"password", "token", "private-key", "encryption", "uuid", "email"} {
+	for _, word := range []string{"password", "token", "private-key", "encryption", "uuid", "email", "present-address"} {
 		if strings.Contains(name, word) {
 			return true
 		}
@@ -73,9 +74,9 @@ func commandCatalog(root *cobra.Command) []operations.Action {
 			if title == "" {
 				title = cmd.Short
 			}
-			a := operations.Action{ID: id, Title: title, Area: deskAreas[strings.Split(id, ".")[0]], Description: cmd.Short, Mutation: !deskRead[id], Destructive: id == "server.backend.detach" || id == "user.reconcile" || id == "user.rm" || id == "user.many.rm" || id == "server.cleanup" || id == "server.remove" || id == "server.restore" || id == protectAction || id == "subscription.revoke" || id == disableSubscription || id == "server.delivery", Fields: []operations.Field{}, Arguments: []operations.Field{}}
+			a := operations.Action{ID: id, Title: title, Area: deskAreas[strings.Split(id, ".")[0]], Description: cmd.Short, Mutation: !deskRead[id], Destructive: id == "server.backend.detach" || id == "user.reconcile" || id == "user.rm" || id == newLinkAction || id == "user.many.rm" || id == "server.cleanup" || id == "server.remove" || id == "server.restore" || id == protectAction || id == "subscription.revoke" || id == disableSubscription || id == "server.delivery", Fields: []operations.Field{}, Arguments: []operations.Field{}}
 			cmd.Flags().VisitAll(func(flag *pflag.Flag) {
-				if flag.Name == "help" || flag.Hidden || flag.Annotations[terminalFlag] != nil {
+				if flag.Name == "help" || flag.Hidden && flag.Annotations[deskFlag] == nil || flag.Annotations[terminalFlag] != nil {
 					return
 				}
 				// Desk shows its own QR code for issued subscription access.
@@ -93,6 +94,13 @@ func commandCatalog(root *cobra.Command) []operations.Action {
 					field := &a.Fields[len(a.Fields)-1]
 					field.Options = []string{"code", "link"}
 					field.Advanced = false
+				}
+				if id == newLinkAction && flag.Name == "address" {
+					field := &a.Fields[len(a.Fields)-1]
+					field.Options, field.Advanced = []string{addressKeep, addressNew}, false
+				}
+				if id == newLinkAction && flag.Name == "lang" {
+					a.Fields[len(a.Fields)-1].Options = subscription.Languages()
 				}
 				if id == "server.subscription" && flag.Name == "publish" {
 					a.Fields[len(a.Fields)-1].Advanced = false

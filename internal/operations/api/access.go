@@ -25,6 +25,15 @@ const (
 	NoteServerWaits = "SERVER_WAITS"
 	// NoteServerLogin says that the change decides who can log in to the server itself.
 	NoteServerLogin = "SERVER_LOGIN"
+	// NoteNewLinkWaits has the Servers that still lose an older ID of the person; the operation finishes
+	// that and makes no other ID.
+	NoteNewLinkWaits = "NEW_LINK_WAITS"
+	// NoteAddressEnds and NoteAddressStays say what happens to the address of the subscription, with
+	// Phones, Codes and AddressSaved.
+	NoteAddressEnds  = "ADDRESS_ENDS"
+	NoteAddressStays = "ADDRESS_STAYS"
+	// NoteOpenConnections has the Servers where a connection that is open now can stay open.
+	NoteOpenConnections = "OPEN_CONNECTIONS"
 )
 
 // AccessNote is one note. Only the fields that its code names are set.
@@ -39,6 +48,11 @@ type AccessNote struct {
 	People      []string `json:"people,omitempty"`
 	PeopleTotal int      `json:"peopleTotal,omitempty"`
 	Servers     []string `json:"servers,omitempty"`
+	// Phones counts the phones that were set up with a code, and Codes the unused setup codes.
+	Phones *int `json:"phones,omitempty"`
+	Codes  *int `json:"codes,omitempty"`
+	// AddressSaved is set when the present address can be shown again.
+	AddressSaved *bool `json:"addressSaved,omitempty"`
 }
 
 // AccessChange lists up to 100 people; Total counts all of them.

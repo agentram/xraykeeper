@@ -36,6 +36,8 @@ type peopleFlags struct {
 const (
 	terminalFlag = "xraykeeper.terminal"
 	neededFlag   = "xraykeeper.needed"
+	// A Desk flag is hidden in the terminal, which has other flags for it.
+	deskFlag = "xraykeeper.desk"
 )
 
 func markFlag(cmd *cobra.Command, name, mark string) {
@@ -330,6 +332,18 @@ func (a *App) refusePeopleLike(people []changedPerson, found *roster.Problems) e
 // fixPeople writes down whom an operation is about: a new person gets the ID, and a group becomes its
 // people. The operation then does the same when it goes on after a stop.
 func (d *deskControl) fixPeople(a *App, request *operations.Request) error {
+	if request.Action == newLinkAction && request.Values["uuid"] == "" {
+		again, _ := strconv.ParseBool(request.Values["again"])
+		id, err := a.idForNewLink(strings.TrimSpace(request.Values["username"]), again)
+		if err != nil {
+			return err
+		}
+		if request.Values == nil {
+			request.Values = map[string]string{}
+		}
+		request.Values["uuid"] = id
+		return nil
+	}
 	if !strings.HasPrefix(request.Action, "user.many.") {
 		return nil
 	}
