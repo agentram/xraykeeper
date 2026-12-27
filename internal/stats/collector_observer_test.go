@@ -13,11 +13,19 @@ import (
 )
 
 type fakeXrayStatsClient struct {
-	stats map[string]int64
-	err   error
+	stats  map[string]int64
+	err    error
+	uptime time.Duration
 }
 
 func (f fakeXrayStatsClient) Close() error { return nil }
+
+func (f fakeXrayStatsClient) Uptime(context.Context) (time.Duration, error) {
+	if f.uptime == 0 {
+		return 0, errors.New("not known")
+	}
+	return f.uptime, nil
+}
 
 func (f fakeXrayStatsClient) QueryStats(context.Context, string, bool) (map[string]int64, error) {
 	if f.err != nil {
@@ -339,6 +347,10 @@ type inboundFailingStatsClient struct {
 }
 
 func (inboundFailingStatsClient) Close() error { return nil }
+
+func (inboundFailingStatsClient) Uptime(context.Context) (time.Duration, error) {
+	return 0, errors.New("not known")
+}
 
 func (f inboundFailingStatsClient) QueryStats(_ context.Context, prefix string, _ bool) (map[string]int64, error) {
 	if strings.HasPrefix(prefix, "inbound>>>") {

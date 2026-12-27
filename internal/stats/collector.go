@@ -25,6 +25,7 @@ type Observer interface {
 type xrayStatsClient interface {
 	Close() error
 	QueryStats(ctx context.Context, namePrefix string, reset bool) (map[string]int64, error)
+	Uptime(ctx context.Context) (time.Duration, error)
 }
 
 var newXrayStatsClient = func(ctx context.Context, apiAddr string) (xrayStatsClient, error) {
@@ -135,13 +136,22 @@ func (c *Collector) CollectOnce(ctx context.Context) error {
 		// A time that cannot be read is no reason to lose traffic: all of it counts now.
 		since, _ = time.Parse(time.RFC3339, last)
 	}
+	var started time.Time
+	if !since.IsZero() && !since.Truncate(24*time.Hour).Equal(now.Truncate(24*time.Hour)) {
+		// Only traffic of more than one day has to know when its counters began.
+		if uptime, err := api.Uptime(ctx); err != nil {
+			c.logger().Warn("start of Xray not known", "error", err)
+		} else {
+			started = now.Add(-uptime)
+		}
+	}
 	for _, u := range users {
-		upDelta, err := c.consumeCounter(ctx, "user>>>"+u.Email+">>>traffic>>>uplink", u.Email, u.Uplink, true, since, now)
+		upDelta, err := c.consumeCounter(ctx, "user>>>"+u.Email+">>>traffic>>>uplink", u.Email, u.Uplink, true, since, started, now)
 		if err != nil {
 			retErr = err
 			return retErr
 		}
-		downDelta, err := c.consumeCounter(ctx, "user>>>"+u.Email+">>>traffic>>>downlink", u.Email, u.Downlink, false, since, now)
+		downDelta, err := c.consumeCounter(ctx, "user>>>"+u.Email+">>>traffic>>>downlink", u.Email, u.Downlink, false, since, started, now)
 		if err != nil {
 			retErr = err
 			return retErr
@@ -197,7 +207,8 @@ func (c *Collector) CollectOnce(ctx context.Context) error {
 }
 
 // consumeCounter computes the delta against the stored counter, persisting both atomically, and returns the delta.
-func (c *Collector) consumeCounter(ctx context.Context, counterKey, email string, current int64, uplink bool, since, now time.Time) (int64, error) {
+// since is the last complete collection and started the start of Xray; both are zero when they are not known.
+func (c *Collector) consumeCounter(ctx context.Context, counterKey, email string, current int64, uplink bool, since, started, now time.Time) (int64, error) {
 	prev, ok, err := c.Store.GetCounter(ctx, counterKey)
 	if err != nil {
 		if c.Observer != nil {
@@ -219,6 +230,16 @@ func (c *Collector) consumeCounter(ctx context.Context, counterKey, email string
 			}
 			return 0, err
 		}
+	}
+	// A collection that failed halfway has read this counter later than the last complete one.
+	if ok && prev.UpdatedAt.After(since) {
+		since = prev.UpdatedAt
+	}
+	switch {
+	case !since.IsZero() && started.After(since):
+		since = started
+	case reset:
+		since = time.Time{} // some time after the reading before, so all of it counts now
 	}
 	var upDelta, downDelta int64
 	if uplink {

@@ -25,10 +25,10 @@ func TestConsumeCounterDetectsReset(t *testing.T) {
 
 	c := &Collector{Store: s}
 	now := time.Now().UTC()
-	if _, err := c.consumeCounter(ctx, "user>>>u@example.com>>>traffic>>>uplink", "u@example.com", 100, true, time.Time{}, now); err != nil {
+	if _, err := c.consumeCounter(ctx, "user>>>u@example.com>>>traffic>>>uplink", "u@example.com", 100, true, time.Time{}, time.Time{}, now); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.consumeCounter(ctx, "user>>>u@example.com>>>traffic>>>uplink", "u@example.com", 10, true, now, now.Add(time.Minute)); err != nil {
+	if _, err := c.consumeCounter(ctx, "user>>>u@example.com>>>traffic>>>uplink", "u@example.com", 10, true, now, time.Time{}, now.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	totals, err := s.ListTotals(ctx)

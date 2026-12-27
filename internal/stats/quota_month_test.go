@@ -135,3 +135,50 @@ func TestCollectorSharesOutWhatItMissed(t *testing.T) {
 		t.Fatalf("today has %d of %d bytes", today["month@global"], all["month@global"])
 	}
 }
+
+// Traffic never goes to a day before its counter began or was read last.
+func TestCollectorKnowsWhenACounterBegan(t *testing.T) {
+	const counter = "user>>>month@global>>>traffic>>>uplink"
+	now := time.Now().UTC()
+	midnight := now.Truncate(24 * time.Hour)
+	sinceNoon := now.Sub(midnight.Add(-12 * time.Hour))
+	for name, tt := range map[string]struct {
+		read    time.Time // when the counter was 5000
+		uptime  time.Duration
+		current int64
+		from    time.Time // no traffic is older
+		want    int64
+	}{
+		"Xray restarted at some time":        {read: now.AddDate(0, 0, -4), current: 1000, from: midnight, want: 1000},
+		"Xray restarted yesterday":           {read: now.AddDate(0, 0, -4), uptime: sinceNoon, current: 1000, from: midnight.AddDate(0, 0, -1), want: 1000},
+		"more traffic than before a restart": {read: now.AddDate(0, 0, -4), uptime: sinceNoon, current: 7000, from: midnight.AddDate(0, 0, -1), want: 2000},
+		"the last collection failed halfway": {read: now, uptime: 9 * 24 * time.Hour, current: 7000, from: midnight, want: 2000},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			store := monthStore(t, 1_000_000)
+			if err := store.AddDeltaAndAdvanceCounter(ctx, "month@global", 0, 0, time.Time{}, tt.read, counter, 5000); err != nil {
+				t.Fatal(err)
+			}
+			if err := store.SetMeta(ctx, "last_collect_at", now.AddDate(0, 0, -4).Format(time.RFC3339)); err != nil {
+				t.Fatal(err)
+			}
+			defer replaceXrayStatsClient(func(context.Context, string) (xrayStatsClient, error) {
+				return fakeXrayStatsClient{stats: map[string]int64{counter: tt.current}, uptime: tt.uptime}, nil
+			})()
+			if err := (&Collector{Store: store, APIAddr: "fake"}).CollectOnce(ctx); err != nil {
+				t.Fatal(err)
+			}
+			got, err := store.ListUsageBetween(ctx, tt.from, now.AddDate(0, 0, 2))
+			if err != nil || got["month@global"] != tt.want {
+				t.Fatalf("%v of %d bytes are on the right days: %v", got, tt.want, err)
+			}
+			if tt.uptime == sinceNoon {
+				today, err := store.ListUsageBetween(ctx, midnight, now.AddDate(0, 0, 2))
+				if err != nil || today["month@global"] == tt.want {
+					t.Fatalf("all traffic is on the last day: %v", err)
+				}
+			}
+		})
+	}
+}

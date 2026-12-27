@@ -345,7 +345,7 @@ func (s *Store) AddDeltaAndAdvanceCounter(ctx context.Context, email string, upD
 			}
 		}
 	}
-	if err := upsertCounterTx(ctx, tx, counterName, counterValue, util.NowUTC().Format(time.RFC3339)); err != nil {
+	if err := upsertCounterTx(ctx, tx, counterName, counterValue, ts.UTC().Format(time.RFC3339)); err != nil {
 		return err
 	}
 	return tx.Commit()
