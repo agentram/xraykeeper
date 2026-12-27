@@ -99,6 +99,53 @@ For a script or a group: `monitor on --all --token-file <file> --chat-id <number
   servers in `/etc/xraykeeper-monitor/token`, for root and the service. Who has it can write as the bot. When a server is
   lost, get a new token from @BotFather and run `monitor token --all`.
 
+### Buttons in the chat
+
+When you have only your phone, the bot can restart the VPN or the whole server, and send a person the link again. Both
+are off until you turn them on:
+
+```bash
+./xraykeeper monitor on --all --remote             # restart the VPN or the server
+./xraykeeper monitor on --all --remote --links     # also links and QR codes
+./xraykeeper monitor on --all --no-remote          # all buttons off; --no-links: only the links
+```
+
+Every server then has one message in the chat that shows its state and changes in place. Pin it, so you find it when it
+matters. If it is gone, a new one comes within an hour, or at once with `monitor test`.
+
+| Button | What happens | At most |
+|---|---|---|
+| Status | the open problems, looked up now | |
+| Restart VPN | asks first; restarts Xray, and HAProxy on an entry server. Connections break for a few seconds | 3 times an hour |
+| Restart server | asks first; the message says when the server is back | once an hour |
+| Links | the people of this server; a press on a name sends the link and the QR code | 30 links a day |
+
+- An answer takes up to 15 seconds, the next ones about 4. The question ends after 2 minutes, and each "Yes" works once.
+- Only your own chat with the bot counts. Buttons do not work in a group.
+- What a person stopped stays stopped. Nothing is restarted during a deploy, an update, a return to a backup or an
+  installation of packages.
+- `xraykeeper-agent` has to work for the links; the restarts work without it.
+- The link is the subscription when this computer knows its address and the server delivers it. Otherwise it is the plain
+  link, and the message says so. Copying the subscriptions to the server renews the addresses there.
+
+**What you risk.** Whoever has your open Telegram can press the buttons: lock the phone and turn on two-step verification
+in Telegram. Somebody with only the token of the bot cannot give orders, because every server signs its buttons with a key
+of its own, but can read what is pressed and write as the bot.
+
+**What Telegram sees.** With `--links`, the names of the people and the links that you ask for pass through Telegram, which
+can read messages of bots. The message with a link is deleted after 10 minutes; what the phone or Telegram kept
+is not. The link itself goes on working. `xraykeeper user new-link` ends one that got into wrong hands.
+
+**When the phone or the token is lost:** get a new token from @BotFather, turn the buttons off with
+`monitor on --all --no-remote`, connect the new bot with `monitor token --all`, and turn them on again.
+
+The buttons need a server that runs and reaches Telegram. When it does not, the web panel of your provider restarts it from
+the phone too.
+
+A small program with root does the orders. It starts only when there is one, takes these few and nothing else, checks the
+limits itself, and writes down each restart before it does it, so none is repeated. The service that talks to Telegram
+still has no rights.
+
 ### Signs of life
 
 A server that is off cannot write. A service outside can: it gets a sign of life every 5 minutes and writes to you when
@@ -125,7 +172,7 @@ without an answer.
 - What a person stopped stays stopped. Docker itself is started only when it failed; not while packages are being
   installed, and not on a full disk.
 - The last lines of the log are saved first: `xraykeeper logs <server> --since 1h`.
-- The server never restarts itself.
+- The server never restarts itself. You can do it [from the chat](#buttons-in-the-chat).
 
 `monitor status` shows what was done in the last day. `xraykeeper monitor on <server> --no-repair` turns it off, and
 `--repair` on again.
@@ -139,8 +186,8 @@ After `server cleanup` with a version before 2.6.0 the monitoring stays. `xrayke
 Without the workspace, on the server:
 
 ```bash
-systemctl disable --now xraykeeper-monitor-facts.timer xraykeeper-monitor-repair.path xraykeeper-monitor.service
-rm -rf /etc/systemd/system/xraykeeper-monitor* /usr/local/lib/xraykeeper-monitor /etc/xraykeeper-monitor /var/lib/xraykeeper-monitor /run/xraykeeper-monitor*
+systemctl disable --now xraykeeper-monitor-facts.timer xraykeeper-monitor-repair.path xraykeeper-monitor-order.path xraykeeper-monitor.service
+rm -rf /etc/systemd/system/xraykeeper-monitor* /usr/local/lib/xraykeeper-monitor /etc/xraykeeper-monitor /var/lib/xraykeeper-monitor* /run/xraykeeper-monitor*
 systemctl daemon-reload && userdel xraykeeper-monitor
 ```
 

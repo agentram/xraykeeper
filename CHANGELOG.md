@@ -25,6 +25,11 @@ Monitoring without Prometheus:
   `monitor token` (#209).
 - `monitor on --heartbeat <address>` sends a sign of life every 5 minutes while Xray answers, so a service outside can
   tell when a server is off. After a restart the server says how long it was away (#210).
+- Buttons in the chat restart the VPN or the whole server when only a phone is near. They are off until
+  `monitor on --remote`. Each server asks before it acts, takes orders only from your own chat with the bot, does each one
+  once and has a limit per hour (#215).
+- `monitor on --remote --links` adds the link and QR code of a person: the subscription when the server delivers one. The
+  names and links pass through Telegram, and the message is deleted after 10 minutes (#217).
 - A server has either this monitoring or the one with Prometheus and Grafana, not both (#208).
 
 Subscriptions from one server:
