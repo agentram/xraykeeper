@@ -11,6 +11,7 @@ import (
 
 	"xraykeeper/internal/model"
 	"xraykeeper/internal/ssh"
+	"xraykeeper/internal/xraycfg"
 )
 
 // profilesSavedAfterDeploy records a deploy of the server and then saves other profiles.
@@ -430,8 +431,9 @@ func TestDeliveryIsNotLiveBeforeTheDeploy(t *testing.T) {
 	if err != nil || !saved.OwnSiteBehindReality() {
 		t.Fatalf("delivery is not known: %v", err)
 	}
+	ownSite := ""
 	a.remoteExecHook = func(ssh.Config, time.Duration, string) (ssh.Result, error) {
-		return ssh.Result{Stdout: `{"inbounds":[{"tag":"vless-reality","settings":{"clients":[]}}]}` + "\n" + serverConfigEnd}, nil
+		return ssh.Result{Stdout: `{"inbounds":[{"tag":"vless-reality","settings":{"clients":[]}}` + ownSite + "]}\n" + serverConfigEnd}, nil
 	}
 	record := func(srv model.Server) {
 		t.Helper()
@@ -442,12 +444,16 @@ func TestDeliveryIsNotLiveBeforeTheDeploy(t *testing.T) {
 	if live, err := a.deployedServer(*saved); err != nil || live.OwnSiteBehindReality() || live.UsesCertificate() {
 		t.Errorf("from the server: %v, %v", live.Delivers, err)
 	}
+	ownSite = `,{"tag":"` + xraycfg.OwnSiteTag + `"}`
+	if live, err := a.deployedServer(*saved); err != nil || !live.OwnSiteBehindReality() {
+		t.Errorf("from a server with the own site: %v, %v", live.Delivers, err)
+	}
 	record(srv) // before delivery
 	if live, err := a.deployedServer(*saved); err != nil || live.OwnSiteBehindReality() {
 		t.Errorf("from the record: %v, %v", live.Delivers, err)
 	}
 	record(*saved)
-	if live, err := a.deployedServer(*saved); err != nil || !live.OwnSiteBehindReality() {
+	if live, err := a.deployedServer(*saved); err != nil || !live.OwnSiteBehindReality() || !live.UsesCertificate() {
 		t.Errorf("after the deploy: %v, %v", live.Delivers, err)
 	}
 }

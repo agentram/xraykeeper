@@ -8,7 +8,7 @@ A subscription lists only the servers that the person can use. After a change of
 
 In Desk, open **Users** and select **Create and share** to create a VPN user and issue either a one-time setup code or a personal HTTPS link. The user scans it or enters it in XrayKeeper Tunnel. The same link works in clients that accept a Base64 list of links, and [opens a page](#page-for-people) in a browser. Subscriptions use the existing per-server traffic quotas.
 
-1. Choose where subscriptions are served. On a server with the [TLS profile](transports.md#tls-profile) and a domain, run `xraykeeper server delivery <server> --enable` and deploy it: the server then answers `/sub/`, `/activate` and `/device/` on its own HTTPS origin. Otherwise run the delivery service with access to the workspace's `delivery/bundles` and `delivery/invites` directories behind HTTPS.
+1. Choose where subscriptions are served. A server with a domain and with REALITY or the [TLS profile](transports.md#tls-profile) can do it: [turn delivery on](#from-your-own-server), and the server answers `/sub/`, `/activate` and `/device/` on its own HTTPS origin. Otherwise run the delivery service with access to the workspace's `delivery/bundles` and `delivery/invites` directories behind HTTPS.
 2. Opt in each public entrypoint with `xraykeeper server subscription <server>`, then deploy it. Pass `--publish=false` to remove a server from managed subscriptions. For HA, opt in to the proxy and any backends you intend to offer as separate direct connections.
 3. Create a subscription with `xraykeeper user subscription create --username <user>`. With a delivery server the base URL defaults to its domain; otherwise add `--base-url https://subscriptions.example.net`. Add `--format link` for a reusable HTTPS link. The command prints a QR code to scan in XrayKeeper Tunnel; when copying text instead, copy the whole line including `OT1:`.
 
@@ -16,11 +16,27 @@ The HTTPS link of a new subscription leaves out `vless-xhttp-plain` when the ser
 
 With a delivery server, XrayKeeper copies changed bundles and new setup codes to it over SSH after each change and before its deploy. App activations are recorded on the server and copied back to the workspace on every sync, so activated devices keep working when the delivery domain moves to another server. Links and codes contain the delivery domain, so a new domain needs new access. A failed copy is reported and retried by the next `xraykeeper subscription sync` (Desk runs it every five minutes).
 
-`xraykeeper server delivery <server> --disable` saves the server's activations, removes subscription files from it at once and stops the service with the next deploy. Use `--offline` only when the server is gone. Disable delivery before `server remove` or `server cleanup` of its server; both refuse until then. Enable delivery on one server at a time. An HA entry server and its backends cannot deliver: backends keep REALITY on `443/tcp`, so use another server with self-SNI TLS or an external delivery service.
+`xraykeeper server delivery <server> --disable` saves the server's activations, removes subscription files from it at once and stops the service with the next deploy. Use `--offline` only when the server is gone. Disable delivery before `server remove` or `server cleanup` of its server; both refuse until then. Enable delivery on one server at a time. An HA entry server cannot deliver: use one of its backends, another server or an external delivery service.
 
 A request without a valid link or code gets the same answer as any unknown page of the site, for every address and method, so the server does not show that it delivers subscriptions. For this, unknown pages of a delivery server answer `404` with the usual page of the web server, or with your own `404.html`; servers without delivery still show the first page there. `xraykeeper doctor` checks the service from inside the server.
 
 XrayKeeper publishes profiles from the most recent verified deploy. `server restore` keeps them published; `server cleanup` withdraws the server until it is deployed again. A new or changed provider endpoint is published after deployment, and XrayKeeper Tunnel refreshes when it opens and the saved list is stale. Its background schedule is subject to the operating system. Desk retries transient failures and reconciles quota state every five minutes while open. To keep reconciliation running on a headless control host, schedule `xraykeeper subscription sync` every five minutes in that workspace. The HTTP delivery service can continue serving existing files while the publisher is offline.
+
+### From your own server
+
+One server is enough. It needs a domain with an `A` record that points to it, and port `80/tcp` for the certificate:
+
+```bash
+./xraykeeper server set-domain <server> <domain>     # if it has none yet
+./xraykeeper server delivery <server> --enable
+./xraykeeper server certificate <server>
+./xraykeeper deploy <server>
+```
+
+With REALITY nothing changes for the people who have links: the keys, the port and the links stay the same. Who opens
+`https://<domain>/` sees the page of your server with its own certificate; for every other name the server still
+shows the REALITY target. [How this works](transports.md#own-site-next-to-reality). After `--disable` and a deploy
+the server has its earlier settings again.
 
 ### Page for people
 
@@ -226,7 +242,7 @@ The Base64 link-list format is consumed by [v2rayN](https://github.com/2dust/v2r
 
 People keep the profiles that their apps already have; only updates stop. To bring updates back under the
 same links, turn delivery off on the lost server with `xraykeeper server delivery <server> --disable --offline`,
-turn it on for another server with the TLS profile, point the domain to it and deploy. App activations
+turn it on for another server, point the domain to it and deploy. App activations
 copied by the last sync move along; a device that was activated later needs a new code.
 
 XrayKeeper does not write subscriptions for static hosting such as an object store or a pages service:

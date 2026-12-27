@@ -41,7 +41,7 @@ func newSetupTest(t *testing.T, answers string) (*setup, *bytes.Buffer) {
 }
 
 func TestSetupSavesTheConfirmedServer(t *testing.T) {
-	s, out := newSetupTest(t, "yes\n")
+	s, out := newSetupTest(t, "yes\n\n")
 	identity := filepath.Join(os.Getenv("HOME"), ".ssh", "id_ed25519")
 	if _, err := ssh.EnsureKey(identity); err != nil {
 		t.Fatal(err)
@@ -61,6 +61,9 @@ func TestSetupSavesTheConfirmedServer(t *testing.T) {
 	}
 	if srv.Name != "main" || srv.Domain != "203.0.113.10" || srv.SSHIdentityFile != identity || !srv.SSHStrictHostKey {
 		t.Errorf("saved %+v", srv)
+	}
+	if !strings.Contains(out.String(), "everybody needs a new") {
+		t.Errorf("no word about a blocked address:\n%s", out)
 	}
 	if !strings.Contains(out.String(), "SHA256:shown") || !strings.Contains(out.String(), "$ xraykeeper server add --name main") {
 		t.Errorf("output:\n%s", out)
@@ -303,5 +306,32 @@ func TestSetupProtectsTheServerOnce(t *testing.T) {
 				t.Errorf("a server with passwords is not protected\n%s", out)
 			}
 		})
+	}
+}
+
+// The domain has to lead to the server before the first link, and an answer that does not is asked again.
+func TestSetupOffersADomain(t *testing.T) {
+	previous := lookupHostFn
+	lookupHostFn = func(_ context.Context, name string) ([]string, error) {
+		return map[string][]string{"vpn.example.test": {"203.0.113.10"}, "old.example.test": {"198.51.100.7"}}[name], nil
+	}
+	t.Cleanup(func() { lookupHostFn = previous })
+	for _, test := range []struct{ host, flag, answers, want, says string }{
+		{"203.0.113.10", "", "\n", "", "everybody needs a new"},
+		{"203.0.113.10", "", "https://x\nold.example.test\n VPN.example.test\n", "vpn.example.test", "does not lead to 203.0.113.10 yet"},
+		{"203.0.113.10", "", "", "", "add --domain"},
+		{"203.0.113.10", "mine.example.test", "", "mine.example.test", ""},
+		{"vpn.example.test", "", "", "", ""}, // the links have this name
+	} {
+		s, out := newSetupTest(t, test.answers)
+		s.host, s.domain = test.host, test.flag
+		if err := s.chooseDomain(); err != nil || s.domain != test.want || !strings.Contains(out.String(), test.says) || test.says == "" && out.Len() > 0 {
+			t.Errorf("%+v: domain %q, %v\n%s", test, s.domain, err, out)
+		}
+	}
+	s, _ := newSetupTest(t, "x")
+	s.answers = bufio.NewReader(strings.NewReader(""))
+	if err := s.chooseDomain(); err == nil {
+		t.Error("went on after the terminal was closed")
 	}
 }

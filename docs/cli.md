@@ -229,10 +229,11 @@ The TLS profile, Hysteria2 and subscriptions from a server need a certificate fo
 
 ```bash
 ./xraykeeper server delivery <server> --enable
+./xraykeeper server certificate <server>
 ./xraykeeper deploy <server>
 ```
 
-The server needs the [TLS profile](transports.md#tls-profile) and a domain. `./xraykeeper doctor <server>` then also checks that delivery answers over HTTPS. See [client subscriptions](subscriptions.md).
+The server needs a domain, and REALITY or the [TLS profile](transports.md#tls-profile). REALITY and all links stay as they are. `./xraykeeper doctor <server>` then also checks that delivery answers over HTTPS. See [client subscriptions](subscriptions.md).
 
 Tell all users whom to ask and what is planned:
 

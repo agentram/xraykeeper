@@ -16,6 +16,14 @@ Monitoring without Prometheus:
 - `setup` turns the monitoring on for a new server. On a present server nothing changes until `monitor on` (#208).
 - A server has either this monitoring or the one with Prometheus and Grafana, not both (#208).
 
+Subscriptions from one server:
+
+- A server with REALITY delivers subscriptions too. It needs a domain and a certificate; no second server and no other
+  profile. The keys, the port and all links stay the same, and only a visitor who asks for the domain sees the page of
+  the server. The VPN goes on when the web page is down (#196).
+- `setup` offers a domain. Without one it says that a blocked or new address means new links for everybody (#196).
+- The first guide says what to choose when you want subscriptions later (#196).
+
 Ansible:
 
 - The playbooks are gone; `server init` and `server protect` prepare a server. Nothing changes on servers that were
