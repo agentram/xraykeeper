@@ -118,7 +118,10 @@ func (s *Store) UpdateServer(ctx context.Context, srv *model.Server) error {
 	if err := s.encryptDeploySettings(ctx, srv.ID); err != nil {
 		return err
 	}
-	return s.encryptMonitorSettings(ctx, srv.ID)
+	if err := s.encryptMonitorSettings(ctx, srv.ID); err != nil {
+		return err
+	}
+	return s.encryptSubscriptionTokens(ctx)
 }
 
 // SetServerLastDeploy stamps a server's last successful deploy time.

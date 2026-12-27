@@ -11,8 +11,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"os/exec"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -418,11 +416,7 @@ func (f *fleet) issue(args ...string) (commandResult, int) {
 }
 
 func TestIssueKeepsTheAddress(t *testing.T) {
-	if os.Getenv(testEncrypted) == "" {
-		t.Skip("runs with a secret key in TestSubscriptionAddressesInAnEncryptedWorkspace")
-	}
-	t.Setenv("XRAYKEEPER_SECRET_KEY", strings.Repeat("k", 32))
-	f := newFleet(t)
+	f := newFleet(t) // there is no secret key, as in most workspaces
 	origin := f.withDelivery()
 	code, _ := f.issue("--format", "code")
 	set := setUpPhone(t, origin, code.Content)
@@ -437,14 +431,6 @@ func TestIssueKeepsTheAddress(t *testing.T) {
 	}
 	if links, status := set.update(); status != http.StatusOK || !strings.Contains(links, aliceUUID) {
 		t.Fatalf("the phone lost its updates: %d", status)
-	}
-	raw, err := os.ReadFile(filepath.Join(f.dir, "xraykeeper.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	token := first.Content[strings.LastIndex(first.Content, "/")+1:]
-	if strings.Contains(string(raw), token) {
-		t.Fatal("the address is saved as plain text")
 	}
 
 	// A new address asks, and says what ends.
@@ -469,13 +455,24 @@ func TestIssueKeepsTheAddress(t *testing.T) {
 }
 
 func TestAnUnsavedAddressIsNotReplacedSilently(t *testing.T) {
-	f := newFleet(t) // there is no secret key
+	f := newFleet(t)
 	origin := f.withDelivery()
 	first, _ := f.issue("--format", "link")
 	path := strings.TrimPrefix(first.Content, subOrigin)
+	// Another computer made this address, so what is saved here does not fit.
+	st := f.open()
+	id, _, _ := strings.Cut(strings.TrimPrefix(path, "/sub/"), "/")
+	if err := st.SaveSubscriptionToken(t.Context(), id, strings.Repeat("A", 43)); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
 	refused, status := f.issue("--format", "link")
 	if status != exitConflict || refused.Error.Code != linkNotSaved || !strings.Contains(refused.Error.Message, "--present-address") {
 		t.Fatalf("%d %+v", status, refused.Error)
+	}
+	// Desk gets the code with the plan, before a job.
+	if _, err := f.plan(issueSubscription, map[string]string{"username": "alice", "format": "link", "base-url": subOrigin}); errtext.Code(err) != linkNotSaved {
+		t.Fatal(err)
 	}
 	if _, status := f.issue("--format", "link", "--present-address", first.Content+"x"); status == 0 {
 		t.Fatal("a wrong address was taken")
@@ -487,17 +484,12 @@ func TestAnUnsavedAddressIsNotReplacedSilently(t *testing.T) {
 	if _, status := fetchLinks(t, origin+path); status != http.StatusOK {
 		t.Fatalf("the address ended: %d", status)
 	}
-	// Desk gets the code with the plan, before a job.
-	if _, err := f.plan(issueSubscription, map[string]string{"username": "alice", "format": "link", "base-url": subOrigin}); errtext.Code(err) != linkNotSaved {
-		t.Fatal(err)
+	if again, _ := f.issue("--format", "link"); again.Content != first.Content {
+		t.Fatalf("the address that the person has was not saved: %+v", again)
 	}
 }
 
 func TestNewLinkOfASubscription(t *testing.T) {
-	if os.Getenv(testEncrypted) == "" {
-		t.Skip("runs with a secret key in TestSubscriptionAddressesInAnEncryptedWorkspace")
-	}
-	t.Setenv("XRAYKEEPER_SECRET_KEY", strings.Repeat("k", 32))
 	f := newFleet(t)
 	origin := f.withDelivery()
 	code, _ := f.issue("--format", "code")
@@ -593,14 +585,6 @@ func TestSubscriptionFollowsAfterACrash(t *testing.T) {
 	}
 	if links, _ := fetchLinks(t, origin+strings.TrimPrefix(fresh.Content, subOrigin)); strings.Count(links, uuid) != 2 {
 		t.Fatal(links)
-	}
-}
-
-func TestSubscriptionAddressesInAnEncryptedWorkspace(t *testing.T) {
-	cmd := exec.Command(os.Args[0], "-test.v", "-test.run", "^(TestIssueKeepsTheAddress|TestNewLinkOfASubscription)$")
-	cmd.Env = append(os.Environ(), testEncrypted+"=1")
-	if out, err := cmd.CombinedOutput(); err != nil || strings.Count(string(out), "\n--- PASS: Test") != 2 {
-		t.Errorf("%v\n%s", err, out)
 	}
 }
 

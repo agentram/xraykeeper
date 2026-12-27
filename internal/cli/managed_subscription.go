@@ -792,8 +792,7 @@ func (a *App) issueManagedSubscription(username, uuid, origin, format string, cr
 		a.sharedContent = link
 	}
 	if present != "" {
-		// Without a secret key nothing is kept, and the next time the operator chooses another way.
-		if _, err := a.store.SaveSubscriptionToken(a.ctx, id, present); err != nil {
+		if err := a.store.SaveSubscriptionToken(a.ctx, id, present); err != nil {
 			a.log().Warn("the address of the subscription was not saved", "error", err)
 		}
 	}

@@ -4,15 +4,19 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"xraykeeper/internal/backup"
+	"xraykeeper/internal/deploy"
 	"xraykeeper/internal/doctor"
 	"xraykeeper/internal/model"
 	"xraykeeper/internal/operations"
 	"xraykeeper/internal/store/local"
+	"xraykeeper/internal/subscription"
 )
 
 // An old ID must not work any more. A server that was down when the ID ended still has it, and so has a
@@ -216,4 +220,70 @@ func (a *App) takeServerIDs(srv model.Server) ([]string, error) {
 	}
 	defer func() { a.beforeUserSave = nil }()
 	return change.names(), a.saveUserChanges(plan.changes)
+}
+
+// deliveredAddressesScript prints the ID, the token hash and "disabled" of each subscription on a server.
+// The files are written with one field in a line.
+func deliveredAddressesScript() string {
+	return fmt.Sprintf(`set -e
+d=%s/bundles
+sudo test -d "$d" || exit 0
+sudo find "$d" -mindepth 1 -maxdepth 1 -type f -name '*.json' -exec sh -c 'for f; do
+  printf "%%s %%s %%s\n" "$(basename "$f" .json)" "$(sed -n "s/^  \"token_hash\": \"\([0-9a-f]*\)\",*$/\1/p" "$f")" "$(sed -n "s/^  \"disabled\": true,*$/disabled/p" "$f")"
+done' sh {} +`, deploy.RemoteDeliveryDir)
+}
+
+// deliveredAddresses returns the token hash of each subscription that a server delivers, by its ID. One
+// that is disabled there has an empty hash. A server that does not deliver subscriptions has none, or old ones.
+func (a *App) deliveredAddresses(srv model.Server) (map[string]string, error) {
+	if on, err := a.store.SubscriptionDelivery(a.ctx, srv.ID); err != nil || !on {
+		return nil, err
+	}
+	res, err := a.execRemote(a.newReader(), sshFromServer(srv), deliveryPushTimeout, deliveredAddressesScript())
+	if err != nil {
+		return nil, err
+	}
+	addresses := map[string]string{}
+	for _, line := range strings.Split(res.Stdout, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 || !deliveryBundleName.MatchString(fields[0]+".json") {
+			continue
+		}
+		addresses[fields[0]] = ""
+		if len(fields) == 2 && deliveryClaimValue.MatchString(fields[1]) {
+			addresses[fields[0]] = fields[1]
+		}
+	}
+	return addresses, nil
+}
+
+// takeAddresses gives the subscriptions of this workspace the addresses that a server delivers. A
+// subscription that the server does not have ended there. It returns whose address ended here.
+func (a *App) takeAddresses(addresses map[string]string) ([]string, error) {
+	if len(addresses) == 0 {
+		return nil, nil // the server delivers nothing, so it knows nothing about the addresses
+	}
+	store, err := subscription.Open(a.managedBundleDir())
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer store.Close()
+	bundles, err := store.All()
+	if err != nil {
+		return nil, err
+	}
+	var ended []string
+	for _, b := range bundles {
+		changed, err := store.TakeAddress(b.ID, addresses[b.ID])
+		if err != nil {
+			return ended, err
+		}
+		if changed && !slices.Contains(ended, b.Owner) {
+			ended = append(ended, b.Owner)
+		}
+	}
+	return ended, nil
 }

@@ -106,6 +106,25 @@ func (s *Store) move(id, owner, oldUUID, newUUID string, newAddress bool) error 
 	return s.write(b)
 }
 
+// TakeAddress gives a subscription the token hash that its address has on a delivery server. Without a
+// hash the address ended there, and it ends here too. It reports whether something changed.
+func (s *Store) TakeAddress(id, hash string) (bool, error) {
+	if hash == "" {
+		hash = noAddress
+	}
+	unlock, err := s.lock(id)
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
+	b, err := s.Read(id)
+	if err != nil || b.Disabled || b.TokenHash == hash {
+		return false, err
+	}
+	b.TokenHash = hash
+	return true, s.write(b)
+}
+
 // Devices counts the phones that get their updates with a setup code of this subscription, and the codes
 // that can still be used.
 func (s *Invites) Devices(bundle Bundle, now time.Time) (phones, codes int, err error) {

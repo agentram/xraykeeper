@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 	"time"
 
 	"xraykeeper/internal/util"
@@ -56,19 +57,48 @@ func (s *Store) DeleteSubscriptionMove(ctx context.Context, id int64) error {
 	return err
 }
 
-// SaveSubscriptionToken keeps the secret part of the address of a subscription, encrypted. Without a
-// secret key it keeps nothing, and reports false.
-func (s *Store) SaveSubscriptionToken(ctx context.Context, id, token string) (bool, error) {
-	if _, configured, err := loadSecretKey(); err != nil || !configured {
-		return false, err
-	}
+// SaveSubscriptionToken keeps the secret part of the address of a subscription. A secret key encrypts it,
+// as the keys of the servers.
+func (s *Store) SaveSubscriptionToken(ctx context.Context, id, token string) error {
 	sealed, err := encryptSensitiveField(token)
 	if err != nil {
-		return false, err
+		return err
 	}
 	_, err = s.db.ExecContext(ctx, `INSERT OR REPLACE INTO subscription_addresses (subscription_id, token, created_at) VALUES (?, ?, ?)`,
 		id, sealed, util.NowUTC().Format(time.RFC3339))
-	return err == nil, err
+	return err
+}
+
+// encryptSubscriptionTokens encrypts addresses that were saved before the workspace had a secret key.
+func (s *Store) encryptSubscriptionTokens(ctx context.Context) error {
+	rows, err := s.db.QueryContext(ctx, `SELECT subscription_id, token FROM subscription_addresses`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	plain := map[string]string{}
+	for rows.Next() {
+		var id, token string
+		if err := rows.Scan(&id, &token); err != nil {
+			return err
+		}
+		if !strings.HasPrefix(token, encryptedFieldPrefix) {
+			plain[id] = token
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for id, token := range plain {
+		sealed, err := encryptSensitiveField(token)
+		if err != nil || sealed == token {
+			return err
+		}
+		if _, err := s.db.ExecContext(ctx, `UPDATE subscription_addresses SET token=? WHERE subscription_id=? AND token=?`, sealed, id, token); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // SubscriptionToken returns the saved secret part of an address, or an empty text. A value that the

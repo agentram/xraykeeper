@@ -264,8 +264,8 @@ check this, so update the command line and XrayKeeper Desk together.
 
 ### Encrypt the server keys
 
-By default the private keys of the servers and their settings are plain text in `xraykeeper.db`, and XrayKeeper prints a warning
-when it saves them. Set a secret key to encrypt them:
+By default the private keys of the servers, their settings and the addresses of the subscriptions are plain text in
+`xraykeeper.db`, and XrayKeeper prints a warning when it saves them. Set a secret key to encrypt them:
 
 ```bash
 (umask 077; openssl rand -hex 32 > ~/.xraykeeper/secret.key)
@@ -275,11 +275,11 @@ The variable `XRAYKEEPER_SECRET_KEY` with such a value works too and goes before
 not see the variables of your terminal, so use the file if you use both. XrayKeeper reads the file from
 `~/.xraykeeper` also with another `--data-dir`.
 
-- The key encrypts the REALITY private key, both VLESS Encryption values and the settings of each server. A saved
-  server and its settings are encrypted when a command such as `server set-xray-version` or
+- The key encrypts the REALITY private key, both VLESS Encryption values and the settings of each server, and the
+  addresses of the subscriptions. What was saved before is encrypted when a command such as `server set-xray-version` or
   `server set-settings` saves them again.
   Older backups keep the plain text.
-- The key does not encrypt user IDs, server addresses, subscriptions or anything on the servers. Use
+- The key does not encrypt user IDs, server addresses, the files of the subscriptions or anything on the servers. Use
   the disk encryption of your system for these.
 - A backup of the workspace includes `secret.key` if the file is there. It does not include
   `XRAYKEEPER_SECRET_KEY`. A [copy of the workspace](workspace-copy.md) includes the key in both cases.

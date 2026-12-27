@@ -30,10 +30,10 @@ Links that got into other hands:
   codes lose their updates, and prints a text for the person in English, Russian or Chinese (#192).
 - `user subscription issue --format link` shows the present address again. Before, it made another address every time,
   and phones that were set up with a code got no more updates. `--new-address` makes one and asks first (#192).
-- The workspace keeps the address of a subscription encrypted. Without a secret key, and for addresses of earlier
-  versions, `--format link` ends with `LINK_NOT_SAVED` and names the ways to go on (#192).
-- `server take-over` takes the present IDs of people from the server, so an older copy of a workspace does not bring an
-  old link back. `doctor` finds IDs that came back with an image of the disk (#192).
+- The workspace keeps the address of a subscription like the server keys: encrypted when there is a secret key. For an
+  address of an earlier version `--format link` ends with `LINK_NOT_SAVED` and names the ways to go on (#192).
+- `server take-over` takes the present IDs of people and the present addresses of their subscriptions from the server, so
+  an older copy of a workspace does not bring an old link or address back. `doctor` finds IDs that came back with an image of the disk (#192).
 - `user list` shows from how many networks each person connected in the last 24 hours, and marks more than 10 (#192).
 
 ## 2.5.0
