@@ -24,6 +24,14 @@ Subscriptions from one server:
 - `setup` offers a domain. Without one it says that a blocked or new address means new links for everybody (#196).
 - The first guide says what to choose when you want subscriptions later (#196).
 
+Logs:
+
+- `xraykeeper logs` shows the lines of all servers and services in one list, sorted by time, with `--service`, `--since`,
+  `--errors` and `--follow`. Addresses, IDs and names of people are hidden (#211).
+- A deploy and a return to a backup no longer lose the logs from before: a server keeps the last lines of each service
+  for 7 days, and `logs --since` finds them (#211).
+- `server logs --service` takes the web page and the subscription delivery too (#211).
+
 Ansible:
 
 - The playbooks are gone; `server init` and `server protect` prepare a server. Nothing changes on servers that were
