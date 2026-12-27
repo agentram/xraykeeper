@@ -104,8 +104,9 @@ services:
         max-size: "10m"
         max-file: "5"
     networks:
-      - xraykeeper-net
-      - xraykeeper-api
+      xraykeeper-net:
+      xraykeeper-api:
+        ipv4_address: 192.0.2.3
 
 volumes:
   xraykeeper-agent-data:
@@ -127,3 +128,6 @@ networks:
     ipam:
       config:
         - subnet: 192.0.2.0/29
+          # After a restart Docker starts containers in any order. The fixed addresses are outside this range,
+          # so no other container can take the one of Xray, which would then not start.
+          ip_range: 192.0.2.4/30

@@ -387,7 +387,7 @@ func renderFixtureCompose(t *testing.T, app *App, srv model.Server) string {
 	for now, before := range map[string]string{
 		`"--xray-api", "192.0.2.2:10085"`: `"--xray-api", "xray:10085"`,
 		"    networks:\n      xraykeeper-net:\n      xraykeeper-api:\n        ipv4_address: 192.0.2.2\n": "    networks:\n      - xraykeeper-net\n",
-		"    networks:\n      - xraykeeper-net\n      - xraykeeper-api\n":                                "    networks:\n      - xraykeeper-net\n",
+		"    networks:\n      xraykeeper-net:\n      xraykeeper-api:\n        ipv4_address: 192.0.2.3\n": "    networks:\n      - xraykeeper-net\n",
 		"      # XRAYKEEPER_XRAY_PROFILE_PORTS\n    volumes:\n":                                          "      # XRAYKEEPER_XRAY_PROFILE_PORTS\n    expose:\n      - \"10085\"\n    volumes:\n",
 		`"--cert-file", "/etc/xraykeeper-certs/fullchain.pem"`:                                           `"--cert-file", "${XRAYKEEPER_AGENT_CERT_FILE:-}"`,
 		"${XRAYKEEPER_TLS_SELFSNI_CERT_DIR:-/opt/xraykeeper/certs}:/etc/xraykeeper-certs:ro\n":           "${XRAYKEEPER_CERT_FULLCHAIN_PATH:-/dev/null}:${XRAYKEEPER_AGENT_CERT_FILE:-/tmp/xraykeeper-agent-cert.pem}:ro\n",
