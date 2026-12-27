@@ -422,7 +422,7 @@ func (a *App) monitorOnServers(servers []model.Server, options botOptions, plain
 
 // wantsButtons offers the buttons once: when the bot is new, or the monitoring of a server is.
 func (a *App) wantsButtons(servers []model.Server, first map[int64]bool, connected bool) bool {
-	if !canAsk() {
+	if a.internal || !canAsk() {
 		return false
 	}
 	asked := false
