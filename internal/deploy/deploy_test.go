@@ -41,72 +41,6 @@ func TestRootComposeMirrorsEmbeddedTemplates(t *testing.T) {
 	}
 }
 
-func TestAnsibleCamouflageCertsReadableByXrayRuntimeGroup(t *testing.T) {
-	t.Parallel()
-
-	taskRaw, err := os.ReadFile("../../ansible/roles/security/tasks/camouflage.yml")
-	if err != nil {
-		t.Fatalf("read camouflage tasks: %v", err)
-	}
-	task := string(taskRaw)
-	for _, want := range []string{
-		"name: Ensure self-SNI certificate directory exists",
-		"group: \"65532\"",
-		"mode: \"0750\"",
-	} {
-		if !strings.Contains(task, want) {
-			t.Fatalf("camouflage cert directory task missing %q:\n%s", want, task)
-		}
-	}
-
-	hookRaw, err := os.ReadFile("../../ansible/roles/security/templates/xraykeeper-camouflage-cert-deploy.sh.j2")
-	if err != nil {
-		t.Fatalf("read camouflage cert deploy hook: %v", err)
-	}
-	hook := string(hookRaw)
-	for _, want := range []string{
-		`install -d -m 0750 -o root -g 65532 "$cert_dir"`,
-		`install -m 0644 -o root -g 65532 "$live_dir/fullchain.pem" "$cert_dir/fullchain.pem"`,
-		`install -m 0640 -o root -g 65532 "$live_dir/privkey.pem" "$cert_dir/privkey.pem"`,
-	} {
-		if !strings.Contains(hook, want) {
-			t.Fatalf("camouflage cert hook missing %q:\n%s", want, hook)
-		}
-	}
-}
-
-func TestAnsibleNeverLocksOutOrOverwritesAServer(t *testing.T) {
-	t.Parallel()
-
-	read := func(path string) string {
-		t.Helper()
-		raw, err := os.ReadFile("../../ansible/roles/" + path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(raw)
-	}
-	security := read("security/tasks/main.yml")
-	if first, _, _ := strings.Cut(security, "\n\n"); !strings.Contains(first, "ansible.builtin.include_tasks: ssh-port.yml") {
-		t.Fatalf("the security role must check the SSH port before anything else, first task:\n%s", first)
-	}
-	guard := read("security/tasks/ssh-port.yml")
-	for _, want := range []string{"sshd -T", "check_mode: false", "ansible.builtin.assert", "difference(['22'])"} {
-		if !strings.Contains(guard, want) {
-			t.Fatalf("SSH port check misses %q", want)
-		}
-	}
-	for _, task := range strings.Split(read("xraykeeper_host/tasks/main.yml"), "\n- name: ") {
-		writes := false
-		for _, dest := range []string{`dest: "{{ xraykeeper_deploy_root }}/.env"`, `dest: "{{ xraykeeper_xray_config_path }}"`, `dest: "{{ xraykeeper_deploy_root }}/"`} {
-			writes = writes || strings.Contains(task, dest)
-		}
-		if writes && !strings.Contains(task, "\n    force: false\n") {
-			t.Fatalf("task can overwrite a working server:\n%s", task)
-		}
-	}
-}
-
 type fakeRunner struct {
 	execCmds []string
 	uploads  []string
@@ -896,7 +830,7 @@ func TestDeployRemoteCommandSequence(t *testing.T) {
 		t.Fatalf("second command should validate staged bundle, got %q", r.execCmds[1])
 	}
 	if !strings.Contains(r.execCmds[2], "missing TLS self-SNI certificate files") ||
-		!strings.Contains(r.execCmds[2], "xraykeeper_camouflage_enabled=true") {
+		!strings.Contains(r.execCmds[2], "xraykeeper server certificate <server>") {
 		t.Fatalf("third command should preflight TLS self-SNI certificate files with a clear hint, got %q", r.execCmds[2])
 	}
 	if pull := r.execCmds[3]; !strings.Contains(pull, "cd /opt/xraykeeper/.incoming") || !strings.Contains(pull, "config --images") ||
@@ -1007,7 +941,7 @@ func TestDeployRemoteReturnsTLSSelfSNIPreflightHint(t *testing.T) {
 
 	r := &failingRunner{
 		failOn: "missing TLS self-SNI certificate files",
-		err:    errors.New("missing TLS self-SNI certificate files in /opt/xraykeeper/certs; run the Ansible security playbook with xraykeeper_camouflage_enabled=true before deploying vless-tcp-tls-selfsni-web"),
+		err:    errors.New("missing TLS self-SNI certificate files in /opt/xraykeeper/certs; run 'xraykeeper server certificate <server>' before deploying vless-tcp-tls-selfsni-web"),
 	}
 	err := DeployRemote(context.Background(), r, ssh.Config{Host: "example-host"})
 	if err == nil {
@@ -1015,7 +949,7 @@ func TestDeployRemoteReturnsTLSSelfSNIPreflightHint(t *testing.T) {
 	}
 	for _, want := range []string{
 		"validate TLS self-SNI prerequisites",
-		"xraykeeper_camouflage_enabled=true",
+		"xraykeeper server certificate <server>",
 	} {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("expected TLS self-SNI preflight hint %q, got %v", want, err)

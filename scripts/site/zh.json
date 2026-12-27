@@ -230,7 +230,7 @@
   "Run": "运行",
   "Pick a command below or type one. Type help for the list.": "从下方选择命令，或自己输入。输入 help 查看列表。",
   "Protect the server": "保护服务器",
-  "Host setup with Ansible": "用 Ansible 配置主机",
+  "Servers prepared with Ansible": "用 Ansible 配置过的服务器",
   "Command guide": "命令指南",
   "Copy of the workspace": "工作区副本",
   "Upgrades, backup and recovery": "升级、备份与恢复",

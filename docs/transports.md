@@ -206,7 +206,7 @@ curl --fail --show-error https://<domain>/
 - If another program puts its own certificate in place, XrayKeeper leaves it alone from then on, and `doctor` says so.
 - `--directory <url>` uses another ACME authority, and `--directory-ca <file>` adds its root certificate if it is private.
 
-A certificate that came from Ansible stays as it is, and certbot renews it as before. To let XrayKeeper take over, delete the renewal of certbot and replace the certificate. The old files stay next to the new ones with the ending `.previous`:
+A certificate of certbot, for example from the [playbooks of earlier versions](ansible.md), stays as it is, and certbot renews it as before. To let XrayKeeper take over, delete the renewal of certbot and replace the certificate. The old files stay next to the new ones with the ending `.previous`:
 
 ```bash
 ssh <ssh-user>@<server-ip> sudo certbot delete --cert-name <domain>
@@ -214,32 +214,9 @@ ssh <ssh-user>@<server-ip> sudo certbot delete --cert-name <domain>
 ./xraykeeper deploy <server>
 ```
 
-Then remove `xraykeeper_camouflage_enabled` from the inventory, or the next playbook run brings certbot back.
-
-[Restoring a backup](upgrades.md#rollback-runbook) from before that keeps the new certificate, because it is valid longer. If the certificate from Ansible is the longer one, it comes back; run the takeover again, or let certbot renew it.
+[Restoring a backup](upgrades.md#rollback-runbook) from before that keeps the new certificate, because it is valid longer. If the certificate of certbot is the longer one, it comes back; run the takeover again, or let certbot renew it.
 
 To go back to REALITY, run `server profile switch <server> vless-reality-tcp-vision` and `deploy`. The renewal stops, and the certificate stays on the server until you need it again.
-
-### Certificate with Ansible
-
-The Ansible security role can prepare the certificate, the firewall and the web page instead. Port 80 must be free for certbot. For a proxy, keep the host in the inventory's `proxy_servers` group and put these settings in its private host vars:
-
-```yaml
-# ansible/inventories/production/host_vars/<server-hostname>.yml
-xraykeeper_camouflage_enabled: true
-xraykeeper_camouflage_domain: vpn-a.example.net
-xraykeeper_camouflage_cert_email: ops@example.net
-```
-
-```bash
-cd ansible
-ANSIBLE_CONFIG=ansible.cfg ansible-playbook -i inventories/production/hosts.yml playbooks/security.yml --limit <server-hostname>
-cd ..
-```
-
-Then switch the profile and deploy as above. `server init` preserves the certificate directory's `root:65532` ownership.
-If an earlier init reset it, rerun the security playbook to restore the
-`0750` directory and `0640` private key, then retry `server init` or `deploy`.
 
 ### Links for one profile
 

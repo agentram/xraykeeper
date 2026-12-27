@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on Keep a Changelog and this repository uses plain semantic versions without a `v` prefix.
 
+## 2.6.0
+
+Ansible:
+
+- The playbooks are gone; `server init` and `server protect` prepare a server. Nothing changes on servers that were
+  prepared with them. A new page says what stays there, what to change, and where the last playbooks are (#205).
+
 ## 2.5.0
 
 The Ansible playbooks **go away in 2.6.0**. What they set on a server stays and keeps working. A new server does not

@@ -119,7 +119,7 @@ func TestIssueKeepsCertificateOfOthers(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, name := range []string{ChainFile, KeyFile} {
-		if err := os.WriteFile(issuer.path(name), []byte("from Ansible: "+name), 0o640); err != nil {
+		if err := os.WriteFile(issuer.path(name), []byte("from certbot: "+name), 0o640); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -128,7 +128,7 @@ func TestIssueKeepsCertificateOfOthers(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 	issuer.renewOnce(context.Background(), slog.New(slog.NewTextHandler(io.Discard, nil)))
-	if read(t, issuer, ChainFile) != "from Ansible: "+ChainFile || read(t, issuer, KeyFile) != "from Ansible: "+KeyFile {
+	if read(t, issuer, ChainFile) != "from certbot: "+ChainFile || read(t, issuer, KeyFile) != "from certbot: "+KeyFile {
 		t.Fatal("the certificate of another tool changed")
 	}
 	if accounts, _, _ := authority.counts(); accounts != 0 {
@@ -140,12 +140,12 @@ func TestIssueKeepsCertificateOfOthers(t *testing.T) {
 	if _, err := issuer.Issue(context.Background(), request); code(err) != CodePortClosed {
 		t.Fatalf("got %v", err)
 	}
-	if read(t, issuer, ChainFile) != "from Ansible: "+ChainFile {
+	if read(t, issuer, ChainFile) != "from certbot: "+ChainFile {
 		t.Fatal("a failed attempt changed the certificate")
 	}
 	authority.problem = ""
 	mustIssue(t, issuer, request)
-	if read(t, issuer, ChainFile+previousSuffix) != "from Ansible: "+ChainFile || read(t, issuer, KeyFile+previousSuffix) != "from Ansible: "+KeyFile {
+	if read(t, issuer, ChainFile+previousSuffix) != "from certbot: "+ChainFile || read(t, issuer, KeyFile+previousSuffix) != "from certbot: "+KeyFile {
 		t.Error("the replaced certificate is not kept")
 	}
 }

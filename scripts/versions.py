@@ -5,8 +5,7 @@ Usage:
   versions.py check [--scan] [--markdown FILE]   compare; --scan needs Docker or Trivy
   versions.py update [NAME...]                   rewrite the pins, all or the named ones
 
-Go modules, GitHub Actions and the Ansible tools are not listed here: Dependabot
-covers them. `check` always exits with 0 when upstream could be read.
+Go modules and GitHub Actions are not listed here: Dependabot covers them. `check` always exits with 0 when upstream could be read.
 """
 
 import argparse
@@ -27,7 +26,6 @@ IMAGES = "internal/defaults/images.go"
 EARLIER = "internal/defaults/earlier_images.go"
 PLATFORMS = {"linux/amd64", "linux/arm64"}
 ENV_FILES = (".env.example", "examples/.env.example")
-INVENTORY = "ansible/inventories/example/group_vars/all.yml"
 CLIENT_TEST = "internal/cli/client_compatibility_integration_test.go"
 RELEASES = "internal/integrations/releases.json"
 SECURITY = ".github/workflows/security.yml"
@@ -55,15 +53,14 @@ SEMVER = r"(\d+)\.(\d+)\.(\d+)"
 COMPONENTS = (
     Component("xray", "public", "github:XTLS/Xray-core", rf"v?{SEMVER}",
               ((IMAGES, 'DefaultXrayVersion       = "{v}"'), (IMAGES, 'defaultXrayDigest        = "{d}"'),
-               *((f, "xray-core:{v}@{d}\n") for f in ENV_FILES),
-               (INVENTORY, 'xraykeeper_xray_version: "{v}"')),
+               *((f, "xray-core:{v}@{d}\n") for f in ENV_FILES)),
               "ghcr.io/xtls/xray-core:{v}", "read the upstream changes; the Go module moves too"),
     Component("haproxy", "public", "registry:docker.io/library/haproxy", r"(3)\.(2)\.(\d+)-alpine3\.(\d+)",
               ((IMAGES, '"haproxy:{v}@{d}"'),), "haproxy:{v}", "3.2 LTS line"),
     Component("nginx", "public", "registry:docker.io/library/nginx", r"(1)\.(30)\.(\d+)-alpine",
               image_places("nginx:{v}"), "nginx:{v}", "1.30 stable line"),
     Component("alpine", "service", "registry:docker.io/library/alpine", r"(3)\.(\d+)\.(\d+)",
-              image_places("alpine:{v}", ((INVENTORY, '"alpine:{v}@{d}"'),)), "alpine:{v}", "agent and Telegram bot"),
+              image_places("alpine:{v}"), "alpine:{v}", "agent and Telegram bot"),
     Component("prometheus", "service", "registry:docker.io/prom/prometheus", rf"v{SEMVER}",
               image_places("prom/prometheus:{v}"), "prom/prometheus:{v}"),
     Component("alertmanager", "service", "registry:docker.io/prom/alertmanager", rf"v{SEMVER}",

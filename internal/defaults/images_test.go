@@ -40,15 +40,6 @@ func TestExampleFilesUseTheDefaultImages(t *testing.T) {
 			}
 		}
 	}
-	raw, err := os.ReadFile("../../ansible/inventories/example/group_vars/all.yml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, line := range []string{`xraykeeper_xray_version: "` + DefaultXrayVersion + `"`, `xraykeeper_agent_image: "` + DefaultAgentImage + `"`} {
-		if !strings.Contains(string(raw), line) {
-			t.Errorf("the example inventory misses %s", line)
-		}
-	}
 }
 
 func TestDefaultImagesHaveNoKnownProblem(t *testing.T) {

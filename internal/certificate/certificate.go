@@ -21,7 +21,7 @@ import (
 const LetsEncrypt = acme.LetsEncryptURL
 
 // Names inside the certificate directory. The first two are what Xray reads, and are the same
-// files that the Ansible role writes.
+// files that the playbooks of earlier versions wrote.
 const (
 	ChainFile = "fullchain.pem"
 	KeyFile   = "privkey.pem"

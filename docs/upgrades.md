@@ -191,7 +191,7 @@ You need Python 3.9+ on your computer (macOS or Linux) and OVPN 1.24 on every se
 
 If the new version does not start, the script starts OVPN on that server again. If your computer goes offline in the middle, run `server <server> --back` and then move the server again; the log is in `/opt/ovpn-backups/before-xraykeeper/log` on the server. To go back later, run `server <server> --back` for each server and then `workspace --back`. This drops the changes made after the move, except traffic and device activations.
 
-A server that is out of use is not moved: put it back into use with OVPN first, or remove it. If you prepare servers with Ansible, rename the variables `ovpn_*` in your inventory to `xraykeeper_*`, and run the new playbooks only after the move.
+A server that is out of use is not moved: put it back into use with OVPN first, or remove it.
 
 The old files in `/opt/ovpn` and the old backups in `/opt/ovpn-backups` stay on the server. XrayKeeper cannot restore those backups. When everything has worked for a few weeks, remove what is left:
 
@@ -291,26 +291,6 @@ Ensure Telegram token secret exists before monitoring restart:
 ssh <ssh-user>@<server-ip> 'test -s /opt/xraykeeper/monitoring/secrets/telegram_bot_token'
 ```
 
-## Host update runbook (Ansible)
-
-For already-deployed hosts, use the maintenance playbook. It applies common packages, Docker daemon defaults, SSH/firewall/fail2ban policy, optional declared cleanup, and runtime file permission hardening without re-rendering the XrayKeeper runtime scaffold.
-
-```bash
-cd ansible
-ANSIBLE_CONFIG=ansible.cfg ansible-playbook -i inventories/example/hosts.yml playbooks/host-maintenance.yml --syntax-check
-ANSIBLE_CONFIG=ansible.cfg ansible-playbook -i inventories/production/hosts.yml playbooks/host-maintenance.yml --limit <host> --check --diff
-ANSIBLE_CONFIG=ansible.cfg ansible-playbook -i inventories/production/hosts.yml playbooks/host-maintenance.yml --limit <host>
-```
-
-Then re-validate runtime:
-
-```bash
-./xraykeeper doctor <server>
-./xraykeeper server status <server>
-```
-
-The maintenance playbook must not reboot the host. If `/var/run/reboot-required` exists, schedule a separate maintenance window.
-
 ## Rollback runbook
 
 `xraykeeper update apply` rolls back by itself. To return a server to an earlier backup by hand, find the
@@ -375,7 +355,7 @@ A workspace in which `vless-xhttp-reality`, `vless-xhttp-tls` or `hysteria2` was
 
 ### Back to 2.1 or earlier
 
-These versions do not renew the certificate of `xraykeeper server certificate`: their `deploy` stops the renewal, and the certificate works until it ends. Return to the newer version before that, or [prepare the certificate with Ansible](transports.md#certificate-with-ansible).
+These versions do not renew the certificate of `xraykeeper server certificate`: their `deploy` stops the renewal, and the certificate works until it ends. Return to the newer version before that.
 
 Also know this before you go back:
 
@@ -399,7 +379,7 @@ Use this when the provider reinstalled the system and the address stayed the sam
    ```
 
    If the second command answers `SSH_ACCESS_FAILED`, check that the server accepts your SSH key. Then remove the old host key with `ssh-keygen -R <address> -f ~/.xraykeeper/known_hosts` and repeat; for a port other than 22 write `'[<address>]:<port>'`.
-2. If you prepared the host with Ansible, run the same playbooks again. The TLS profile and subscription delivery need a certificate, and it was on the server: without Ansible, get a new one with `xraykeeper server certificate <server>`.
+2. [Protect the new server](first-server.md#protect-the-server). The TLS profile and subscription delivery need a certificate, and it was on the old server: get a new one with `xraykeeper server certificate <server>`.
 3. Install XrayKeeper and check the result:
 
    ```bash
@@ -450,7 +430,7 @@ Optional destructive cleanup:
 Safety boundary:
 
 - `xraykeeper server cleanup` removes runtime artifacts only.
-- Host package/policy cleanup remains Ansible-managed.
+- Packages, the firewall and the settings of the logins stay.
 
 ## Breaking telemetry/API rename (quota window)
 
@@ -469,8 +449,8 @@ Quota semantics are rolling 30d. Updated public fields/metrics:
 
 Every version is pinned in the repository. A weekly workflow, `updates.yml`, compares the pins with
 upstream, scans the images and keeps one Issue labelled `version-updates`. It comments only when an
-update fixes a new problem in a component that faces the internet. Go modules, GitHub Actions and
-Ansible tools come as monthly Dependabot pull requests.
+update fixes a new problem in a component that faces the internet. Go modules and GitHub Actions
+come as monthly Dependabot pull requests.
 
 To make an update release, about once a month and not more often than every two weeks:
 

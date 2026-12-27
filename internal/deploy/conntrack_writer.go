@@ -4,7 +4,7 @@ import "strings"
 
 // Node-exporter runs in a container and cannot see the table of tracked connections of the host, so
 // a timer on the host writes it to a file that node-exporter reads. The names and the contents are
-// those of the Ansible role, so a server prepared with it keeps one writer.
+// those of the playbooks that were here until 2.5, so a server prepared with them keeps one writer.
 const (
 	conntrackScript  = "/usr/local/sbin/xraykeeper-conntrack-metrics.sh"
 	conntrackService = "/etc/systemd/system/xraykeeper-conntrack-metrics.service"
