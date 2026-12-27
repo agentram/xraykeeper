@@ -21,10 +21,11 @@ import (
 	"xraykeeper/internal/ssh"
 	"xraykeeper/internal/store/local"
 	"xraykeeper/internal/subscription"
+	"xraykeeper/internal/xraycfg"
 )
 
 // The fixture in testdata/before-groups-2.3.0 is a workspace that 2.3.0 made, and what 2.3.0 gave its
-// servers and people. A workspace without groups must keep giving exactly this.
+// servers and people. A workspace without groups must keep giving this.
 const beforeGroupsDir = "testdata/before-groups-2.3.0"
 
 // beforeGroupsWorkspace puts the state of 2.3.0 into a new folder.
@@ -204,10 +205,30 @@ func TestWorkspaceWithoutGroupsGivesTheSameAsBefore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(got.Bytes(), want) {
-		var before, after any
-		_, _ = json.Unmarshal(want, &before), json.Unmarshal(got.Bytes(), &after)
-		t.Fatalf("a workspace without groups gives something else than with 2.3.0:\n%s", strings.Join(jsonDiffPaths("", before, after), "\n"))
+	var before, after map[string]any
+	if err := errors.Join(json.Unmarshal(want, &before), json.Unmarshal(got.Bytes(), &after)); err != nil {
+		t.Fatal(err)
+	}
+	// 2.4.0 changes three things on purpose: only the agent reaches the API of Xray, and the outbound and
+	// the rules close private addresses.
+	configs := 0
+	for name, value := range after {
+		if !strings.HasPrefix(name, "config of ") {
+			continue
+		}
+		configs++
+		config := value.(map[string]any)
+		api := config["inbounds"].([]any)[0].(map[string]any)
+		if !xraycfg.DropPrivate(config) || api["tag"] != "api" || api["listen"] != deploy.APIAddress {
+			t.Fatalf("%s misses what 2.4.0 changes: %v", name, api)
+		}
+		api["listen"] = "0.0.0.0"
+	}
+	if configs != 5 {
+		t.Fatalf("%d servers have a configuration", configs)
+	}
+	if diff := jsonDiffPaths("", any(before), any(after)); len(diff) > 0 {
+		t.Fatalf("a workspace without groups gives something else than with 2.3.0:\n%s", strings.Join(diff, "\n"))
 	}
 	nowTables, nowNumber := tablesOf(t, dir)
 	if !slices.Equal(tables, nowTables) || number != nowNumber {
