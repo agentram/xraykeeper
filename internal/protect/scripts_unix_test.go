@@ -35,8 +35,8 @@ exec perl -e 'open(my $f, ">&=", 9) or exit 2; flock($f, $ARGV[0]) or exit 1' "$
 "is-active --quiet systemd-journald.service") ;;
 "is-active --quiet systemd-timesyncd") [ -e "$R/clock" ] ;;
 is-active*) exit 1 ;;
-"restart systemd-journald.service") echo "$(cat "$R"/etc/systemd/journald.conf.d/* 2>/dev/null)" >"$R/journald"; fails journald ;;
-"reload docker.service") grep -Eqs '"live-restore": *true' "$R/etc/docker/daemon.json" && echo true >"$R/live" || echo false >"$R/live"; echo reload >>"$R/reloads"; fails docker ;;
+"restart systemd-journald.service") echo "$(cat "$R"/etc/systemd/journald.conf.d/* 2>/dev/null)" >"$R/journald"; if [ -e "$R/cut" ]; then kill "$PPID"; fi; fails journald ;;
+"reload docker.service") for is in true false; do if grep -Eqs "^  \"live-restore\": *$is" "$R/etc/docker/daemon.json"; then echo $is >"$R/live"; fi; done; echo reload >>"$R/reloads"; fails docker ;;
 "show docker.service -p MainPID") echo MainPID=77 ;;
 "show docker.service -p StateChangeTimestamp") echo StateChangeTimestamp=then ;;
 "reload ssh.service") fails reload; sshd -T >"$R/loaded" ;;

@@ -222,7 +222,7 @@ func (s Step) Summed() Step {
 	case count[Planned] > 0:
 		s.State, s.Text = Planned, fmt.Sprintf("%d of %d settings change", count[Planned], all)
 	case count[Kept] > 0:
-		s.State, s.Text = Kept, fmt.Sprintf("%d of %d settings cannot be changed here", count[Kept], all)
+		s.State, s.Text = Kept, fmt.Sprintf("%d of %d settings stay as they are", count[Kept], all)
 		if count[Done] > 0 {
 			s.Text += fmt.Sprintf(", %d changed", count[Done])
 		}
@@ -293,6 +293,9 @@ func (f Facts) conntrackSetting() Setting {
 	case theirSize.value != "" && size < connections:
 		return settingReady(fmt.Sprintf("%d places, because somebody set that in %s; %d would be better, but it stays", size, theirSize.file, connections))
 	}
+	if theirSize.value != "" {
+		return settingReady(fmt.Sprintf("%d places, set in %s", table.Limit, theirSize.file))
+	}
 	return settingReady(fmt.Sprintf("%d places", table.Limit))
 }
 
@@ -337,14 +340,16 @@ func (f Facts) journalSetting() Setting {
 
 func (f Facts) liveRestoreSetting() Setting {
 	s := f.System
+	on := len(s.dockerInfo) > 0 && s.dockerInfo[0] == "true"
 	reload := "Look at the file, load it with `sudo systemctl reload docker`, then run the command again."
 	switch {
 	case !s.docker:
 		return settingReady("Docker is not installed")
-	case len(s.dockerInfo) > 0 && s.dockerInfo[0] == "true":
+	// Docker keeps the setting when its line goes away, and forgets it at its next start.
+	case on && (s.dockerJSON == "true" || len(s.dockerArgs) > 0 || !s.dockerService):
 		return settingReady("containers go on")
 	case !s.dockerService:
-		return settingKept("Docker does not run as docker.service", "")
+		return settingKept("docker.service does not run, so Docker could not be asked", "")
 	case len(s.dockerInfo) != 2 || !s.argsKnown || s.dockerJSON == "":
 		return settingUnknown("Docker did not tell its settings")
 	case s.dockerInfo[1] != "inactive":
@@ -398,6 +403,8 @@ func (f Facts) fail2banSetting(passwords bool) Setting {
 	switch {
 	case !f.SSH.Known:
 		return settingUnknown("the settings of sshd could not be read")
+	case !passwords && f.SSH.PasswordLogin:
+		return settingReady("not needed once logins with a password are off")
 	case !passwords:
 		return settingReady("not needed: nobody can log in with a password")
 	case f.SSH.SlowsGuessing:

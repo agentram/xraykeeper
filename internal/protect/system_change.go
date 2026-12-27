@@ -131,6 +131,7 @@ saved=$(mktemp -d /run/xraykeeper.XXXXXX)
 finish() {
   code=$?
   trap - EXIT
+  trap '' HUP INT TERM PIPE
   if [ "$code" != 0 ]; then
     set +e
     for file in $files; do
@@ -156,7 +157,7 @@ change() {
   done
 }
 trap finish EXIT
-trap 'exit 1' HUP INT TERM
+trap 'exit 1' HUP INT TERM PIPE
 head="# Written by xraykeeper server protect. Delete this file to go back."
 `
 
@@ -203,14 +204,14 @@ for new in "$size" "$their_size"; do
   if [ "$new" != 0 ]; then
     old_max=$was_max
     echo "$new" >"$max"
-    [ "$(cat "$max")" = "$new" ]
+    if [ "$(cat "$max")" != "$new" ]; then echo "the kernel did not take $new places" >&2; exit 1; fi
   fi
 done
 for new in "$time" "$their_time"; do
   if [ "$new" != 0 ]; then
     old_silent=$was_silent
     echo "$new" >"$silent"
-    [ "$(cat "$silent")" = "$new" ]
+    if [ "$(cat "$silent")" != "$new" ]; then echo "the kernel did not take $new seconds" >&2; exit 1; fi
   fi
 done`, c.size, c.time, c.theirSize, c.theirTime, c.keepSize, c.keepTime, c.module,
 		conntrackFile, modulesFile, silentDefault, sizeKey, connections, timeKey, silentTime)
@@ -223,19 +224,33 @@ change ` + panicFile + `
 printf '%s\n' "$head" "` + panicKey + ` = ` + strconv.Itoa(restartAfter) + `" >` + panicFile + `
 old=$(cat "$now")
 echo ` + strconv.Itoa(restartAfter) + ` >"$now"
-[ "$(cat "$now")" = ` + strconv.Itoa(restartAfter) + ` ]`
+if [ "$(cat "$now")" != ` + strconv.Itoa(restartAfter) + ` ]; then echo "the kernel did not take the value" >&2; exit 1; fi`
 
 // journald deletes what is above the limit when it starts.
 const journalScript = settingScript + `back() { systemctl restart systemd-journald.service; }
 change ` + journalFile + `
 printf '%s\n' "$head" "[Journal]" "SystemMaxUse=200M" >` + journalFile + `
 systemctl restart systemd-journald.service
-systemctl is-active --quiet systemd-journald.service`
+if ! systemctl is-active --quiet systemd-journald.service; then echo "the journal did not start again" >&2; exit 1; fi`
 
 // liveRestoreScript adds one line to daemon.json and leaves every other byte. Docker reads the file with a reload,
 // which touches no container, and has to say itself that the setting is on.
 var liveRestoreScript = settingScript + `moved=""
-back() { if [ -n "$moved" ]; then systemctl reload docker.service; fi; }
+is_on() { [ "$(docker info --format '{{.LiveRestoreEnabled}}' 2>/dev/null)" = true ]; }
+# A reload changes only what the file names, so a file without the line leaves the setting on. A file that turns
+# it off does the rest, and then the old one comes back.
+back() {
+  if [ -z "$moved" ]; then return; fi
+  if [ -e "$f" ]; then cp -p "$f" "$saved/old"; fi
+  sed 's/"live-restore": true/"live-restore": false/' "$saved/on" >"$f"
+  systemctl reload docker.service
+  for try in 1 2 3 4 5; do
+    sleep 1 # Docker reads the file only after the reload returned
+    if ! is_on; then break; fi
+  done
+  if [ -e "$saved/old" ]; then cat "$saved/old" >"$f"; else rm -f "$f"; fi
+  systemctl reload docker.service
+}
 mkdir -p /etc/docker
 f=` + dockerFile + `
 if [ -L "$f" ]; then f=$(readlink -f "$f"); fi
@@ -259,18 +274,19 @@ if [ -e "$f" ]; then
 else
   printf '{\n  "live-restore": true\n}\n' >"$f.new"
 fi
-[ "$(settings "$f.new")" = true ]
+if [ "$(settings "$f.new")" != true ]; then echo "` + dockerFile + ` could not be changed" >&2; exit 1; fi
 if dockerd --help 2>/dev/null | grep -q -e --validate && ! dockerd --validate --config-file="$f.new" >/dev/null 2>&1; then
   echo "Docker does not accept ` + dockerFile + `; look at it with: dockerd --validate" >&2
   exit 1
 fi
+cp "$f.new" "$saved/on"
 moved=1
 mv -f "$f.new" "$f"
 systemctl reload docker.service
 tries=10
-until [ "$(docker info --format '{{.LiveRestoreEnabled}}' 2>/dev/null)" = true ]; do
+until is_on; do
   tries=$((tries - 1))
-  if [ "$tries" -le 0 ]; then echo "Docker did not take live-restore" >&2; exit 1; fi
+  if [ "$tries" -le 0 ]; then echo "Docker did not take live-restore; journalctl -u docker says why" >&2; exit 1; fi
   sleep 1
 done`
 
@@ -295,7 +311,8 @@ done`
 }
 
 // jailScript lets fail2ban watch SSH and never block the operator. The package starts by itself, so the file with
-// the address is there before. The limits are the ones of fail2ban.
+// the address is there before. The limits are the ones of fail2ban. It blocks with iptables, which Docker needs, too:
+// Ubuntu 24.04 sets nftables and does not install it, and then an address counts as blocked and is not.
 func jailScript(f Facts, install bool) string {
 	operator := f.Operator.String()
 	script := settingScript + aptGet + "f=" + jailFile + "\noperator=" + operator + "\n"
@@ -312,12 +329,12 @@ fail2ban-client reload >/dev/null
 			ports[i] = strconv.Itoa(port)
 		}
 		slices.Sort(ports)
-		script += `back() { apt_get purge -y fail2ban >&2; }
+		script += `back() { apt_get purge -y fail2ban >/dev/null 2>&1; }
 change "$f"
-printf '%s\n' "$head" "# The addresses in ignoreip are never blocked." "[sshd]" "enabled = true" "port = ` + strings.Join(ports, ",") + `" "backend = systemd" "ignoreip = 127.0.0.1/8 ::1 $operator" >"$f"
+printf '%s\n' "$head" "# The addresses in ignoreip are never blocked." "[sshd]" "enabled = true" "port = ` + strings.Join(ports, ",") + `" "backend = systemd" "banaction = iptables-multiport" "ignoreip = 127.0.0.1/8 ::1 $operator" >"$f"
 apt_get update
-apt_get install -y --no-remove fail2ban python3-systemd
-systemctl enable --now fail2ban.service
+apt_get install -y --no-remove fail2ban python3-systemd iptables
+systemctl enable --quiet --now fail2ban.service
 `
 	}
 	return script + `tries=10

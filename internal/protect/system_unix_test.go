@@ -97,7 +97,7 @@ func TestSettingScripts(t *testing.T) {
 		"Docker with settings of others":    {map[string]string{dockerFile: "\n {\t\"proxies\": {\"live-restore\": false, \"x\": \"{é\\\"}\"},\r\n  \"log-driver\": \"json-file\"}"}, SettingLiveRestore, map[string]string{"docker": "1\n"}, map[string]string{dockerFile: "\n {\n  \"live-restore\": true,\t\"proxies\": {\"live-restore\": false, \"x\": \"{é\\\"}\"},\r\n  \"log-driver\": \"json-file\"}"}},
 		"clock":                             {nil, SettingTime, map[string]string{"clock": "1\n"}, map[string]string{"apt": "(none)"}},
 		"clock without a program":           {map[string]string{"timesyncd": ""}, SettingTime, map[string]string{"install": "1\n"}, map[string]string{"apt": "update\ninstall -y --no-remove systemd-timesyncd\n"}},
-		"fail2ban":                          {nil, SettingFail2ban, map[string]string{"jail": "1\n"}, map[string]string{jailFile: "# Written by xraykeeper server protect. Delete this file to go back.\n# The addresses in ignoreip are never blocked.\n[sshd]\nenabled = true\nport = 22\nbackend = systemd\nignoreip = 127.0.0.1/8 ::1 192.0.2.7\n"}},
+		"fail2ban":                          {nil, SettingFail2ban, map[string]string{"jail": "1\n"}, map[string]string{jailFile: "# Written by xraykeeper server protect. Delete this file to go back.\n# The addresses in ignoreip are never blocked.\n[sshd]\nenabled = true\nport = 22\nbackend = systemd\nbanaction = iptables-multiport\nignoreip = 127.0.0.1/8 ::1 192.0.2.7\n"}},
 		"fail2ban, another address to keep": {map[string]string{"bin/fail2ban-client": fail2ban, jailFile: "[sshd]\nignoreip = ::1 192.0.2.70\nbantime = 1d\n"}, SettingFail2ban, nil, map[string]string{jailFile: "[sshd]\nignoreip = ::1 192.0.2.70 192.0.2.7\nbantime = 1d\n"}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -144,9 +144,24 @@ func TestTableGoesBack(t *testing.T) {
 	script := s.setting(SettingConntrack).Script()
 	before := s.state()
 	// The second value is written, but reads differently.
-	broken := strings.Replace(script, `[ "$(cat "$silent")" = "$new" ]`, "false", 1)
+	broken := strings.Replace(script, `if [ "$(cat "$silent")" != "$new" ]`, "if true", 1)
 	if _, ok := s.run(broken); ok || broken == script {
 		t.Fatal("the change did not fail")
+	}
+	if after := s.state(); after != before {
+		t.Errorf("not as before:\n%s\nwant\n%s", after, before)
+	}
+}
+
+// A lost connection or the end of the time ends the script in the middle, also while it goes back.
+func TestSettingGoesBackWhenItIsStopped(t *testing.T) {
+	t.Parallel()
+	s := newSystemServer(t, nil)
+	script := s.setting(SettingJournal).Script()
+	before := s.state()
+	s.write("cut", "")
+	if _, ok := s.run(script); ok || s.read("journald") == "(none)" {
+		t.Fatal("the script went on")
 	}
 	if after := s.state(); after != before {
 		t.Errorf("not as before:\n%s\nwant\n%s", after, before)
