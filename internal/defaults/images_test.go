@@ -2,6 +2,7 @@ package defaults
 
 import (
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -77,6 +78,32 @@ func TestCompareVersions(t *testing.T) {
 	} {
 		if order, ok := CompareVersions(tc.a, tc.b); order != tc.order || ok != tc.ok {
 			t.Errorf("CompareVersions(%s, %s) = %d, %v", tc.a, tc.b, order, ok)
+		}
+	}
+}
+
+func TestDefaultImagesArePinned(t *testing.T) {
+	pinned := regexp.MustCompile(`^[a-z0-9./-]+:[a-z0-9.-]+@sha256:[0-9a-f]{64}$`)
+	for _, image := range []string{DefaultXrayImage(""), DefaultXrayImage(DefaultXrayVersion), DefaultAgentImage, DefaultTelegramBotImage, DefaultWebImage, DefaultHAProxyImage, DefaultPrometheusImage, DefaultAlertmanagerImage, DefaultGrafanaImage, DefaultNodeExporterImage, DefaultCAdvisorImage} {
+		if !pinned.MatchString(image) {
+			t.Errorf("%s has no digest", image)
+		}
+	}
+	if image := DefaultXrayImage("26.7.28"); image != DefaultXrayImageRepo+":26.7.28" {
+		t.Errorf("another version of Xray got the digest of the default one: %s", image)
+	}
+}
+
+func TestSameImage(t *testing.T) {
+	for _, tc := range []struct {
+		a, b string
+		same bool
+	}{
+		{"nginx:1", "nginx:1", true}, {"nginx:1", "nginx:1@sha256:aa", true}, {"nginx:1@sha256:aa", "nginx:1", true},
+		{"nginx:1@sha256:aa", "nginx:1@sha256:bb", false}, {"nginx:1", "nginx:2@sha256:aa", false}, {"x/nginx:1", "nginx:1", false},
+	} {
+		if SameImage(tc.a, tc.b) != tc.same {
+			t.Errorf("SameImage(%s, %s) = %v", tc.a, tc.b, !tc.same)
 		}
 	}
 }

@@ -9,6 +9,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"xraykeeper/internal/deploy"
 )
 
 // runPersistConfig runs the install command with a local shell, as the remote
@@ -93,6 +95,31 @@ func TestPersistConfigCommandCreatesMissingDirectory(t *testing.T) {
 	}
 	if got, err := os.ReadFile(filepath.Join(remote, "xray", "config.json")); err != nil || !bytes.Equal(got, config) {
 		t.Fatalf("config = %q, %v", got, err)
+	}
+}
+
+// Containers of an older version do not have the address of the management interface.
+func TestPersistConfigCommandFitsTheContainers(t *testing.T) {
+	config := []byte(`{"inbounds": [{"listen": "` + deploy.APIAddress + `", "tag": "api"}, {"listen": "0.0.0.0"}]}`)
+	for compose, want := range map[string]string{
+		"services: {}\n": `{"inbounds": [{"listen": "0.0.0.0", "tag": "api"}, {"listen": "0.0.0.0"}]}`,
+		"        ipv4_address: " + deploy.APIAddress + "\n": string(config),
+	} {
+		remote := t.TempDir()
+		if err := os.WriteFile(filepath.Join(remote, "docker-compose.yml"), []byte(compose), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := runPersistConfig(t, remote, config, config); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := os.ReadFile(filepath.Join(remote, "xray", "config.json")); err != nil || string(got) != want {
+			t.Errorf("with %q the config is %s, %v", compose, got, err)
+		}
+	}
+	for _, name := range []string{"docker-compose.yml.tmpl", "docker-compose.proxy.yml.tmpl"} {
+		if compose, err := deploy.AssetFS.ReadFile("templates/" + name); err != nil || !strings.Contains(string(compose), "ipv4_address: "+deploy.APIAddress+"\n") {
+			t.Errorf("%s does not give Xray the address %s: %v", name, deploy.APIAddress, err)
+		}
 	}
 }
 

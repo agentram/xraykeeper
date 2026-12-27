@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Build the files of a release: one archive per system, .deb and .rpm for Linux, and checksums.txt.
+"""Build the files of a release: one archive per system, .deb and .rpm for Linux, the list of
+parts (SBOM) and checksums.txt.
 
 Usage: package_release.py --out DIR [--only macos-arm64 ...]
 
@@ -32,6 +33,9 @@ TARGETS = {
 
 # Built from source by its pinned version; the Go checksum database verifies it.
 NFPM = "github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.2"
+
+
+SBOM = "xraykeeper-sbom.cdx.json"
 
 
 def linux_packages(target):
@@ -105,11 +109,14 @@ def main():
         for name in ("xraykeeper-agent", "xraykeeper-telegram-bot"):
             build(f"./cmd/{name}", ASSETS / f"linux_{arch}" / name, version, "linux", arch)
 
-    sums = []
+    files = []
+    programs = sorted(path for path in ASSETS.glob("*/*") if path.is_file())
     for target in args.only:
         system, arch = TARGETS[target]
         program = "xraykeeper.exe" if system == "windows" else "xraykeeper"
         build("./cmd/xraykeeper", work / program, version, system, arch, "-tags", "runtimeassets")
+        programs.append(work / target)
+        shutil.copy(work / program, programs[-1])
         go(sys.executable, "scripts/third_party_notices.py", "--out", str(work / "THIRD_PARTY_NOTICES.txt"),
            system=system, arch=arch)
         path = out / archive_name(target)
@@ -119,7 +126,7 @@ def main():
             ("NOTICE", (ROOT / "NOTICE").read_bytes(), 0o644),
             ("THIRD_PARTY_NOTICES.txt", (work / "THIRD_PARTY_NOTICES.txt").read_bytes(), 0o644),
         ])
-        made = [path]
+        files.append(path)
         if linux_packages(target):
             for name in ("LICENSE", "NOTICE"):
                 shutil.copy(ROOT / name, work / name)
@@ -128,11 +135,12 @@ def main():
             for name in linux_packages(target):
                 subprocess.run(["go", "run", NFPM, "package", "--config", str(config), "--packager",
                                 name.rsplit(".", 1)[1], "--target", str(out / name)], cwd=work, check=True)
-                made.append(out / name)
-        for path in made:
-            sums.append(f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n")
-            print(f"{path.name}: {path.stat().st_size / 1e6:.0f} MB")
-    (out / "checksums.txt").write_text("".join(sums))
+                files.append(out / name)
+    files.append(out / SBOM)
+    subprocess.run([sys.executable, "scripts/sbom.py", "--out", str(files[-1]), *map(str, programs)], cwd=ROOT, check=True)
+    for path in files:
+        print(f"{path.name}: {path.stat().st_size / 1e6:.1f} MB")
+    (out / "checksums.txt").write_text("".join(f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n" for path in files))
     shutil.rmtree(work)
 
 

@@ -109,7 +109,7 @@ xraykeeper_disable_motd_news: true
 xraykeeper_prepare_base_stack: false
 xraykeeper_base_stack_compose_filename: "docker-compose.base.yml"
 xraykeeper_base_bundle_src: ""
-xraykeeper_agent_image: "alpine:3.25.1"
+xraykeeper_agent_image: "alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e"
 xraykeeper_agent_log_level: "info"
 
 # Xray/runtime defaults (kept in all.yml so bootstrap has required vars even

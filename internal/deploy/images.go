@@ -42,6 +42,9 @@ $images"
   if [ -z "$before" ] && [ "$images" != "$live" ]; then before=$images; fi
 done
 used=$(docker ps -aq --no-trunc | xargs -r docker inspect -f '{{.Image}}')
+# The same image can have two names: a tag, and since 2.4.0 a tag with a digest.
+used="$used
+$(printf '%s\n' "$live" "$before" | xargs -r -n 1 docker image inspect -f '{{.Id}}' 2>/dev/null || true)"
 printf '%s\n' "$known" | sort -u | while read -r image; do
   [ -n "$image" ] || continue
   if printf '%s\n' "$live" "$before" | grep -qxF -e "$image"; then continue; fi
@@ -123,7 +126,7 @@ images=$(eval sudo docker compose --env-file .env -f docker-compose.yml $monitor
 ours=$(sudo sh -c 'cat %[3]s/.env %[4]s/xraykeeper-*/.env %[5]s 2>/dev/null | sed -nE "s/^([A-Z_]*_IMAGE=|pulled |found )//p"' || true)
 # The .env file also names images of services that are off.
 for image in $(sed -n 's/^[A-Z_]*_IMAGE=//p' .env | sort -u); do
-  if printf '%%s\n' "$ours" | grep -qxF -e "$image"; then continue; fi
+  if printf '%%s\n' "$ours" | grep -qxF -e "$image" -e "${image%%%%@*}"; then continue; fi
   if sudo docker image inspect "$image" >/dev/null 2>&1; then echo "found $image" | sudo tee -a %[5]s >/dev/null; fi
 done
 missing=''; need=0

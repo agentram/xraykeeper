@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
@@ -20,6 +21,7 @@ import (
 	"xraykeeper/internal/ssh"
 	"xraykeeper/internal/store/local"
 	"xraykeeper/internal/version"
+	"xraykeeper/internal/xraycfg"
 )
 
 // The fixture in testdata/upgrade-1.11.2 is a SQL dump of state created with the 1.11.2 CLI from synthetic
@@ -133,10 +135,16 @@ func golden1112Config(t *testing.T) map[string]any {
 	return want
 }
 
-// dropStatsUserOnline removes the intended policy changes since 1.11.2: online user
-// statistics for Desk (1.13.0) and inbound traffic counters for per-profile usage (1.19.0).
-func dropStatsUserOnline(t *testing.T, cfg map[string]any) {
+// dropLaterSettings removes the intended changes since 1.11.2: online user statistics for Desk
+// (1.13.0), inbound traffic counters for per-profile usage (1.19.0), and the closed private addresses
+// and the own network of the management interface (2.4.0).
+func dropLaterSettings(t *testing.T, cfg map[string]any) {
 	t.Helper()
+	api := apiInbound(cfg)
+	if !xraycfg.DropPrivate(cfg) || api["listen"] != deploy.APIAddress {
+		t.Fatalf("private addresses are open, or the management interface listens on %v", api["listen"])
+	}
+	api["listen"] = "0.0.0.0"
 	policy, _ := cfg["policy"].(map[string]any)
 	levels, _ := policy["levels"].(map[string]any)
 	level0, _ := levels["0"].(map[string]any)
@@ -172,7 +180,7 @@ func TestUpgradeFrom1112KeepsServerConfig(t *testing.T) {
 			app.dryRun = tc.dryRun
 			app.remoteHTTPHook = quotaStatusHook()
 			got := renderFixtureConfig(t, app, srv)
-			dropStatsUserOnline(t, got)
+			dropLaterSettings(t, got)
 			if want := golden1112Config(t); !reflect.DeepEqual(got, want) {
 				t.Fatalf("config rendered from 1.11.2 state changed:\n%s", strings.Join(jsonDiffPaths("", want, got), "\n"))
 			}
@@ -364,17 +372,25 @@ func cutLines(t *testing.T, text, from, to string) string {
 	return ""
 }
 
+var containerLimits = regexp.MustCompile(`(?m)^(?:    (?:# (?:No memory limit|Only for an image of your own|The files on the server).*|read_only: .*|pids_limit: .*|mem_limit: .*|oom_score_adj: .*|(?:cap_drop|cap_add|security_opt|tmpfs):(?:\n      - .*)+)\n|      # Go frees memory .*\n      - GOMEMLIMIT=.*\n)+`)
+
 // renderFixtureCompose returns docker-compose.yml without the intended changes since 1.11.2: the
 // public port no longer listens with MPTCP (1.22.0), and the agent of a server with the TLS profile
-// reads its certificate for the alerts (2.2.0). The raw connection log moved into memory (2.4.0).
+// reads its certificate for the alerts (2.2.0). In 2.4.0 the raw connection log moved into memory, the
+// management interface of Xray has a network of its own and every container has limits.
 func renderFixtureCompose(t *testing.T, app *App, srv model.Server) string {
 	t.Helper()
-	compose := cutLines(t, renderFixtureFile(t, app, srv, "docker-compose.yml"), "    environment:", "    ports:")
+	compose := cutLines(t, containerLimits.ReplaceAllString(renderFixtureFile(t, app, srv, "docker-compose.yml"), ""), "    environment:", "    ports:")
 	compose = cutLines(t, compose, "  # The raw connection log stays in memory. When nobody reads it, it stops growing at this size.", "")
 	compose = strings.ReplaceAll(compose, "- xraykeeper-logs:/var/log/xraykeeper\n", "- ./logs:/var/log/xraykeeper\n")
+	compose, _, _ = strings.Cut(compose, "  # Only the agent reaches the management interface")
 	for now, before := range map[string]string{
-		`"--cert-file", "/etc/xraykeeper-certs/fullchain.pem"`:                                 `"--cert-file", "${XRAYKEEPER_AGENT_CERT_FILE:-}"`,
-		"${XRAYKEEPER_TLS_SELFSNI_CERT_DIR:-/opt/xraykeeper/certs}:/etc/xraykeeper-certs:ro\n": "${XRAYKEEPER_CERT_FULLCHAIN_PATH:-/dev/null}:${XRAYKEEPER_AGENT_CERT_FILE:-/tmp/xraykeeper-agent-cert.pem}:ro\n",
+		`"--xray-api", "192.0.2.2:10085"`: `"--xray-api", "xray:10085"`,
+		"    networks:\n      xraykeeper-net:\n      xraykeeper-api:\n        ipv4_address: 192.0.2.2\n": "    networks:\n      - xraykeeper-net\n",
+		"    networks:\n      - xraykeeper-net\n      - xraykeeper-api\n":                                "    networks:\n      - xraykeeper-net\n",
+		"      # XRAYKEEPER_XRAY_PROFILE_PORTS\n    volumes:\n":                                          "      # XRAYKEEPER_XRAY_PROFILE_PORTS\n    expose:\n      - \"10085\"\n    volumes:\n",
+		`"--cert-file", "/etc/xraykeeper-certs/fullchain.pem"`:                                           `"--cert-file", "${XRAYKEEPER_AGENT_CERT_FILE:-}"`,
+		"${XRAYKEEPER_TLS_SELFSNI_CERT_DIR:-/opt/xraykeeper/certs}:/etc/xraykeeper-certs:ro\n":           "${XRAYKEEPER_CERT_FULLCHAIN_PATH:-/dev/null}:${XRAYKEEPER_AGENT_CERT_FILE:-/tmp/xraykeeper-agent-cert.pem}:ro\n",
 	} {
 		if strings.Count(compose, now) != 1 {
 			t.Errorf("docker-compose.yml has %q %d times, want once", now, strings.Count(compose, now))
@@ -412,7 +428,7 @@ func TestUpgradeWithDeliveryAddsOnlyDelivery(t *testing.T) {
 		t.Error("enabling delivery changed nginx.conf outside the delivery routes")
 	}
 	got := renderFixtureConfig(t, app, srv)
-	dropStatsUserOnline(t, got)
+	dropLaterSettings(t, got)
 	if want := golden1112Config(t); !reflect.DeepEqual(got, want) {
 		t.Fatalf("enabling delivery changed the Xray config:\n%s", strings.Join(jsonDiffPaths("", want, got), "\n"))
 	}

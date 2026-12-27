@@ -187,7 +187,7 @@ Bot metrics exported by `xraykeeper-telegram-bot`:
   - Button taps are handled via `callback_query` + `answerCallbackQuery`
   - Default mode is read-only audit (`Status`, `Services`, `Doctor`, `Users`, `Traffic`, `Quota`)
   - Optional owner-only mutating actions (`/restart`, `/heal`) are enabled only when `monitoring/secrets/telegram_admin_token` is non-empty
-  - Mutating actions use Docker socket access from bot container and require two-step confirmation in chat
+  - Mutating actions need the Docker socket and require two-step confirmation in chat. The bot container has the socket only while the token is set; a deploy or `server monitor up` applies a change
   - Bot reads only internal endpoints (`xraykeeper-agent`, `prometheus`, `alertmanager`, `grafana`, `node-exporter`, `cadvisor`, optional `haproxy`)
   - No public Telegram webhook endpoint is exposed
   - Bot surfaces local server traffic/quota view; global user identity mirroring is handled by CLI/state layer
@@ -206,7 +206,7 @@ Telegram <-> xraykeeper-telegram-bot (long polling)
                   +-> node_exporter (/metrics)
                   +-> cAdvisor (/healthz)
                   +-> optional HAProxy (/metrics on proxy nodes)
-                  +-> Docker API (/var/run/docker.sock, optional)
+                  +-> Docker API (/var/run/docker.sock, only with an admin token)
                   +-> local clients.pdf + clients-ru.pdf (Guide PDF sendDocument, generated from docs/clients*.md)
 ```
 
@@ -218,13 +218,15 @@ Telegram <-> xraykeeper-telegram-bot (long polling)
 ./xraykeeper server monitor status <server>
 ```
 
-If a fresh host cannot pull the monitoring images because of public-registry rate limits, preload the required images from an existing xraykeeper host or redeploy with explicit image overrides before running `xraykeeper server monitor up`.
+Images are pinned by digest, so a server gets exactly the tested ones. If a host cannot pull them because of public-registry rate limits, name a mirror before `xraykeeper server monitor up`, for example `xraykeeper server set-settings <server> GRAFANA_IMAGE=registry.example.com/grafana/grafana:12.4.18`. An image that you set stays through updates. Images copied with `docker save` lose the digest, so set them by tag too.
 
 Monitoring runtime defaults:
 
 - Prometheus scrape/evaluation interval: `60s`
 - Prometheus retention: `10d` with a `512MB` size cap
 - Prometheus WAL compression: enabled
+- One Prometheus query loads at most 5 million samples, and 4 run at once, so a large query cannot take the memory of the server
+- Memory of a server with every profile and subscription delivery, Docker included, without file cache: `194 MB`, with monitoring `518 MB`. Measured with 1 GB of memory and few users; each 1,000 open connections add about `90 MB`. When memory runs out, monitoring stops first; see [limits](security.md#what-the-containers-can-do)
 - cAdvisor housekeeping: `60s` (max `5m`)
 - Critical host memory guard: `MemAvailable < 64MiB` for `2m`
 - Container OOM events: alerted from cAdvisor
@@ -233,7 +235,7 @@ Monitoring runtime defaults:
 
 If `monitoring/secrets/telegram_bot_token` is empty, `xraykeeper server monitor up` now starts the monitoring stack with `xraykeeper-telegram-bot` scaled to `0` (no restart loop).
 
-Security note: enabling `telegram_admin_token` grants the bot container controlled Docker restart capability via `/var/run/docker.sock`. Keep owner account and token protected.
+Security note: with `telegram_admin_token` the bot container gets `/var/run/docker.sock`, which is as good as root on the server. Keep the owner account and the token protected. To take the access back, remove `TELEGRAM_ADMIN_TOKEN` with `set-settings`, delete `/opt/xraykeeper/monitoring/secrets/telegram_admin_token` on the server, and deploy.
 
 ## Telegram setup
 

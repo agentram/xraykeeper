@@ -739,6 +739,27 @@ func TestUpdateOverview(t *testing.T) {
 	}
 }
 
+func TestUpdateSeesANewBuildOfAnImage(t *testing.T) {
+	tag := defaults.WithoutDigest(defaults.DefaultWebImage)
+	for running, want := range map[string]bool{
+		defaults.DefaultWebImage: false,
+		tag:                      false, // a server of 2.3.0 has the image without its digest
+		tag + "@sha256:" + strings.Repeat("a", 64): true,
+	} {
+		f := newUpdateFixture(t).installed()
+		f.exec = func(host, cmd string) (string, bool) {
+			return "IMAGE_xraykeeper-xray=" + defaults.DefaultXrayImage("") + "\nIMAGE_xraykeeper-web=" + running + "\n", cmd == runtimeVersionsCommand && host == f.main.Host
+		}
+		out, err := f.run(t, "update", "--offline", "--json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(out, "(new build)") != want {
+			t.Errorf("%s: a new build must be there: %v\n%s", running, want, out)
+		}
+	}
+}
+
 func TestTargetXrayVersionKeepsTheOperatorsChoice(t *testing.T) {
 	for pin, want := range map[string]string{
 		"26.7.28": defaults.DefaultXrayVersion, "v26.7.28": defaults.DefaultXrayVersion, "": "",

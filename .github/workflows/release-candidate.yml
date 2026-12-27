@@ -23,7 +23,7 @@ jobs:
     name: Docker Matrix
     if: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'release-candidate') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - name: Checkout
         # actions/checkout v7.0.1
@@ -43,6 +43,11 @@ jobs:
           XRAYKEEPER_TEST_DOCKER: '1'
         run: go test -v ./internal/deploy -run '^Test(ValidateConfigWithDockerPrivateGeodata|BootstrapPreservesSelfSNICertificatePermissions)$'
 
+      - name: Private addresses stay closed to VPN users
+        env:
+          XRAYKEEPER_TEST_DOCKER: '1'
+        run: go test -v -timeout 20m ./internal/deploy -run '^TestPrivateAddressesWithDocker$'
+
       - name: Client core compatibility
         run: make client-compatibility
 
@@ -55,7 +60,7 @@ jobs:
           set -euo pipefail
           tree="$(git rev-parse 'HEAD^{tree}')"
           mkdir -p rc-evidence
-          printf 'tree=%s\ncommit=%s\nchecks=docker-permissions,client-compatibility,ha-failover\n' "$tree" "$(git rev-parse HEAD)" > rc-evidence/evidence.txt
+          printf 'tree=%s\ncommit=%s\nchecks=docker-permissions,private-addresses,client-compatibility,ha-failover\n' "$tree" "$(git rev-parse HEAD)" > rc-evidence/evidence.txt
           python3 -I scripts/check_artifacts.py rc-evidence
           echo "tree=$tree" >> "$GITHUB_OUTPUT"
 

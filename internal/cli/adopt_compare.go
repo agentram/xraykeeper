@@ -15,10 +15,12 @@ import (
 	"strings"
 	"time"
 
+	"xraykeeper/internal/defaults"
 	"xraykeeper/internal/deploy"
 	"xraykeeper/internal/model"
 	"xraykeeper/internal/stats"
 	"xraykeeper/internal/store/local"
+	"xraykeeper/internal/xraycfg"
 )
 
 // adoptTarget is what a deploy from this workspace makes of a server.
@@ -259,6 +261,10 @@ func (p *adoptPlan) compareConfig(target adoptTarget, liveRaw, nextRaw []byte) e
 	if err := errors.Join(json.Unmarshal(liveRaw, &before), json.Unmarshal(nextRaw, &after)); err != nil {
 		return errors.New("the configuration on the server is not readable")
 	}
+	var withRules map[string]any
+	if err := json.Unmarshal(liveRaw, &withRules); err != nil || !xraycfg.DropPrivate(withRules) {
+		hidePrivateRules(before, after)
+	}
 	paths := map[string]bool{}
 	diffSettings("", before, after, paths)
 	for _, path := range slices.Sorted(maps.Keys(paths)) {
@@ -266,6 +272,29 @@ func (p *adoptPlan) compareConfig(target adoptTarget, liveRaw, nextRaw []byte) e
 			path = strconv.Quote(path)
 		}
 		p.differ("setting %s%s", path, settingHint(path))
+	}
+	return nil
+}
+
+// hidePrivateRules leaves out what version 2.4 adds to every server: the closed private addresses and
+// the network of the management interface. Without it, each server of an older version would wait for
+// an acceptance.
+func hidePrivateRules(before, after any) {
+	live, _ := before.(map[string]any)
+	next, _ := after.(map[string]any)
+	xraycfg.DropPrivate(next)
+	was, is := apiInbound(live), apiInbound(next)
+	if was != nil && is != nil && was["listen"] == "0.0.0.0" {
+		is["listen"] = was["listen"]
+	}
+}
+
+func apiInbound(config map[string]any) map[string]any {
+	inbounds, _ := config["inbounds"].([]any)
+	for _, item := range inbounds {
+		if inbound, _ := item.(map[string]any); inbound["tag"] == "api" {
+			return inbound
+		}
 	}
 	return nil
 }
@@ -347,7 +376,8 @@ func (p *adoptPlan) compareEnv(before, after map[string]string) {
 	for _, name := range slices.Sorted(maps.Keys(names)) {
 		was, had := before[name]
 		next, stays := after[name]
-		if was == next || name == "XRAYKEEPER_AGENT_LOG_LEVEL" || strings.HasSuffix(name, "_IMAGE") && name != "XRAY_IMAGE" {
+		if was == next || name == "XRAYKEEPER_AGENT_LOG_LEVEL" || strings.HasSuffix(name, "_IMAGE") && name != "XRAY_IMAGE" ||
+			name == "XRAY_IMAGE" && had && stays && defaults.SameImage(was, next) {
 			continue
 		}
 		if strings.HasPrefix(name, "GRAFANA_") {

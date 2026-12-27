@@ -187,6 +187,8 @@ func RenderServerJSON(spec Spec) ([]byte, error) {
 			"outboundTag": "api",
 		},
 	}
+	private, domainStrategy := privateRules(spec)
+	rules = append(rules, private...)
 	logConfig := map[string]any{
 		"loglevel": normalizeLogLevel(spec.LogLevel),
 	}
@@ -216,7 +218,7 @@ func RenderServerJSON(spec Spec) ([]byte, error) {
 			"services": []string{"StatsService", "HandlerService"},
 		},
 		Routing: map[string]any{
-			"domainStrategy": "AsIs",
+			"domainStrategy": domainStrategy,
 			"rules":          rules,
 		},
 		Inbounds: []any{
@@ -233,10 +235,15 @@ func RenderServerJSON(spec Spec) ([]byte, error) {
 	}
 	cfg.Inbounds = append(cfg.Inbounds, buildProfileInbounds(spec, realitySettings)...)
 	if spec.SecurityProfile == SecurityProfileMinimal {
-		cfg.DNS = map[string]any{
+		dns := map[string]any{
 			"queryStrategy": "UseIPv4",
 			"servers":       spec.ThreatDNSServers,
 		}
+		if hasPrivateDNS(spec) {
+			dns["tag"] = dnsTag
+			cfg.Outbounds = append(cfg.Outbounds, freedomOutbound(dnsTag))
+		}
+		cfg.DNS = dns
 		cfg.Routing.(map[string]any)["rules"] = append(rules,
 			map[string]any{
 				"type":        "field",
@@ -512,9 +519,10 @@ func profileInboundTags(profiles []string) []string {
 }
 
 func baseOutbounds(spec Spec) []any {
+	direct := blockPrivate(freedomOutbound("direct"), spec.XrayVersion)
 	if spec.Role != model.ServerRoleProxy || spec.ProxyRelay == nil {
 		return []any{
-			freedomOutbound("direct"),
+			direct,
 			map[string]any{"protocol": "blackhole", "tag": "block"},
 			freedomOutbound("api"),
 		}
@@ -522,14 +530,14 @@ func baseOutbounds(spec Spec) []any {
 	if spec.ProxyRelay.Closed {
 		return []any{
 			map[string]any{"protocol": "blackhole", "tag": "block"},
-			freedomOutbound("direct"),
+			direct,
 			freedomOutbound("api"),
 			map[string]any{"protocol": "blackhole", "tag": "foreign-pool"},
 		}
 	}
 	return []any{
 		map[string]any{"protocol": "blackhole", "tag": "block"},
-		freedomOutbound("direct"),
+		direct,
 		freedomOutbound("api"),
 		map[string]any{
 			"tag":      "foreign-pool",

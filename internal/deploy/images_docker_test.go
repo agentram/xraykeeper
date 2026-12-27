@@ -183,9 +183,24 @@ chmod 0755 /usr/local/sbin/sudo /usr/local/sbin/docker`)
 	h.expect("after a failed deploy", "xray/alpine:3", "xray/alpine:4", "xray/alpine:6", "web/alpine:2", "other/alpine:1", "other/alpine:2")
 	h.must("docker inspect theirs && docker volume inspect theirs")
 
+	// Since 2.4.0 a name has a digest too. The image of a service that is off stays under both names, and
+	// it does not count as one of another program.
+	h.must("docker pull registry.example.test/web/alpine:1")
+	h.off = "web/alpine:1"
+	h.update(7, "xray/alpine:6", "web/alpine:2")
+	digest := h.must("docker image inspect -f '{{index .RepoDigests 0}}' registry.example.test/web/alpine:1")
+	h.off = "web/alpine:1@" + digest[strings.Index(digest, "@")+1:]
+	h.must("docker image inspect registry.example.test/" + h.off)
+	h.update(8, "xray/alpine:6", "web/alpine:2")
+	h.update(9, "xray/alpine:5", "web/alpine:2")
+	h.expect("with a digest", "xray/alpine:4", "xray/alpine:5", "xray/alpine:6", "web/alpine:1", "web/alpine:2", "other/alpine:1", "other/alpine:2")
+	if noted, err := h.run("grep 'found .*web/alpine' " + imageRecord); err == nil {
+		t.Fatalf("our own image counts as one of another program: %s", noted)
+	}
+
 	// A full disk stops the deploy before the download.
 	h.must("rm /pulls; fallocate -l $(($(df -Pm /var/lib/docker | awk 'NR==2 {print $4}') - 150))m /var/lib/docker/full")
-	h.stage("xray/alpine:5", "web/alpine:2")
+	h.stage("xray/alpine:3", "web/alpine:2")
 	out2, err := h.pull()
 	if err == nil || !strings.Contains(out2, "not enough disk space: the new images need about 215 MB, and /var/lib/docker has 1") {
 		t.Fatalf("a full disk: %v: %s", err, out2)

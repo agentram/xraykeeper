@@ -781,7 +781,7 @@ func TestImportOfADatabaseFromAnEarlierRelease(t *testing.T) {
 		return ssh.Result{}, errors.New("no server")
 	}
 	got := renderFixtureConfig(t, app, *srv)
-	dropStatsUserOnline(t, got)
+	dropLaterSettings(t, got)
 	if want := golden1112Config(t); !reflect.DeepEqual(got, want) {
 		t.Errorf("the configuration changed:\n%s", strings.Join(jsonDiffPaths("", want, got), "\n"))
 	}

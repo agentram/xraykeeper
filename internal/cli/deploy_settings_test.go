@@ -123,15 +123,23 @@ func TestFirstDeployAfterAnUpgradeKeepsTheSettingsOfTheServer(t *testing.T) {
 
 // A default image is not a choice: it follows the next release.
 func TestDefaultsOfTheServerAreNotKept(t *testing.T) {
-	images := ""
+	now, before := "", ""
 	for _, s := range deploySettingList {
-		if s.earlier != "" {
-			images += s.remote + "=" + s.earlier + "\n"
+		if strings.HasSuffix(s.name, "_IMAGE") {
+			now += s.remote + "=" + s.fallback + "\n"
+			before += s.remote + "=" + defaults.WithoutDigest(s.fallback) + "\n" // the default images of 2.3.0
 		}
 	}
-	values, err := parseServerSettings(images + plainSettingsAnswer)
-	if err != nil || len(values) != 0 {
-		t.Fatalf("%v, %v", values, err)
+	for _, images := range []string{now, before} {
+		values, err := parseServerSettings(images + plainSettingsAnswer)
+		if err != nil || len(values) != 0 {
+			t.Fatalf("%v, %v", values, err)
+		}
+	}
+	own := "HAPROXY_IMAGE=haproxy:3.2.29-alpine3.25@sha256:" + strings.Repeat("a", 64) + "\n"
+	values, err := parseServerSettings(own + plainSettingsAnswer)
+	if err != nil || len(values) != 1 {
+		t.Fatalf("an image that the operator pinned is lost: %v, %v", values, err)
 	}
 }
 

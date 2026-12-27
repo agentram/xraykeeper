@@ -478,6 +478,11 @@ request. Release out of turn only for a security problem on a public port or a p
 an update fixes such a problem, add it to `internal/defaults/known_problems.go`, so that `update`
 and `doctor` name the servers that still run the affected version.
 
+Images are pinned as `tag@digest`. The digest names the list of platforms, so it fits amd64 and arm64.
+`check` reports a new build of the same tag as well, and `update` writes the new digest and adds the old
+image to `internal/defaults/earlier_images.go`. A release has `xraykeeper-sbom.cdx.json`, a CycloneDX list of
+the Go modules inside the programs and of the images.
+
 Rules for the pins:
 
 - stay on the current release line; a new line (Grafana 13, another HAProxy branch) is a change of

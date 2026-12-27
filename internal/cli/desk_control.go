@@ -312,7 +312,7 @@ func (d *deskControl) Prepare(ctx context.Context, request operations.Request) (
 		if request.Action != "user.reconcile" && ((global && (server.Enabled || request.Action == disableSubscription && waiting[server.Name] == nil && hasSubscriptionUser(snap.Users, server.ID, request.Values["username"]))) || (!global && name == server.Name)) {
 			target := operations.Target{ID: fmt.Sprintf("node-%d", server.ID), Name: server.Name}
 			if request.Action == "deploy" && !server.IsProxy() {
-				target.XrayImage = logx.Sanitize(defaults.DefaultXrayImage(normalizeXrayVersionTag(server.XrayVersion)))
+				target.XrayImage = logx.Sanitize(defaults.WithoutDigest(defaults.DefaultXrayImage(normalizeXrayVersionTag(server.XrayVersion))))
 			}
 			targets = append(targets, target)
 		}
@@ -380,7 +380,7 @@ func (d *deskControl) Prepare(ctx context.Context, request operations.Request) (
 		}
 		targets = nil
 		for _, server := range servers {
-			targets = append(targets, operations.Target{ID: fmt.Sprintf("node-%d", server.ID), Name: server.Name, XrayImage: logx.Sanitize(deployImages(targetXrayVersion(server.XrayVersion), deploySettings{})["xraykeeper-xray"])})
+			targets = append(targets, operations.Target{ID: fmt.Sprintf("node-%d", server.ID), Name: server.Name, XrayImage: logx.Sanitize(defaults.WithoutDigest(deployImages(targetXrayVersion(server.XrayVersion), deploySettings{})["xraykeeper-xray"]))})
 		}
 		stopOnFailure = true
 	}

@@ -53,8 +53,8 @@ The test changes that many users on two fake servers. The commands go through a 
 
 - Before merge, `ci.yml` runs build, vet, unit tests with coverage, lint, config checks,
   the fast end-to-end checks and the Ansible checks. Nothing reruns after merge.
-- `release-candidate.yml` runs the Docker matrix (file permissions, client core compatibility,
-  HA failover) once per release candidate: add the `release-candidate` label to the pull
+- `release-candidate.yml` runs the Docker matrix (file permissions, private addresses, client core
+  compatibility, HA failover) once per release candidate: add the `release-candidate` label to the pull
   request or start it by hand. It records evidence for the tested tree.
 - A release reuses that evidence when the released tree is the same; otherwise the release
   workflow runs the Docker matrix before publishing.
@@ -68,5 +68,7 @@ The test changes that many users on two fake servers. The commands go through a 
 Run `make e2e-cli` for the local workspace, access lifecycle, subscription
 delivery and observer, `make e2e-tools` for the pinned Checker and Knife
 integrations, and `make e2e-ha` for HAProxy failover and recovery.
+`XRAYKEEPER_TEST_DOCKER=1 go test -timeout 20m ./internal/deploy -run TestPrivateAddressesWithDocker` sends traffic of a VPN
+user to the containers, the Docker gateway and the metadata address of a server, on three versions of Xray.
 These checks use temporary state. GitHub Actions runs `make e2e-tools` before merge and
 `make e2e-ha` in the release-candidate workflow.

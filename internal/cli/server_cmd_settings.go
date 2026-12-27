@@ -146,7 +146,7 @@ func (a *App) newServerSetSettingsCmd() *cobra.Command {
 			}
 			for _, name := range tokens {
 				file := map[string]string{setBotToken: "telegram_bot_token", setAdminToken: "telegram_admin_token"}[name]
-				fmt.Fprintf(a.output(), "note: the server keeps its token until you delete /opt/xraykeeper/monitoring/secrets/%s there\n", file)
+				fmt.Fprintf(a.output(), "note: the server keeps its token until you delete /opt/xraykeeper/monitoring/secrets/%s there and deploy\n", file)
 			}
 			switch {
 			case changed == 0:

@@ -1,0 +1,6 @@
+# Added to the monitoring stack only while monitoring/secrets/telegram_admin_token has a token: /restart
+# and /heal of the Telegram bot need Docker, and nothing else in the bot does.
+services:
+  xraykeeper-telegram-bot:
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
