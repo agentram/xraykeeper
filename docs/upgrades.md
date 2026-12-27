@@ -361,7 +361,9 @@ From 2.4.0 on a server remembers the release that deployed it. An older version 
 
 ### Back to 2.3 or earlier
 
-A workspace with a [group](cli.md#groups) opens only in 2.4.0 or later, also after you remove the group. Go back only with a backup of the workspace from before the first one. Earlier versions give every server to everybody, so remove the people by hand where they should have no access. Without groups nothing stands in the way.
+A workspace with a [group](cli.md#groups) opens only in 2.4.0 or later, also after you remove the group. Go back only with a backup of the workspace from before the first one. Earlier versions give every server to everybody, so remove the people by hand where they should have no access.
+
+The first [traffic day or renewal](cli.md#user-lifecycle) closes the workspace in the same way, also after you turn it off. The agent of 2.3 knows no traffic day, so every limit counts the last 30 days again. Without groups, traffic days and renewals nothing stands in the way.
 
 ### Back to 2.2 or earlier
 
