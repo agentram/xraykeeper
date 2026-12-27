@@ -8,6 +8,8 @@ There are two kinds, and a server has one of them:
   gets it from `setup`.
 - [Prometheus and Grafana](#stack) with a Telegram bot: graphs and alerts, for a server with 2 GB of memory or more.
 
+For graphs without that load on the server, run [Grafana at home](grafana.md) on your own computer.
+
 ## Problems found by the server
 
 ```bash
