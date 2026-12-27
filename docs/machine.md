@@ -62,6 +62,7 @@ Every change is an operation in three steps. All of them need the capability `op
 | `WORKSPACE_RELEASE` | `release` | After the change the workspace opens only in this version or later |
 | `ACCESS_TURNED_ON` | `people`, `peopleTotal` | These people are disabled, and the new end date enables them |
 | `SERVER_WAITS` | `servers` | The workspace has the change already, but these servers still wait for it and get it now |
+| `SERVER_LOGIN` | | The change decides who can log in to the server itself. `server.protect` has it. A job without the value `yes` changes nothing, ends with `PROTECT_CONFIRM_REQUIRED` and returns the plan of the server as `text` |
 
 | Method | `params` | Result |
 |---|---|---|

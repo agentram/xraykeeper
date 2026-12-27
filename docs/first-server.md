@@ -26,60 +26,43 @@ The [quick start](../README.md#quick-start) needs one command. This page helps y
 | `13180/tcp` | only with the profile `vless-xhttp-vlessenc` | everyone who uses this profile |
 | `13179/tcp` | only with the profile `vless-xhttp-plain` | everyone who uses this profile |
 
-A firewall can be in two places: in the panel of the provider, and on the server. XrayKeeper does not change either. If the server uses `ufw`, open a port with:
-
-```bash
-ssh root@<server-ip> ufw allow 443/tcp
-```
+A firewall can be in two places: in the panel of the provider, and on the server. The first one is yours to change. [`server protect`](#protect-the-server) opens the ports on the server.
 
 ## Protect the server
 
-`setup` and `server init` do not protect the server itself: **logins with a password stay on, and there is no firewall.** Everybody on the internet can try passwords, and every program on the server can be reached. `doctor` shows what is missing. Do these steps once. They work on Debian and Ubuntu, as root.
+A new server lets everybody on the internet try passwords, and every program on it can be reached. `setup` offers to change that. For a server that you have already:
 
-1. Check from your computer that your key works without a password. Go on only when this prints `ok`:
+```bash
+./xraykeeper server protect <server>
+```
 
-   ```bash
-   ssh -i <ssh-private-key> -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no root@<server-ip> echo ok
-   ```
+It shows a plan and asks once. It changes only what is missing, so you can run it again at any time:
 
-2. Log in, and **keep this window open until step 4 works**. Turn off logins with a password:
+| Part | What it does |
+| --- | --- |
+| `ssh` | Logins with a password stop working, for every account of the server. Before that it proves that your key alone opens a new connection. The port of SSH stays |
+| `firewall` | Turns on `ufw` with the ports of SSH and of your profiles. Your own rules stay, and a later `deploy` opens the ports of new profiles |
+| `updates` | Security updates install themselves. They do not restart the server: do it yourself when `doctor` asks for it |
+| `swap` | A swap file of 1 GB, only with little memory and no swap |
 
-   ```bash
-   printf 'PasswordAuthentication no\nKbdInteractiveAuthentication no\n' > /etc/ssh/sshd_config.d/00-xraykeeper.conf
-   sshd -t && systemctl reload ssh
-   sshd -T | grep -E '^(port|passwordauthentication) '
-   ```
+- `--dry-run` before `server` shows the plan and changes nothing. `--yes` does not ask, and `--skip swap,updates` leaves parts out.
+- The plan lists the ports in use that the firewall closes. Keep one open with `--allow 8443/tcp`.
+- **You cannot lock yourself out.** The server takes a change of the logins and of the firewall back after 5 minutes, or at its next start, unless a new connection with your key works before. That also covers a lost connection and a computer that went to sleep.
+- Another firewall on the server stays as it is. Open the ports there yourself.
+- Docker publishes the ports of the VPN past `ufw`, so closing one of them there does not turn a profile off. Port `80/tcp` does need a rule, and the command adds it for a server with a certificate.
+- A firewall in the panel of the provider is a different one, and nobody can see it from the server. The command names a TCP port that does not answer from your computer. It cannot check UDP.
 
-   The last command must show `passwordauthentication no`. It also shows the port of SSH for the next step.
+It needs Debian or Ubuntu with `systemd`, and `root` or a user with passwordless `sudo`.
 
-3. Turn on the firewall. Open the port of SSH first, or you lock yourself out, then the [ports that you use](#ports):
+### By hand
 
-   ```bash
-   apt-get update && apt-get install -y ufw
-   ufw allow <ssh-port>/tcp
-   ufw allow 443/tcp
-   ufw enable
-   ```
+Without `systemd` the command leaves the logins and the firewall alone. Keep one window with a login open, and check a new login in a second one before you close it:
 
-   Docker publishes the ports of the VPN past `ufw`, so closing one of them there does not turn a profile off.
-
-4. Log in from a second window. If that fails, undo the steps in the first one with `ufw disable` and `rm /etc/ssh/sshd_config.d/00-xraykeeper.conf && systemctl reload ssh`.
-
-5. Let security updates install themselves:
-
-   ```bash
-   apt-get install -y unattended-upgrades
-   printf 'APT::Periodic::Update-Package-Lists "1";\nAPT::Periodic::Unattended-Upgrade "1";\n' > /etc/apt/apt.conf.d/20auto-upgrades
-   ```
-
-   They do not restart the server. Restart it yourself when `doctor` asks for it.
-
-6. With 1 GB of memory add swap, so that an update does not run out of memory:
-
-   ```bash
-   fallocate -l 1G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile
-   echo '/swapfile none swap sw 0 0' >> /etc/fstab
-   ```
+```bash
+printf 'PasswordAuthentication no\nKbdInteractiveAuthentication no\n' > /etc/ssh/sshd_config.d/00-xraykeeper.conf
+sshd -t        # then reload sshd
+ufw allow <ssh-port>/tcp && ufw allow 443/tcp && ufw enable
+```
 
 ## Which profile
 
@@ -94,7 +77,7 @@ A profile is the way in which an app connects. Start with the default and add an
 | Connections over TCP are slow, and you have a domain | `hysteria2`, on `443/udp` next to the others |
 | Port 443 is blocked or slow | `vless-xhttp-vlessenc`, next to the first one |
 
-To add the last one, open port `13180/tcp` as shown above, then:
+To add the last one, open port `13180/tcp` in the panel of the provider, then:
 
 ```bash
 ./xraykeeper server profile enable <server> vless-xhttp-vlessenc

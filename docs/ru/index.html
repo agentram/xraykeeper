@@ -536,7 +536,7 @@
         <div class="wrap">
           <h2>Эксплуатация</h2>
           <dl class="duties">
-            <div><dt><b class="lamp" aria-hidden="true"></b>Подготовка сервера</dt><dd>Плейбуки Ansible готовят Debian или Ubuntu: Docker, SSH только по ключам, ufw, fail2ban, автоматические обновления безопасности системы, ограничение журналов. Автоматическая перезагрузка по умолчанию выключена. <a href="https://github.com/agentram/xraykeeper/blob/main/README.ansible.md">Руководство по Ansible</a></dd></div>
+            <div><dt><b class="lamp" aria-hidden="true"></b>Защита сервера</dt><dd>Одна команда показывает план и настраивает Debian или Ubuntu: SSH только по ключам, файрвол, автоматические обновления безопасности, файл подкачки. Если войти больше нельзя, сервер сам вернёт всё как было. <a href="doc.html?doc=first-server.md#protect-the-server">Как защитить сервер</a></dd></div>
             <div><dt><b class="lamp" aria-hidden="true"></b>Квоты</dt><dd>300 ГБ на пользователя и сервер за любые 30 дней, если не задать другое число. Агент блокирует того, кто превысил лимит. В дату окончания доступ закрывается сам.</dd></div>
             <div><dt><b class="lamp" aria-hidden="true"></b>Проверки</dt><dd><code>user probe</code> отправляет HTTPS-запрос через доступ пользователя, так же, как клиент, и сравнивает профили сервера: работает или нет, задержка, скорость. Автоматические проверки повторяют его с вашего компьютера. <a href="doc.html?doc=probes.md">Проверка трафика</a></dd></div>
             <div><dt><b class="lamp" aria-hidden="true"></b>Мониторинг</dt><dd>Prometheus, Grafana и Alertmanager с уведомлениями в Telegram. Включаются по желанию, не открыты в интернет и рассчитаны на серверы с 1 ГБ памяти. <a href="doc.html?doc=monitoring.md">Руководство по мониторингу</a></dd></div>
@@ -572,7 +572,7 @@
               <li><strong>Домен</strong>, который на него указывает. Домена ещё нет? Для первой пробы подойдёт IP-адрес сервера.</li>
               <li><strong>Компьютер</strong> с macOS, Linux или Windows.</li>
             </ul>
-            <p>Сначала один раз подключитесь к серверу через <code>ssh</code> и сверьте ключ хоста: незнакомый сервер XrayKeeper не примет. Для рабочей среды подготовьте машину <a href="https://github.com/agentram/xraykeeper/blob/main/README.ansible.md">плейбуками Ansible</a>.</p>
+            <p>Сначала один раз подключитесь к серверу через <code>ssh</code> и сверьте ключ хоста: незнакомый сервер XrayKeeper не примет. Затем <a href="doc.html?doc=first-server.md#protect-the-server">защитите сервер</a> командой <code>xraykeeper server protect</code>.</p>
             <p class="actions downloads" data-download="core" hidden></p>
           </div>
           <ol class="commands">

@@ -1,7 +1,7 @@
 # Host setup with Ansible
 
 > **These playbooks go away in 2.6.0.** What they set on a server stays there and keeps working, and the 2.5 releases
-> keep the playbooks. For a new server you do not need them: see [Protect the server](docs/first-server.md#protect-the-server).
+> keep the playbooks. For a new server you do not need them: `xraykeeper server protect` [does it with one command](docs/first-server.md#protect-the-server).
 
 Use these playbooks to prepare and harden a production host before you install XrayKeeper on it. They are optional: `xraykeeper server init` can install Docker on a clean host by itself.
 

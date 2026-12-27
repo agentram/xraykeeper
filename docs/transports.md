@@ -106,8 +106,9 @@ the same as the TLS profile, but the TLS profile itself can stay off.
 The server needs Xray 26.12.22 or later. An older one keeps the open connections of a person whom you remove, so
 XrayKeeper refuses the profile there. `xraykeeper update apply <server>` updates it.
 
-1. Open `443/udp` in the panel of the provider and in the firewall of the server
-   (`ufw allow 443/udp`, or `xraykeeper_firewall_extra_udp_ports` with Ansible). Keep `80/tcp` open for the certificate.
+1. Open `443/udp` in the panel of the provider, and keep `80/tcp` open for the certificate. In the firewall of the
+   server the next deploy opens it, if [`server protect`](first-server.md#protect-the-server) turned the firewall on;
+   otherwise run `ufw allow 443/udp` there.
 2. Get the certificate, unless the server has one, and turn the profile on:
 
 ```bash
@@ -156,19 +157,9 @@ List profiles:
 ./xraykeeper server profile list <server>
 ```
 
-Enable an extra profile, here VLESS Encryption + XHTTP. Open its port through the host baseline first:
-
-```yaml
-# ansible/inventories/production/host_vars/<server-hostname>.yml
-xraykeeper_firewall_extra_tcp_ports:
-  - 13180
-```
+Enable an extra profile, here VLESS Encryption + XHTTP. Allow `13180/tcp` in the panel of the provider first. In a firewall that [`server protect`](first-server.md#protect-the-server) turned on, the deploy opens it:
 
 ```bash
-cd ansible
-ANSIBLE_CONFIG=ansible.cfg ansible-playbook -i inventories/production/hosts.yml playbooks/host-maintenance.yml --limit <server-hostname>
-cd ..
-
 ./xraykeeper server profile enable <server> vless-xhttp-vlessenc
 ./xraykeeper deploy <server>
 ./xraykeeper doctor <server>
@@ -189,7 +180,7 @@ The TLS profile owns `443/tcp`, so switch to it instead of enabling it next to T
 This works for both `vpn` and `proxy` servers. On a proxy, use its own domain and certificate; preset routing and HAProxy failover stay in place. Attached VPN backends must keep `vless-reality-tcp-vision` enabled on `443/tcp`: the TLS profile changes only the client-to-proxy connection.
 
 1. Create an `A` record that points the domain to the server, and save it with `./xraykeeper server set-domain <server> <domain>`.
-2. Allow incoming `80/tcp` and `443/tcp`, in the panel of the provider and in the firewall of the server. Keep port 80 open: each renewal needs it.
+2. Allow incoming `80/tcp` and `443/tcp`, in the panel of the provider; [`server protect`](first-server.md#protect-the-server) opens them in the firewall of the server. Keep port 80 open: each renewal needs it.
 3. Get the certificate, then switch:
 
 ```bash

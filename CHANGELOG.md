@@ -7,7 +7,7 @@ The format is based on Keep a Changelog and this repository uses plain semantic 
 ## 2.5.0
 
 The Ansible playbooks **go away in 2.6.0**. What they set on a server stays and keeps working. A new server does not
-need them.
+need them: `server init` installs Docker, and `server protect` does the rest.
 
 Ansible, until then:
 
@@ -36,6 +36,15 @@ Monitoring:
 
 Protection of a server:
 
+- `server protect <server>` turns off SSH logins with a password, turns on a firewall (`ufw`), lets security updates
+  install themselves and adds swap on a server with little memory. It shows a plan, asks once and changes only what is
+  missing. `--dry-run`, `--yes`, `--skip` and `--allow <port>/tcp` are there (#203).
+- It cannot lock you out: the server takes the change of the logins and of the firewall back after 5 minutes or at its
+  next start, unless a new connection with your key works before. The port of SSH and existing rules stay (#203).
+- `setup` offers it after the VPN works. A failure there does not fail the setup; `--protect yes|no` answers the
+  question (#203).
+- `deploy` and `server certificate` open missing ports in a firewall that `server protect` turned on. They never close
+  one (#203).
 - `doctor` says which protection is missing: SSH logins with a password alone, no firewall, no automatic security
   updates, no swap on a server with little memory, a table of tracked connections that is almost full. These are
   warnings with the next step. The exit status and updates stay as they were (#202).

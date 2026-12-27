@@ -533,7 +533,7 @@
         <div class="wrap">
           <h2>Running it</h2>
           <dl class="duties">
-            <div><dt><b class="lamp" aria-hidden="true"></b>Host setup</dt><dd>Ansible playbooks prepare Debian or Ubuntu: Docker, SSH with keys only, ufw, fail2ban, automatic security updates of the system, limits for logs. Automatic reboots are off by default. <a href="https://github.com/agentram/xraykeeper/blob/main/README.ansible.md">Ansible guide</a></dd></div>
+            <div><dt><b class="lamp" aria-hidden="true"></b>Host protection</dt><dd>One command shows a plan and sets up Debian or Ubuntu: SSH with keys only, a firewall, automatic security updates, swap. The server takes the change back by itself if you could no longer log in. <a href="doc.html?doc=first-server.md#protect-the-server">Protect the server</a></dd></div>
             <div><dt><b class="lamp" aria-hidden="true"></b>Quotas</dt><dd>300 GB per user and server in any 30 days unless you set another number. The agent blocks a user who is over the limit. An end date closes the access by itself.</dd></div>
             <div><dt><b class="lamp" aria-hidden="true"></b>Checks</dt><dd><code>user probe</code> sends an HTTPS request through a user’s access, the way a client does, and compares the profiles of a server: works or not, delay, speed. Automatic checks repeat it from your computer. <a href="doc.html?doc=probes.md">Traffic probes</a></dd></div>
             <div><dt><b class="lamp" aria-hidden="true"></b>Monitoring</dt><dd>Prometheus, Grafana and Alertmanager with alerts in Telegram. Optional, not open to the internet, and tuned for hosts with 1 GB of memory. <a href="doc.html?doc=monitoring.md">Monitoring guide</a></dd></div>
@@ -569,7 +569,7 @@
               <li><strong>A domain name</strong> that points to it. No domain yet? Use the IP address of the server in its place for a first try.</li>
               <li><strong>A computer</strong> with macOS, Linux or Windows.</li>
             </ul>
-            <p>Connect to the server once with <code>ssh</code> first and check its host key: XrayKeeper refuses a server it does not know. For production, prepare the host with the <a href="https://github.com/agentram/xraykeeper/blob/main/README.ansible.md">Ansible playbooks</a>.</p>
+            <p>Connect to the server once with <code>ssh</code> first and check its host key: XrayKeeper refuses a server it does not know. Then <a href="doc.html?doc=first-server.md#protect-the-server">protect the server</a> with <code>xraykeeper server protect</code>.</p>
             <p class="actions downloads" data-download="core" hidden></p>
           </div>
           <ol class="commands">
