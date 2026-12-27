@@ -43,8 +43,10 @@ func (h *Handler) Close() error {
 // ServeHTTP gives everybody without a valid link or code the same empty 404, whatever they ask and
 // however they ask it. Nothing may tell them that this address serves subscriptions.
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	// Every request is read the same way, so an unfinished one waits on every path.
+	// Every request is read the same way, so an unfinished one waits on every path. It is read to its end,
+	// because nginx reports an error when the answer comes while it still sends.
 	body, _ := io.ReadAll(io.LimitReader(r.Body, maxActivation+1))
+	_, _ = io.Copy(io.Discard, r.Body)
 	if r.URL.Path == "/health" && fromInside(r) {
 		_, _ = io.WriteString(w, "ok\n")
 		return
@@ -294,7 +296,7 @@ func Serve(ctx context.Context, opts ServeOptions) error {
 		}
 	}
 	server := &http.Server{
-		Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second,
+		Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 20 * time.Second,
 		IdleTimeout: 30 * time.Second, MaxHeaderBytes: 8192,
 		ErrorLog: log.New(io.Discard, "", 0),
 	}

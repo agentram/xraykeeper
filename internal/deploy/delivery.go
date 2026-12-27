@@ -62,6 +62,10 @@ func injectSubscriptionDelivery(compose []byte, origin string) []byte {
 // the delivery service, so an address without a valid link has the answer of any unknown page, and the
 // apps still learn from the 404 that a subscription is gone. X-Forwarded-For tells the service that
 // the request came from outside.
+// A page that is a file never reads the body of a request. So the service gets it unbuffered and answers one
+// that never ends, where nginx would hang up without a word. Only a body without a length that is too large
+// becomes a 404 here: with a length, nginx refuses it (413) on every site. While the service is down the
+// answer stays 502, because a 404 would tell the apps that their subscription is gone.
 // Nothing is logged: subscription URLs and activation bodies are credentials.
 const deliveryLocations = `  location / {
     try_files $uri $uri/ @delivery;
@@ -76,8 +80,10 @@ const deliveryLocations = `  location / {
     proxy_pass http://` + DeliveryListen + `;
     proxy_set_header X-Forwarded-For unknown;
     proxy_intercept_errors on;
+    proxy_http_version 1.1;
+    proxy_request_buffering off;
     error_page 404 /404.html;
-    error_page 400 431 =404 /404.html;
+    error_page 400 413 431 =404 /404.html;
     error_log /dev/null emerg;
   }
 `

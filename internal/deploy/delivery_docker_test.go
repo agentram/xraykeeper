@@ -108,7 +108,7 @@ func TestDeliveryIsHiddenBehindTheSite(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer conn.Close()
-		_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+		_ = conn.SetDeadline(time.Now().Add(25 * time.Second))
 		request = strings.Replace(request, "\r\n", "\r\nHost: vpn.example.test\r\nConnection: close\r\n", 1)
 		if _, err := io.WriteString(conn, request); err != nil {
 			t.Fatal(err)
@@ -140,6 +140,8 @@ func TestDeliveryIsHiddenBehindTheSite(t *testing.T) {
 		"POST PATH HTTP/1.1\r\nContent-Type: application/json\r\nContent-Length: 24\r\n\r\n{\"code\":\"\",\"session\":\"\"}",
 		"POST PATH HTTP/1.1\r\nExpect: 100-continue\r\nContent-Length: 8\r\n\r\nnot json",
 		"POST PATH HTTP/1.1\r\nContent-Length: 3000\r\n\r\n" + strings.Repeat("x", 3000),
+		"POST PATH HTTP/1.1\r\nContent-Length: 900000\r\n\r\n" + strings.Repeat("x", 900000),
+		"POST PATH HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n" + strings.Repeat("ffff\r\n"+strings.Repeat("x", 0xffff)+"\r\n", 32) + "0\r\n\r\n",
 	}
 	paths := []string{"/health", "/activate", "/sub/", "/sub/x", "/sub/" + id + "/" + strings.Repeat("A", 43), "/sub/" + strings.Repeat("0", 32) + "/" + token, "/device/x/y"}
 	same := func(name, status string) {
@@ -160,6 +162,15 @@ func TestDeliveryIsHiddenBehindTheSite(t *testing.T) {
 		}
 	}
 	same("the usual 404 page", "HTTP/1.1 404 Not Found\r\nServer: nginx")
+	// A page of a site does not wait for the body of a request, so its size and its end change nothing.
+	unknown := get("/some-page")
+	for _, request := range append(requests[len(requests)-2:], "POST PATH HTTP/1.1\r\nContent-Length: 60\r\n\r\nnever ends") {
+		for _, path := range []string{"/some-page", "/activate"} {
+			if got := ask(strings.Replace(request, "PATH", path, 1)); got != unknown {
+				t.Errorf("%.60q %s: %q", request, path, got)
+			}
+		}
+	}
 	if got := get("/"); !strings.HasSuffix(got, firstPage) {
 		t.Errorf("the first page: %q", got)
 	}
