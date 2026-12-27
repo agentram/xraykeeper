@@ -84,27 +84,28 @@ if [ "$mode" != inside ]; then systemctl stop ` + changeUnit + `.service 2>/dev/
     rm -f ` + SSHFile + ` ` + SSHFile + `.new
   fi && reload_ssh
 }
-# ufw lets everything through after it stops, also what Docker stopped before.
-back_off() {
-  ufw --force disable || return 1
-  for tables in iptables ip6tables; do
-    policy=$(cat "$d/$tables" 2>/dev/null)
-    if [ -n "$policy" ]; then "$tables" -w 10 -P FORWARD "$policy"; fi
-  done
-  return 0
+back_off() { ufw --force disable; }
+# ufw lets everything through after it stops, also what Docker stopped before. In one that somebody turned on
+# since then the policy is theirs.
+back_forward() {
+  if [ -e "$d/ufw-off" ]; then return 1; fi
+  policy=$(cat "$file") || return 1
+  case "$(ufw status)" in "Status: active"*) return 0 ;; esac
+  if [ -n "$policy" ]; then "${step%%:*}" -w 10 -P FORWARD "$policy"; fi
 }
 back_default() { cp -p "$d/ufw.default" /etc/default/ufw && ufw reload; }
 back_rules() {
   if [ -e "$d/ufw.default" ]; then return 1; fi
+  added=$(ufw show added) || return 1
   while read -r port; do
-    if ufw show added | grep -qxF "ufw allow $port comment '` + ruleComment + `'"; then
+    if printf '%s\n' "$added" | grep -qxF "ufw allow $port comment '` + ruleComment + `'"; then
       ufw delete allow "$port" </dev/null || return 1
     fi
   done <"$d/rules"
 }
 back_mark() { rm -f ` + firewallMark + `; }
 # The rules go last: before them the firewall has to let in again what it did.
-steps="ssh:ssh ufw-off:off ufw.default:default rules:rules mark:mark"
+steps="ssh:ssh ufw-off:off iptables:forward ip6tables:forward ufw.default:default rules:rules mark:mark"
 while :; do
   failed=""
   for step in $steps; do
@@ -272,6 +273,8 @@ echo ` + Confirmed
 // UndoScript takes an unconfirmed change back now. Of a confirmed one it only removes the saved files. When a
 // step of the return fails, the server goes on trying.
 const UndoScript = `d=` + stateDir + `
+# From here on a confirmation that is still on its way comes too late.
+mv "$d/armed" "$d/undoing" 2>/dev/null
 if [ -e "$d/confirmed" ]; then rm -rf "$d" ` + bootFiles + ` && echo ` + Confirmed + `; exit; fi
 if [ -e "$d/undo.sh" ]; then /bin/sh "$d/undo.sh" now >&2; else rm -rf "$d"; fi
 if [ -e "$d" ]; then

@@ -50,10 +50,16 @@ case "$ssh_unit" in *.service)
   since=$(TZ=UTC systemctl show "$ssh_unit" -p StateChangeTimestamp 2>/dev/null)
   since=${since#*=}
   if [ -n "$since" ] && since=$(date -u -d "$since" +%s 2>/dev/null); then
-    echo SSH_LOADED_READ=1
-    for file in /etc/ssh/sshd_config /etc/ssh/sshd_config.d /etc/ssh/sshd_config.d/*.conf; do
-      if [ "$(stat -c %Z "$file" 2>/dev/null || echo 0)" -gt "$since" ]; then echo "SSH_NEWER=$file"; fi
-    done
+    # Only root can look into the folder on some servers.
+    if newer=$(as_root sh -c '
+      for file in /etc/ssh/sshd_config /etc/ssh/sshd_config.d /etc/ssh/sshd_config.d/*.conf; do
+        if [ ! -e "$file" ]; then continue; fi
+        changed=$(stat -c %Z "$file") || exit 1
+        if [ "$changed" -gt "$1" ]; then echo "SSH_NEWER=$file"; fi
+      done' sh "$since"); then
+      echo SSH_LOADED_READ=1
+      printf '%s\n' "$newer"
+    fi
   fi ;;
 esac
 # sshd -T does not show what a Match block changes. A block ends with its file.
@@ -68,7 +74,7 @@ prefixed SSH_MATCH awk '
     sub(/^[^ \t=]+[ \t]*=?[ \t]*"?/, "", value)
     if (key == "match") { block = line; next }
     if (block != "" && value ~ /^yes/ && (key == "passwordauthentication" || key == "kbdinteractiveauthentication" || key == "challengeresponseauthentication") && !seen[block]++) print block
-  }' $(ls -d /etc/ssh/sshd_config /etc/ssh/sshd_config.d/*.conf 2>/dev/null)
+  }' $(as_root sh -c 'ls -d /etc/ssh/sshd_config /etc/ssh/sshd_config.d/*.conf')
 for unit in ssh.socket sshd.socket; do
   if active "$unit"; then systemctl show "$unit" -p Listen 2>/dev/null | sed 's/^/SSH_SOCKET=/'; fi
 done

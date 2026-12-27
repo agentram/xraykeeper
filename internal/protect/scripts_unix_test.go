@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -19,8 +20,10 @@ type stubServer struct {
 }
 
 var stubs = map[string]string{
-	"id":    `echo 0`,
-	"flock": `:`,
+	"id": `echo 0`,
+	// A real lock on the file that the shell opened: it belongs to the shell and stays after perl ends.
+	"flock": `wait=2; if [ "$1" = -n ]; then wait=6; fi
+exec perl -e 'open(my $f, ">&=", 9) or exit 2; flock($f, $ARGV[0]) or exit 1' "$wait"`,
 	"sync":  `:`,
 	"sleep": `echo "$1" >>"$R/slept"`,
 	"date":  `cat "$R/since"`,
@@ -46,7 +49,7 @@ cat "$R"/etc/ssh/sshd_config.d/*.conf "$R/etc/ssh/sshd_config" | awk '
 	"ufw": `rules=$R/rules
 case "$*" in
 status*) if [ -e "$R/active" ]; then echo "Status: active"; else echo "Status: inactive"; fi ;;
-"show added") echo "Added user rules:"; cat "$rules" ;;
+"show added") fails show; echo "Added user rules:"; cat "$rules" ;;
 "allow "*) fails allow; echo "ufw allow $2 comment '$4'" >>"$rules" ;;
 "delete allow "*) fails delete; grep -v "^ufw allow $3 " "$rules" >"$rules.new"; mv "$rules.new" "$rules" ;;
 "default deny incoming") sed 's/ACCEPT/DROP/' "$R/etc/default/ufw" >"$R/ufw.new"; cat "$R/ufw.new" >"$R/etc/default/ufw" ;;
@@ -54,7 +57,7 @@ status*) if [ -e "$R/active" ]; then echo "Status: active"; else echo "Status: i
 "--force disable") fails disable; rm -f "$R/active"; echo ACCEPT >"$R/forward" ;;
 reload) fails ufw-reload ;;
 esac`,
-	"iptables":  `[ "$1" != -w ] || shift 2; case "$1" in -S) echo "-P FORWARD $(cat "$R/forward")" ;; -P) echo "$3" >"$R/forward" ;; esac`,
+	"iptables":  `[ "$1" != -w ] || shift 2; case "$1" in -S) echo "-P FORWARD $(cat "$R/forward")" ;; -P) fails forward; echo "$3" >"$R/forward" ;; esac`,
 	"ip6tables": `:`,
 }
 
@@ -240,19 +243,20 @@ func TestReturnTriesAgain(t *testing.T) {
 	eachChange(t, func(t *testing.T, s stubServer, plan Plan, before string, rulesStay bool) {
 		// Without a connection the timer runs undo.sh, and has minutes.
 		for script, times := range map[string]string{UndoScript: "1\n", "/bin/sh " + stateDir + "/undo.sh": "8\n"} {
-			s.run(plan.GuardedScript(time.Minute))
-			steps := []string{"reload", "disable", "ufw-reload", "delete"}
-			for _, step := range steps {
-				s.write("fail-"+step, times)
+			for _, steps := range [][]string{{"reload", "disable", "forward", "ufw-reload", "delete"}, {"show"}} {
+				s.run(plan.GuardedScript(time.Minute))
+				for _, step := range steps {
+					s.write("fail-"+step, times)
+				}
+				if out, ok := s.run(script); !ok || steps[0] == "reload" && s.read("slept") == "(none)" {
+					t.Errorf("%v: %q %v, waited %q", steps, out, ok, s.read("slept"))
+				}
+				for _, step := range steps {
+					os.Remove(filepath.Join(s.root, "fail-"+step))
+				}
+				os.Remove(filepath.Join(s.root, "slept"))
+				s.back(before, rulesStay)
 			}
-			if out, ok := s.run(script); !ok || s.read("slept") == "(none)" {
-				t.Errorf("%q %v, waited %q", out, ok, s.read("slept"))
-			}
-			for _, step := range steps {
-				os.Remove(filepath.Join(s.root, "fail-"+step))
-			}
-			os.Remove(filepath.Join(s.root, "slept"))
-			s.back(before, rulesStay)
 		}
 	})
 }
@@ -279,6 +283,51 @@ func TestReturnThatFailsGoesOnLater(t *testing.T) {
 		t.Error("the ufw that somebody turned on is off")
 	}
 	s.run("ufw --force disable; echo DROP >\"$R/forward\"")
+	s.back(before, true)
+}
+
+// Only one return works at a time, and a confirmation cannot come between.
+func TestReturnsAndConfirmationTakeTurns(t *testing.T) {
+	t.Parallel()
+	s := newStubServer(t, nil)
+	before := s.protection()
+	s.run(NewPlan(fresh(t), vpn).GuardedScript(time.Minute))
+	changed := s.protection()
+	lock, err := os.OpenFile(s.root+undoLock, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := s.run("/bin/sh " + stateDir + "/undo.sh inside"); !ok || s.protection() != changed {
+		t.Fatal("a return started while another one had the lock")
+	}
+	done := make(chan string)
+	go func() {
+		out, _ := s.run(UndoScript)
+		done <- out
+	}()
+	for i := 0; s.read(strings.TrimPrefix(stateDir, "/")+"/undoing") == "(none)"; i++ {
+		if i > 500 {
+			t.Fatal("the return did not start")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if out, _ := s.run(ConfirmScript); out != TakenBack {
+		t.Errorf("a confirmation during the return: %q", out)
+	}
+	time.Sleep(500 * time.Millisecond) // enough for a return that does not wait
+	if s.protection() != changed {
+		t.Error("the return did not wait for the lock")
+	}
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_UN); err != nil {
+		t.Fatal(err)
+	}
+	if out := <-done; out != TakenBack {
+		t.Errorf("the return: %q", out)
+	}
 	s.back(before, true)
 }
 
