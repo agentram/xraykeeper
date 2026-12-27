@@ -105,3 +105,17 @@ func sentModes(t *testing.T, role string, umask int) map[string]os.FileMode {
 		modes[strings.TrimSuffix(header.Name, "/")] = header.FileInfo().Mode().Perm()
 	}
 }
+
+// The archive holds the keys of the server and of the users, and everybody can list the temporary folder.
+func TestBundleArchiveIsClosedForOthers(t *testing.T) {
+	old := syscall.Umask(0)
+	defer syscall.Umask(old)
+	archive, err := bundleArchive(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(archive)
+	if info, err := os.Stat(archive); err != nil || info.Mode().Perm() != 0o600 || info.Size() == 0 {
+		t.Fatalf("%v %v", info, err)
+	}
+}

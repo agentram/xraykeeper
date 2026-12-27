@@ -2,11 +2,11 @@ package deploy
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -139,13 +139,27 @@ func withRemoteTimeout(timeout time.Duration, cmd string) string {
 	return fmt.Sprintf("if command -v timeout >/dev/null 2>&1; then timeout %d sh -c %s; else sh -c %s; fi", seconds, quoted, quoted)
 }
 
+// bundleArchive packs the bundle into a new temporary file. It holds the keys of the server and of the users,
+// so only its owner may read it, also in a temporary folder that everybody can list.
+func bundleArchive(bundleDir string) (string, error) {
+	file, err := os.CreateTemp("", "xraykeeper-*.tar.gz") // mode 0600
+	if err != nil {
+		return "", err
+	}
+	if err := errors.Join(file.Close(), createTarGz(file.Name(), bundleDir)); err != nil {
+		_ = os.Remove(file.Name())
+		return "", err
+	}
+	return file.Name(), nil
+}
+
 // UploadBundle archives the local bundle, then sends it and extracts it into the staging directory in one session.
 func UploadBundle(ctx context.Context, runner Runner, cfg ssh.Config, bundleDir string) error {
-	tarPath := filepath.Join(os.TempDir(), fmt.Sprintf("xraykeeper-%d.tar.gz", time.Now().UnixNano()))
-	defer os.Remove(tarPath)
-	if err := createTarGz(tarPath, bundleDir); err != nil {
+	tarPath, err := bundleArchive(bundleDir)
+	if err != nil {
 		return fmt.Errorf("create bundle archive: %w", err)
 	}
+	defer os.Remove(tarPath)
 	uploadCtx, cancel := ssh.TimeoutCtx(ctx, uploadCopyTimeout+uploadExtractTimeout)
 	defer cancel()
 	if _, err := runner.ExecFile(uploadCtx, cfg, tarPath, withRemoteTimeout(uploadExtractTimeout, buildExtractCommand())); err != nil {
