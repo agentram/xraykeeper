@@ -51,7 +51,8 @@ or a deploy that passed its checks, XrayKeeper removes the images of its earlier
 - the images of the running version and of the version before it, so the way back needs no download. A backup
   of an older version downloads its images again when you restore it;
 - images, containers and volumes of other programs, and an image that was on the server before XrayKeeper
-  needed it.
+  needed it. This is known only since 2.4.0: on an older installation, an image of a version that XrayKeeper used
+  counts as its own, even if you had downloaded it yourself.
 
 The same without an update, for example when the disk is full:
 
