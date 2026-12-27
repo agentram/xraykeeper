@@ -1,0 +1,98 @@
+package xraycfg
+
+import (
+	"errors"
+	"fmt"
+	"net"
+	"strconv"
+	"strings"
+
+	"xraykeeper/internal/model"
+)
+
+// The own site behind REALITY. REALITY passes every visitor without a key on to its target. Here the target
+// is an inbound of the same Xray, which reads the name that the visitor asks for: the own domain goes to
+// an inbound with its certificate and from there to the web service, everything else goes unopened to the
+// target of the server. Xray does this and not the web service, because REALITY needs its target for
+// every connection of a user: the VPN must not end with the web service.
+const (
+	// OwnTarget is the REALITY target: a port alone means this machine, here the Xray container. A socket
+	// file would do without a port, but Xray 26.3 cannot pass its connections on.
+	OwnTarget     = "8446"
+	ownTargetPort = 8446
+	// RealityTargetTag is the inbound on it. Its settings have the target of the server.
+	RealityTargetTag = "reality-target"
+	// OwnSiteTag is the inbound with the certificate of the domain.
+	OwnSiteTag = "own-site"
+	// Both inbounds are on the loopback of the Xray container, so nobody else reaches them.
+	ownSiteAddress = "127.0.0.1"
+	ownSitePort    = 8445
+)
+
+func checkOwnSite(spec Spec) error {
+	if spec.Role == model.ServerRoleProxy || !includesProfile(spec.EnabledProfiles, model.TransportProfileRealityTCPVision) && !includesProfile(spec.EnabledProfiles, model.TransportProfileXHTTPReality) ||
+		includesProfile(spec.EnabledProfiles, model.TransportProfileTLSSelfSNIWeb) {
+		return errors.New("the own site behind REALITY needs a vpn server with REALITY on 443/tcp")
+	}
+	if strings.TrimSpace(spec.Domain) == "" || net.ParseIP(strings.TrimSpace(spec.Domain)) != nil {
+		return errors.New("the own site behind REALITY requires a server domain")
+	}
+	return CheckTarget(spec.RealityTarget)
+}
+
+// CheckTarget reports whether the own site can stand next to a REALITY target.
+func CheckTarget(target string) error {
+	_, _, err := splitTarget(target)
+	return err
+}
+
+// splitTarget reads a REALITY target as Xray does: a port alone is a service on the same machine.
+func splitTarget(target string) (string, int, error) {
+	target = strings.TrimSpace(target)
+	host, port, err := net.SplitHostPort(target)
+	if err != nil {
+		host, port = "localhost", target
+	}
+	number, err := strconv.ParseUint(port, 10, 16)
+	if err != nil || number == 0 || host == "" {
+		return "", 0, fmt.Errorf("the REALITY target %q is not host:port, so the server cannot show its own site too", target)
+	}
+	return host, int(number), nil
+}
+
+func ownSiteInbounds(spec Spec) []any {
+	host, port, _ := splitTarget(spec.RealityTarget) // checked before
+	site := vlessInboundWithSettings(OwnSiteTag, ownSitePort, []map[string]any{}, map[string]any{
+		"network":     "tcp",
+		"security":    "tls",
+		"tlsSettings": tlsSettings(spec, "http/1.1"),
+	}, map[string]any{"fallbacks": []any{map[string]any{"dest": spec.TLSSelfSNIFallbackDest}}})
+	site["listen"] = ownSiteAddress
+	delete(site, "sniffing")
+	return []any{
+		map[string]any{
+			"tag":      RealityTargetTag,
+			"listen":   ownSiteAddress,
+			"port":     ownTargetPort,
+			"protocol": "dokodemo-door",
+			"settings": map[string]any{"address": host, "port": port, "network": "tcp"},
+			"sniffing": map[string]any{"enabled": true, "destOverride": []string{"tls"}, "routeOnly": true},
+		},
+		site,
+	}
+}
+
+func ownSiteOutbounds() []any {
+	return []any{
+		// The name of the target is resolved by the system, as REALITY itself does.
+		map[string]any{"protocol": "freedom", "tag": RealityTargetTag},
+		map[string]any{"protocol": "freedom", "tag": OwnSiteTag, "settings": map[string]any{"redirect": net.JoinHostPort(ownSiteAddress, strconv.Itoa(ownSitePort))}},
+	}
+}
+
+func ownSiteRules(spec Spec) []any {
+	return []any{
+		map[string]any{"type": "field", "inboundTag": []string{RealityTargetTag}, "domain": []string{"full:" + strings.ToLower(strings.TrimSpace(spec.Domain))}, "outboundTag": OwnSiteTag},
+		map[string]any{"type": "field", "inboundTag": []string{RealityTargetTag}, "outboundTag": RealityTargetTag},
+	}
+}

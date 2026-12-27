@@ -39,13 +39,11 @@ func (a *App) newServerSetDomainCmd() *cobra.Command {
 				fmt.Fprintf(a.output(), "%s uses the domain %s already\n", srv.Name, domain)
 				return nil
 			}
+			if srv.Delivers {
+				return fmt.Errorf("%s delivers subscriptions at its domain; turn that off first with `xraykeeper server delivery %s --disable`", srv.Name, srv.Name)
+			}
 			if usesSelfSNIProfile(*srv) {
 				// Links carry the domain as the name in the certificate.
-				if on, err := a.store.SubscriptionDelivery(a.ctx, srv.ID); err != nil {
-					return err
-				} else if on {
-					return fmt.Errorf("%s delivers subscriptions at its domain; turn that off first with `xraykeeper server delivery %s --disable`", srv.Name, srv.Name)
-				}
 				return fmt.Errorf("%s uses its domain for the TLS profile and its certificate; run `xraykeeper server profile switch %s vless-reality-tcp-vision` and deploy before you change the domain", srv.Name, srv.Name)
 			}
 			if srv.IsTransportProfileEnabled(model.TransportProfileHysteria2) {

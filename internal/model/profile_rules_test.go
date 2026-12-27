@@ -34,7 +34,8 @@ func TestProfileReasons(t *testing.T) {
 		"attached to an entry":     {primary: plain, enabled: reality + "," + plain, facts: ProfileFacts{Entry: "front", Attached: true}, change: ProfileDisable, profile: reality, want: []string{ReasonEntryNeeds}, param: "state=attached"},
 		"an entry still routes":    {enabled: reality, facts: ProfileFacts{HasDomain: true, Entry: "front"}, change: ProfileMakeDefault, profile: tls, want: []string{"-" + ReasonCertificate, ReasonEntryNeeds}},
 		"entry keeps REALITY":      {enabled: reality, facts: ProfileFacts{Entry: "front", Attached: true}, change: ProfileEnable, profile: plain},
-		"delivery loses TLS":       {enabled: tls, facts: ProfileFacts{HasDomain: true, Delivery: true}, change: ProfileMakeDefault, profile: reality, want: []string{"-" + ReasonDeliveryRequires}, param: "profile=" + tls},
+		"delivery loses TLS":       {primary: plain, enabled: tls + "," + plain, facts: ProfileFacts{HasDomain: true, Delivery: true}, change: ProfileDisable, profile: tls, want: []string{"-" + ReasonDeliveryRequires}, param: "profile=" + tls},
+		"delivery gets REALITY":    {enabled: tls, facts: ProfileFacts{HasDomain: true, Delivery: true}, change: ProfileMakeDefault, profile: reality},
 		"certificate already used": {enabled: tls, facts: domain, change: ProfileEnable, profile: "hy2"},
 	} {
 		t.Run(name, func(t *testing.T) {

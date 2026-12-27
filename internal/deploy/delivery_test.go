@@ -91,18 +91,39 @@ func TestRenderBundleWithoutSubscriptionDelivery(t *testing.T) {
 	}
 }
 
-// Without the self-SNI origin there is nothing to serve delivery from. Dropping it from the
+// REALITY needs its target for every connection of a user, so the VPN must not wait for the web service.
+func TestRenderBundleDeliveryBehindReality(t *testing.T) {
+	const reality = model.TransportProfileRealityTCPVision
+	compose, nginx, dir := renderDeliveryBundle(t, reality, true)
+	for _, want := range []string{"xraykeeper-web:", "xraykeeper-delivery:", ":/etc/xray/certs:ro"} {
+		if !strings.Contains(compose, want) {
+			t.Errorf("compose misses %q:\n%s", want, compose)
+		}
+	}
+	if strings.Count(compose, "      - xraykeeper-web\n") != 1 /* delivery itself */ || !strings.Contains(nginx, "@delivery") {
+		t.Errorf("compose:\n%s\nnginx:\n%s", compose, nginx)
+	}
+	config, err := os.ReadFile(filepath.Join(dir, "xray", "config.json"))
+	if err != nil || !strings.Contains(string(config), `"own-site"`) {
+		t.Errorf("no own site in Xray: %v", err)
+	}
+	compose, nginx, dir = renderDeliveryBundle(t, reality, false)
+	config, err = os.ReadFile(filepath.Join(dir, "xray", "config.json"))
+	if err != nil || nginx != "" || strings.Contains(compose, "xraykeeper-web:") || strings.Contains(compose, "/etc/xray/certs") || strings.Contains(string(config), "own-site") {
+		t.Errorf("parts of the own site without delivery: %v\n%s", err, compose)
+	}
+}
+
+// Without REALITY or TLS on 443 there is nothing to serve delivery from. Dropping it from the
 // bundle would leave pushes and subscription URLs pointing at a server that no longer answers.
-func TestRenderBundleRefusesDeliveryWithoutSelfSNIOrigin(t *testing.T) {
+func TestRenderBundleRefusesDeliveryWithoutAProfileFor443(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		srv  model.Server
 	}{
-		{"no self-SNI profile", model.Server{
+		{"plain XHTTP only", model.Server{
 			Name: "vpn-a", XrayVersion: "26.3.27", Domain: "vpn-a.example.net",
-			PrimaryProfile: model.TransportProfileRealityTCPVision, EnabledProfiles: model.TransportProfileRealityTCPVision,
-			RealityPrivateKey: "priv", RealityPublicKey: "pub", RealityShortIDs: "abcd",
-			RealityServerName: "www.example.net", RealityTarget: "www.example.net:443",
+			PrimaryProfile: model.TransportProfilePlainXHTTP, EnabledProfiles: model.TransportProfilePlainXHTTP,
 		}},
 		{"HA proxy", model.Server{Name: "edge", Role: model.ServerRoleProxy, Domain: "edge.example.net"}},
 	} {

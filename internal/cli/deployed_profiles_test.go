@@ -412,3 +412,42 @@ func TestDeployedServerAsksOnlyWithoutARecord(t *testing.T) {
 		t.Fatalf("asked %d times, %v, %s", asked, err, live.EnabledProfilesCSV())
 	}
 }
+
+// Between `server delivery --enable` and the deploy the server has no certificate in its containers. A user
+// change then must not write a configuration that asks for it.
+func TestDeliveryIsNotLiveBeforeTheDeploy(t *testing.T) {
+	a := newTestAppWithServer(t, false)
+	const reality = model.TransportProfileRealityTCPVision
+	srv := profilesSavedAfterDeploy(t, a, reality)
+	srv.Domain = "vpn.example.test"
+	if err := a.store.UpdateServer(a.ctx, &srv); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.store.SetSubscriptionDelivery(a.ctx, srv.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := a.store.GetServerByID(a.ctx, srv.ID)
+	if err != nil || !saved.OwnSiteBehindReality() {
+		t.Fatalf("delivery is not known: %v", err)
+	}
+	a.remoteExecHook = func(ssh.Config, time.Duration, string) (ssh.Result, error) {
+		return ssh.Result{Stdout: `{"inbounds":[{"tag":"vless-reality","settings":{"clients":[]}}]}` + "\n" + serverConfigEnd}, nil
+	}
+	record := func(srv model.Server) {
+		t.Helper()
+		if err := a.store.AddDeployRevision(a.ctx, &model.DeployRevision{ServerID: srv.ID, Revision: "r", Status: "ok", Description: "core=2.6.0" + deployedProfilesText(srv)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if live, err := a.deployedServer(*saved); err != nil || live.OwnSiteBehindReality() || live.UsesCertificate() {
+		t.Errorf("from the server: %v, %v", live.Delivers, err)
+	}
+	record(srv) // before delivery
+	if live, err := a.deployedServer(*saved); err != nil || live.OwnSiteBehindReality() {
+		t.Errorf("from the record: %v, %v", live.Delivers, err)
+	}
+	record(*saved)
+	if live, err := a.deployedServer(*saved); err != nil || !live.OwnSiteBehindReality() {
+		t.Errorf("after the deploy: %v, %v", live.Delivers, err)
+	}
+}

@@ -50,7 +50,7 @@ type Input struct {
 	XrayAccessLogMaxBytes        string
 	TLSSelfSNICertDir            string
 	TLSSelfSNISiteDir            string
-	// SubscriptionDelivery serves prepared subscription bundles through the self-SNI web origin.
+	// SubscriptionDelivery serves prepared subscription bundles at the domain of the server.
 	SubscriptionDelivery bool
 	// DeliveryOrigin is the address that users open, such as https://vpn.example.net.
 	DeliveryOrigin string
@@ -167,10 +167,9 @@ func injectXrayCertificates(composeTpl []byte) []byte {
 	return []byte(strings.Replace(string(composeTpl), marker, "      - ${XRAYKEEPER_TLS_SELFSNI_CERT_DIR:-/opt/xraykeeper/certs}:/etc/xray/certs:ro\n"+marker, 1))
 }
 
-func injectTLSSelfSNIWeb(composeTpl []byte, profiles []string) []byte {
-	if !usesTLSSelfSNIProfile(profiles) {
-		return composeTpl
-	}
+// startWebFirst starts the web service before Xray, which is right where the TLS profile needs it. Behind
+// REALITY the VPN works without the web service, so there it does not wait for it.
+func startWebFirst(composeTpl []byte) []byte {
 	text := string(composeTpl)
 	dependsMarker := "    # XRAYKEEPER_XRAY_TLS_SELFSNI_DEPENDS_ON\n"
 	if strings.Contains(text, dependsMarker) {
@@ -182,7 +181,11 @@ func injectTLSSelfSNIWeb(composeTpl []byte, profiles []string) []byte {
 		text = strings.Replace(text, dependsMarker, depends, 1)
 	}
 	extraDependsMarker := "      # XRAYKEEPER_XRAY_TLS_SELFSNI_EXTRA_DEPENDS_ON\n"
-	text = strings.Replace(text, extraDependsMarker, "      - xraykeeper-web\n"+extraDependsMarker, 1)
+	return []byte(strings.Replace(text, extraDependsMarker, "      - xraykeeper-web\n"+extraDependsMarker, 1))
+}
+
+func injectWeb(composeTpl []byte) []byte {
+	text := string(composeTpl)
 	serviceMarker := "  # XRAYKEEPER_CAMOUFLAGE_WEB_SERVICE\n"
 	if strings.Contains(text, serviceMarker) {
 		webService := `  xraykeeper-web:
@@ -301,11 +304,13 @@ func renderEnv(in Input) (string, error) {
 // RenderBundle renders the full deployable bundle (config, compose files, env, monitoring assets) into a temp directory.
 func RenderBundle(in Input) (*Bundle, error) {
 	in.applyDefaults()
-	// Delivery is served by the self-SNI web origin. Refuse rather than drop it from the
-	// bundle: pushes and subscription URLs would keep pointing at this server.
-	if in.SubscriptionDelivery && (in.Server.IsProxy() || !usesTLSSelfSNIProfile(in.Server.NormalizedEnabledProfiles())) {
-		return nil, fmt.Errorf("subscription delivery on %s needs the self-SNI TLS profile on a backend server", in.Server.Name)
+	in.Server.Delivers = in.SubscriptionDelivery
+	// Refuse delivery rather than drop it from the bundle: pushes and subscription URLs would keep
+	// pointing at this server.
+	if in.SubscriptionDelivery && (in.Server.IsProxy() || !usesTLSSelfSNIProfile(in.Server.NormalizedEnabledProfiles()) && !in.Server.CanShowOwnSite()) {
+		return nil, fmt.Errorf("subscription delivery on %s needs REALITY or the TLS profile on 443/tcp of a backend server", in.Server.Name)
 	}
+	web := usesTLSSelfSNIProfile(in.Server.NormalizedEnabledProfiles()) || in.Server.OwnSiteBehindReality()
 
 	spec := xraycfg.Spec{
 		Role:                    in.Server.NormalizedRole(),
@@ -333,6 +338,7 @@ func RenderBundle(in Input) (*Bundle, error) {
 		TLSSelfSNICertFile:      xraycfg.DefaultTLSSelfSNICertFile,
 		TLSSelfSNIKeyFile:       xraycfg.DefaultTLSSelfSNIKeyFile,
 		TLSSelfSNIFallbackDest:  xraycfg.DefaultTLSSelfSNIFallbackDest,
+		OwnSite:                 in.Server.OwnSiteBehindReality(),
 		Users:                   in.Users,
 	}
 	// Before any file exists, so a refusal leaves nothing behind.
@@ -385,7 +391,12 @@ func RenderBundle(in Input) (*Bundle, error) {
 		return nil, err
 	}
 	composeTpl = injectXrayProfilePorts(composeTpl, in.Server.NormalizedEnabledProfiles())
-	composeTpl = injectTLSSelfSNIWeb(composeTpl, in.Server.NormalizedEnabledProfiles())
+	if web {
+		composeTpl = injectWeb(composeTpl)
+	}
+	if usesTLSSelfSNIProfile(in.Server.NormalizedEnabledProfiles()) {
+		composeTpl = startWebFirst(composeTpl)
+	}
 	delivery := in.SubscriptionDelivery
 	if delivery {
 		origin := ""
@@ -409,7 +420,7 @@ func RenderBundle(in Input) (*Bundle, error) {
 	if err := writeBundleFile(tmpDir, "docker-compose.yml", composeTpl); err != nil {
 		return nil, err
 	}
-	if usesTLSSelfSNIProfile(in.Server.NormalizedEnabledProfiles()) {
+	if web {
 		nginxCfg, err := AssetFS.ReadFile("templates/web/nginx.conf")
 		if err != nil {
 			return nil, err

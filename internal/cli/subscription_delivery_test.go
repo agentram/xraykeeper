@@ -94,14 +94,17 @@ func TestServerDeliveryCommand(t *testing.T) {
 }
 
 func TestValidateDeliveryHost(t *testing.T) {
-	ok := model.Server{Name: "a", Domain: "vpn.example.test", EnabledProfiles: model.TransportProfileTLSSelfSNIWeb}
-	if err := validateDeliveryHost(ok); err != nil {
-		t.Fatalf("valid host rejected: %v", err)
+	for _, profile := range []string{model.TransportProfileTLSSelfSNIWeb, model.TransportProfileRealityTCPVision, model.TransportProfileXHTTPReality} {
+		ok := model.Server{Name: "a", Domain: "vpn.example.test", RealityTarget: "www.example.net:443", PrimaryProfile: profile, EnabledProfiles: profile}
+		if err := validateDeliveryHost(ok); err != nil {
+			t.Errorf("%s: valid host rejected: %v", profile, err)
+		}
 	}
 	for name, srv := range map[string]model.Server{
-		"no self-SNI": {Name: "b", Domain: "vpn.example.test", EnabledProfiles: model.TransportProfileRealityTCPVision},
-		"IP domain":   {Name: "c", Domain: "192.0.2.10", EnabledProfiles: model.TransportProfileTLSSelfSNIWeb},
-		"no domain":   {Name: "d", EnabledProfiles: model.TransportProfileTLSSelfSNIWeb},
+		"no 443":    {Name: "b", Domain: "vpn.example.test", PrimaryProfile: model.TransportProfilePlainXHTTP, EnabledProfiles: model.TransportProfilePlainXHTTP},
+		"no port":   {Name: "e", Domain: "vpn.example.test", RealityTarget: "www.example.net", EnabledProfiles: model.TransportProfileRealityTCPVision},
+		"IP domain": {Name: "c", Domain: "192.0.2.10", EnabledProfiles: model.TransportProfileTLSSelfSNIWeb},
+		"no domain": {Name: "d", EnabledProfiles: model.TransportProfileTLSSelfSNIWeb},
 	} {
 		if validateDeliveryHost(srv) == nil {
 			t.Errorf("%s: host accepted", name)

@@ -126,19 +126,20 @@ func TestDeliveryChange(t *testing.T) {
 }
 
 func TestServerProfileRemovalWarnsWhenDeliveryStops(t *testing.T) {
-	const stops = "warning: subscription delivery at https://vpn.example.test stops: subscription delivery needs the self-SNI TLS profile enabled on this server"
+	const stops = "warning: subscription delivery at https://vpn.example.test stops: subscription delivery needs REALITY or the TLS profile on port 443 of this server"
 	for _, tc := range []struct {
 		name     string
 		delivery bool
+		warns    bool
 		run      func(env *relocateEnv) error
 	}{
-		{"disable with delivery", true, func(env *relocateEnv) error {
+		{"disable with delivery", true, true, func(env *relocateEnv) error {
 			return env.run(env.app.newServerProfileDisableCmd(), "edge", model.TransportProfileTLSSelfSNIWeb)
 		}},
-		{"switch with delivery", true, func(env *relocateEnv) error {
+		{"switch to REALITY with delivery", true, false, func(env *relocateEnv) error {
 			return env.run(env.app.newServerProfileSwitchCmd(), "edge", model.TransportProfileRealityTCPVision)
 		}},
-		{"disable without delivery", false, func(env *relocateEnv) error {
+		{"disable without delivery", false, false, func(env *relocateEnv) error {
 			return env.run(env.app.newServerProfileDisableCmd(), "edge", model.TransportProfileTLSSelfSNIWeb)
 		}},
 	} {
@@ -163,8 +164,8 @@ func TestServerProfileRemovalWarnsWhenDeliveryStops(t *testing.T) {
 			if usesSelfSNIProfile(*after) {
 				t.Fatal("self-SNI profile is still enabled")
 			}
-			if got := strings.Contains(env.out.String(), stops); got != tc.delivery {
-				t.Fatalf("delivery warning shown = %v, want %v:\n%s", got, tc.delivery, env.out)
+			if got := strings.Contains(env.out.String(), stops); got != tc.warns {
+				t.Fatalf("delivery warning shown = %v, want %v:\n%s", got, tc.warns, env.out)
 			}
 		})
 	}

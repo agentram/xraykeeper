@@ -62,7 +62,7 @@ docker-validate:
 	docker compose --env-file .env -f docker-compose.monitoring.yml config -q
 
 client-compatibility:
-	XRAYKEEPER_TEST_CLIENT_COMPAT=1 go test -v ./internal/cli -run '^TestClientCoreCompatibility$$' -count=1
+	XRAYKEEPER_TEST_CLIENT_COMPAT=1 go test -v ./internal/cli -run '^Test(ClientCoreCompatibility|OwnSiteBehindReality)$$' -count=1
 
 repo-hygiene:
 	./scripts/repo_hygiene_check.sh
