@@ -10,6 +10,7 @@ import (
 	"xraykeeper/internal/deploy"
 	"xraykeeper/internal/doctor"
 	"xraykeeper/internal/model"
+	"xraykeeper/internal/protect"
 	"xraykeeper/internal/ssh"
 )
 
@@ -334,5 +335,8 @@ func addRemoteSkips(report *doctor.Report, includeSSH bool) {
 	}
 	for _, name := range names {
 		report.Add(doctor.Check{Name: name, Status: doctor.StatusSkip, Message: "skipped due previous failure"})
+	}
+	for _, check := range protect.NotKnown("skipped due previous failure") {
+		report.Add(check)
 	}
 }

@@ -34,7 +34,7 @@ ssh root@<server-ip> ufw allow 443/tcp
 
 ## Protect the server
 
-`setup` and `server init` do not protect the server itself: **logins with a password stay on, and there is no firewall.** Everybody on the internet can try passwords, and every program on the server can be reached. Do these steps once. They work on Debian and Ubuntu, as root.
+`setup` and `server init` do not protect the server itself: **logins with a password stay on, and there is no firewall.** Everybody on the internet can try passwords, and every program on the server can be reached. `doctor` shows what is missing. Do these steps once. They work on Debian and Ubuntu, as root.
 
 1. Check from your computer that your key works without a password. Go on only when this prints `ok`:
 

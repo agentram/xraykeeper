@@ -136,6 +136,16 @@ Normal deploy after config/user/runtime changes:
 ./xraykeeper doctor <server>
 ```
 
+`doctor` also tells which protection of the server is missing. These lines are never `FAIL`, so they change neither the exit status nor an update, and the check changes nothing on the server. What it cannot read, for example without administrator rights, is `SKIP` with "not known". [Protect the server](first-server.md#protect-the-server) has the steps.
+
+| Check | `WARN` |
+| --- | --- |
+| SSH logins | a password alone is enough to log in, by the configuration that `sshd` uses. Exceptions in `Match` blocks are not checked |
+| Firewall | neither `ufw` nor another firewall closes the ports that nobody opened. The firewall of the provider cannot be seen from the server |
+| Security updates | they do not install themselves |
+| Swap | none, with less than 1.5 GB of memory |
+| Tracked connections | the table is 70% full or more; when it is full, new connections fail |
+
 Inspect logs:
 
 ```bash

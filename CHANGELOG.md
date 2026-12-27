@@ -31,6 +31,9 @@ Monitoring:
 
 Protection of a server:
 
+- `doctor` says which protection is missing: SSH logins with a password alone, no firewall, no automatic security
+  updates, no swap on a server with little memory, a table of tracked connections that is almost full. These are
+  warnings with the next step. The exit status and updates stay as they were (#202).
 - The guide for the first server says that password logins stay on and that there is no firewall, with the steps to
   change both (#200).
 

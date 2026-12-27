@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 
@@ -165,7 +166,12 @@ func (a *App) runDoctor(serverName string, opts doctorOptions) (doctor.Report, e
 		checks = append(checks, addServer(a.checkRealityTarget))
 	}
 	checks = append(checks, addServer(a.checkDisk), addServer(a.checkVersions))
-	for _, check := range runReadOnly(a.ctx, checks) {
+	groups := make([]func() []doctor.Check, 0, len(checks)+1)
+	for _, check := range checks {
+		groups = append(groups, func() []doctor.Check { return []doctor.Check{check()} })
+	}
+	groups = append(groups, func() []doctor.Check { return a.checkProtection(runner, cfg) })
+	for _, check := range slices.Concat(runReadOnly(a.ctx, groups)...) {
 		report.Add(check)
 	}
 
