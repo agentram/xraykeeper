@@ -353,7 +353,7 @@ func (b *bot) renderTrafficToday(ctx context.Context) (string, error) {
 	}, "\n"), nil
 }
 
-// renderQuotaSummary renders an overview of rolling-window quota usage.
+// renderQuotaSummary renders an overview of the quota usage.
 func (b *bot) renderQuotaSummary(ctx context.Context) (string, error) {
 	status, err := b.fetchQuotaStatus(ctx)
 	if err != nil {
@@ -361,7 +361,7 @@ func (b *bot) renderQuotaSummary(ctx context.Context) (string, error) {
 	}
 	over80, over95 := quotaPressure(status)
 	return strings.Join([]string{
-		"Quota Summary (rolling 30d)",
+		"Quota Summary (last 30 days, or since the user's day of the month, UTC)",
 		"Window start: " + defaultText(status.Window30DStart, "n/a"),
 		"Window end: " + defaultText(status.Window30DEnd, "n/a"),
 		fmt.Sprintf("Quota enabled users: %d", status.QuotaEnabledUsers),

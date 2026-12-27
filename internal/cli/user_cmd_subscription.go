@@ -68,7 +68,7 @@ func (a *App) subscriptionEntries(opts subscriptionSelection) ([]subscription.En
 				return nil, fmt.Errorf("invalid subscription client link")
 			}
 			parsed.Fragment = clientprofile.WithFlag(srv, "xraykeeper-"+username+"-"+srv.Name+"-"+profile)
-			entries = append(entries, subscription.Entry{Link: parsed.String(), ExpiresAt: user.ExpiryDate})
+			entries = append(entries, subscription.Entry{Link: parsed.String(), ExpiresAt: user.ServerExpiry()})
 		}
 	}
 	if len(entries) > subscription.MaxEntries {

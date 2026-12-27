@@ -20,6 +20,8 @@ func (a *App) userCmd() *cobra.Command {
 		a.newUserDiagnoseCmd(),
 		a.newUserDebugCmd(),
 		a.newUserQuotaSetCmd(false),
+		a.newUserQuotaPeriodCmd(false),
+		a.newUserExtendCmd(),
 		a.newUserQuotaResetCmd(),
 		a.newUserLinkCmd(),
 		a.newUserLinksCmd(),

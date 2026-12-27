@@ -431,6 +431,8 @@ func diffGlobalIdentityFields(left model.User, right model.User) []string {
 	}
 	if normalizeTimePtr(left.ExpiryDate) != normalizeTimePtr(right.ExpiryDate) {
 		out = append(out, "expiry_date")
+	} else if left.Renewal != right.Renewal {
+		out = append(out, "renewal")
 	}
 	if strings.TrimSpace(left.Notes) != strings.TrimSpace(right.Notes) {
 		out = append(out, "notes")
@@ -455,6 +457,8 @@ func globalIdentityFieldValue(u model.User, field string) string {
 		return "false"
 	case "expiry_date":
 		return normalizeTimePtr(u.ExpiryDate)
+	case "renewal":
+		return string(u.Renewal)
 	case "notes":
 		return strings.TrimSpace(u.Notes)
 	case "tags":
@@ -479,8 +483,8 @@ func applyCanonicalIdentity(dst *model.User, src model.User) bool {
 		dst.Enabled = src.Enabled
 		changed = true
 	}
-	if normalizeTimePtr(dst.ExpiryDate) != normalizeTimePtr(src.ExpiryDate) {
-		dst.ExpiryDate = cloneTimePtr(src.ExpiryDate)
+	if normalizeTimePtr(dst.ExpiryDate) != normalizeTimePtr(src.ExpiryDate) || dst.Renewal != src.Renewal {
+		dst.ExpiryDate, dst.Renewal = cloneTimePtr(src.ExpiryDate), src.Renewal
 		changed = true
 	}
 	if strings.TrimSpace(dst.Notes) != strings.TrimSpace(src.Notes) {
@@ -496,10 +500,10 @@ func applyCanonicalIdentity(dst *model.User, src model.User) bool {
 
 // applyQuota copies the traffic limit and reports whether it changed.
 func applyQuota(dst *model.User, src model.User) bool {
-	if dst.QuotaEnabled == src.QuotaEnabled && limitOf(*dst) == limitOf(src) {
+	if dst.QuotaEnabled == src.QuotaEnabled && limitOf(*dst) == limitOf(src) && dst.QuotaDay == src.QuotaDay {
 		return false
 	}
-	dst.QuotaEnabled, dst.TrafficLimitByte = src.QuotaEnabled, cloneInt64Ptr(src.TrafficLimitByte)
+	dst.QuotaEnabled, dst.TrafficLimitByte, dst.QuotaDay = src.QuotaEnabled, cloneInt64Ptr(src.TrafficLimitByte), src.QuotaDay
 	if !dst.QuotaEnabled {
 		dst.QuotaBlocked, dst.QuotaBlockedAt = false, nil
 	}

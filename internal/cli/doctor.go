@@ -140,6 +140,11 @@ func (a *App) runDoctor(serverName string, opts doctorOptions) (doctor.Report, e
 		checks = append(checks, func() doctor.Check { return a.checkProfilePort(runner, cfg, port) })
 	}
 	checks = append(checks, add(a.checkXrayConfig), addServer(a.checkAgentHealth))
+	if settings, err := a.settingsOf(*srv); err == nil {
+		if allowance, err := settings.allowance(); err == nil && allowance.GB > 0 {
+			checks = append(checks, func() doctor.Check { return a.checkAllowance(*srv, allowance) })
+		}
+	}
 	switch {
 	case deliveryErr != nil:
 		checks = append(checks, func() doctor.Check {
@@ -367,4 +372,23 @@ func splitRealityTargetHostPort(raw string) (string, string) {
 		return strings.TrimSpace(target[:idx]), strings.TrimSpace(target[idx+1:])
 	}
 	return target, ""
+}
+
+// checkAllowance compares the traffic of all people with the monthly allowance of the server.
+func (a *App) checkAllowance(srv model.Server, wanted model.TrafficAllowance) doctor.Check {
+	check := doctor.Check{Name: "Monthly traffic of the server", Status: doctor.StatusPass}
+	status, err := a.fetchQuotaStatus(srv, "")
+	switch {
+	case err != nil:
+		check.Status, check.Message = doctor.StatusSkip, "the agent did not answer"
+	case status.Allowance == nil || status.Allowance.TrafficAllowance != wanted:
+		check.Status, check.Message = doctor.StatusWarn, "the server does not have the saved allowance yet, so nobody warns when it is near"
+		check.Hint = fmt.Sprintf("Run `xraykeeper deploy %s`.", srv.Name)
+	case status.Allowance.Percent() >= model.AllowanceWarnPercent:
+		check.Status, check.Message = doctor.StatusWarn, "all users together: "+status.Allowance.String()
+		check.Hint = fmt.Sprintf("See who uses most with `xraykeeper user top --server %s`, set lower limits with `xraykeeper user quota-set`, or get a larger plan from your provider.", srv.Name)
+	default:
+		check.Message = "all users together: " + status.Allowance.String()
+	}
+	return check
 }

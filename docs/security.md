@@ -339,7 +339,7 @@ from there into a new workspace. With a new private key every user needs a new l
 
 ## Quota enforcement model
 
-- Quota window is rolling last `30d`.
+- Quota window is rolling last `30d`, or a month that starts on the day set with `user quota-period` at 00:00 UTC.
 - Default quota is `300 GB` when per-user limit is unset and quota is enabled.
 - User is blocked when `usage >= quota` and unblocked automatically when usage drops below quota window threshold.
 - Per-user speed limiting is intentionally out of scope in this stage.

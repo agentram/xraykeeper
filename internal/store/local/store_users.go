@@ -30,7 +30,39 @@ func (s *Store) inTx(ctx context.Context, fn func(*sql.Tx) error) error {
 
 // AddUser inserts a new user record (encrypting sensitive fields) and assigns its ID.
 func (s *Store) AddUser(ctx context.Context, u *model.User) error {
+	if err := s.markLimits(ctx, *u); err != nil {
+		return err
+	}
 	return s.inTx(ctx, func(tx *sql.Tx) error { return addUser(ctx, tx, u) })
+}
+
+// markLimits keeps releases before 2.4.0 away from a workspace with a traffic month or a renewal: they
+// would take the first end date for the last one and count 30 days. It comes before the change.
+func (s *Store) markLimits(ctx context.Context, users ...model.User) error {
+	for _, u := range users {
+		if u.QuotaDay != 0 || u.Renewal != "" {
+			return s.stampSchema(ctx, groupsSchemaVersion, groupsSchemaRelease)
+		}
+	}
+	return nil
+}
+
+// storedExpiry keeps the first end date of a renewal, so the record does not change with the time.
+func storedExpiry(u *model.User) *time.Time {
+	if u.Renewal == "" {
+		return u.ExpiryDate
+	}
+	first, _ := u.Renewal.First() // Validate has read it
+	return &first
+}
+
+// userColumns is what scanUser reads.
+func (s *Store) userColumns() string {
+	columns := "id, server_id, username, uuid, email, enabled, expiry_date, traffic_limit_byte, quota_enabled, quota_blocked, quota_blocked_at, notes, tags_csv, created_at, updated_at, "
+	if s.noLimits {
+		return columns + "0, ''"
+	}
+	return columns + "quota_day, renewal"
 }
 
 func addUser(ctx context.Context, db execer, u *model.User) error {
@@ -43,9 +75,9 @@ func addUser(ctx context.Context, db execer, u *model.User) error {
 	now := util.NowUTC().Format(time.RFC3339)
 	res, err := db.ExecContext(ctx, `
 		INSERT INTO users (
-			server_id, username, uuid, email, enabled, expiry_date, traffic_limit_byte, quota_enabled, quota_blocked, quota_blocked_at, notes, tags_csv, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, u.ServerID, u.Username, u.UUID, u.Email, boolToInt(u.Enabled), nullableTime(u.ExpiryDate), nullableInt64(u.TrafficLimitByte), boolToInt(u.QuotaEnabled), boolToInt(u.QuotaBlocked), nullableTime(u.QuotaBlockedAt), u.Notes, u.TagsCSV, now, now)
+			server_id, username, uuid, email, enabled, expiry_date, traffic_limit_byte, quota_enabled, quota_blocked, quota_blocked_at, notes, tags_csv, created_at, updated_at, quota_day, renewal
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, u.ServerID, u.Username, u.UUID, u.Email, boolToInt(u.Enabled), nullableTime(storedExpiry(u)), nullableInt64(u.TrafficLimitByte), boolToInt(u.QuotaEnabled), boolToInt(u.QuotaBlocked), nullableTime(u.QuotaBlockedAt), u.Notes, u.TagsCSV, now, now, u.QuotaDay, u.Renewal)
 	if err != nil {
 		return err
 	}
@@ -69,6 +101,9 @@ func addUserAsIs(ctx context.Context, db execer, u *model.User) error {
 
 // UpdateUser persists changes to an existing user record.
 func (s *Store) UpdateUser(ctx context.Context, u *model.User) error {
+	if err := s.markLimits(ctx, *u); err != nil {
+		return err
+	}
 	return s.inTx(ctx, func(tx *sql.Tx) error { return updateUser(ctx, tx, u) })
 }
 
@@ -78,9 +113,9 @@ func updateUser(ctx context.Context, db execer, u *model.User) error {
 	}
 	now := util.NowUTC().Format(time.RFC3339)
 	_, err := db.ExecContext(ctx, `
-		UPDATE users SET username=?, uuid=?, email=?, enabled=?, expiry_date=?, traffic_limit_byte=?, quota_enabled=?, quota_blocked=?, quota_blocked_at=?, notes=?, tags_csv=?, updated_at=?
+		UPDATE users SET username=?, uuid=?, email=?, enabled=?, expiry_date=?, traffic_limit_byte=?, quota_enabled=?, quota_blocked=?, quota_blocked_at=?, notes=?, tags_csv=?, updated_at=?, quota_day=?, renewal=?
 		WHERE id=?
-	`, u.Username, u.UUID, u.Email, boolToInt(u.Enabled), nullableTime(u.ExpiryDate), nullableInt64(u.TrafficLimitByte), boolToInt(u.QuotaEnabled), boolToInt(u.QuotaBlocked), nullableTime(u.QuotaBlockedAt), u.Notes, u.TagsCSV, now, u.ID)
+	`, u.Username, u.UUID, u.Email, boolToInt(u.Enabled), nullableTime(storedExpiry(u)), nullableInt64(u.TrafficLimitByte), boolToInt(u.QuotaEnabled), boolToInt(u.QuotaBlocked), nullableTime(u.QuotaBlockedAt), u.Notes, u.TagsCSV, now, u.QuotaDay, u.Renewal, u.ID)
 	if err != nil {
 		return err
 	}
@@ -95,19 +130,13 @@ func (s *Store) DeleteUser(ctx context.Context, serverID int64, username string)
 
 // GetUser returns a server's user by username.
 func (s *Store) GetUser(ctx context.Context, serverID int64, username string) (*model.User, error) {
-	user, err := scanUser(s.db.QueryRowContext(ctx, `
-		SELECT id, server_id, username, uuid, email, enabled, expiry_date, traffic_limit_byte, quota_enabled, quota_blocked, quota_blocked_at, notes, tags_csv, created_at, updated_at
-		FROM users WHERE server_id=? AND username=?
-	`, serverID, username))
+	user, err := scanUser(s.db.QueryRowContext(ctx, `SELECT `+s.userColumns()+` FROM users WHERE server_id=? AND username=?`, serverID, username))
 	return user, named("user", username, err)
 }
 
 // ListUsers returns all users for a server.
 func (s *Store) ListUsers(ctx context.Context, serverID int64) ([]model.User, error) {
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, server_id, username, uuid, email, enabled, expiry_date, traffic_limit_byte, quota_enabled, quota_blocked, quota_blocked_at, notes, tags_csv, created_at, updated_at
-		FROM users WHERE server_id=? ORDER BY username
-	`, serverID)
+	rows, err := s.db.QueryContext(ctx, `SELECT `+s.userColumns()+` FROM users WHERE server_id=? ORDER BY username`, serverID)
 	if err != nil {
 		return nil, err
 	}
@@ -125,10 +154,7 @@ func (s *Store) ListUsers(ctx context.Context, serverID int64) ([]model.User, er
 
 // ListEnabledUsers returns the enabled users for a server.
 func (s *Store) ListEnabledUsers(ctx context.Context, serverID int64) ([]model.User, error) {
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, server_id, username, uuid, email, enabled, expiry_date, traffic_limit_byte, quota_enabled, quota_blocked, quota_blocked_at, notes, tags_csv, created_at, updated_at
-		FROM users WHERE server_id=? AND enabled=1 ORDER BY username
-	`, serverID)
+	rows, err := s.db.QueryContext(ctx, `SELECT `+s.userColumns()+` FROM users WHERE server_id=? AND enabled=1 ORDER BY username`, serverID)
 	if err != nil {
 		return nil, err
 	}

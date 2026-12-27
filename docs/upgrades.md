@@ -212,6 +212,8 @@ the command line and from XrayKeeper Desk:
 ```
 
 - `server settings` shows what differs from the defaults. A secret is only `set` or `not set`.
+- `TRAFFIC_ALLOWANCE_GB=1000` is the traffic that your provider gives the server for a month, and
+  `TRAFFIC_ALLOWANCE_DAY=5` the day on which that month starts (1 to 28, UTC). See [monitoring](monitoring.md#monthly-allowance-of-a-server).
 - `NAME=` goes back to the default. A wrong name prints the list of names.
 - `set-settings` changes only the workspace; `deploy` changes the server.
 - A deploy uploads a saved Telegram token only when you changed this token, or to a new installation. A token that

@@ -67,7 +67,7 @@ func TestAddDeltaAndAdvanceCounterAtomic(t *testing.T) {
 
 	const counter = "user>>>bob>>>traffic>>>uplink"
 	now := time.Date(2026, 4, 5, 12, 0, 0, 0, time.UTC)
-	if err := store.AddDeltaAndAdvanceCounter(ctx, "bob@example.com", 500, 0, now, counter, 500); err != nil {
+	if err := store.AddDeltaAndAdvanceCounter(ctx, "bob@example.com", 500, 0, time.Time{}, now, counter, 500); err != nil {
 		t.Fatalf("add delta and advance counter: %v", err)
 	}
 
@@ -87,7 +87,7 @@ func TestAddDeltaAndAdvanceCounterAtomic(t *testing.T) {
 	}
 
 	// A zero delta must still advance the counter without creating spurious usage rows.
-	if err := store.AddDeltaAndAdvanceCounter(ctx, "bob@example.com", 0, 0, now.Add(time.Minute), counter, 700); err != nil {
+	if err := store.AddDeltaAndAdvanceCounter(ctx, "bob@example.com", 0, 0, now, now.Add(time.Minute), counter, 700); err != nil {
 		t.Fatalf("advance counter with zero delta: %v", err)
 	}
 	c, _, err = store.GetCounter(ctx, counter)

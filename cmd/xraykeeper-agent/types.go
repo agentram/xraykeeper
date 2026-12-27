@@ -14,6 +14,8 @@ type runtimeReq struct {
 
 type quotaSyncReq struct {
 	Users []model.QuotaUserPolicy `json:"users"`
+	// Allowance is missing in the calls of a version before 2.4.0. The saved one stays then.
+	Allowance *model.TrafficAllowance `json:"allowance,omitempty"`
 }
 
 type usersSyncReq struct {

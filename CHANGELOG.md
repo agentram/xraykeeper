@@ -28,6 +28,18 @@ Several users at once:
 - `user add --links <folder>` and `user links` write the links, and with `--qr` the QR codes, into a private
   folder (#161).
 
+Limits and end dates:
+
+- `user quota-period --day 15` counts the traffic of a user from the 15th of each month (00:00 UTC) instead of the
+  last 30 days. Existing limits stay as they are, and 30 rolling days stay the default (#164).
+- `user extend --period 1m` adds a period to the end date, and `user expiry-set --renew 1m` moves the end date on by
+  itself each time it comes (#164).
+- `server set-settings <server> TRAFFIC_ALLOWANCE_GB=1000 TRAFFIC_ALLOWANCE_DAY=5` tells how much traffic the provider
+  gives a server for a month. The Telegram bot and `doctor` warn when all users together come near it (#164).
+- Traffic that passed while the agent of a server was off counts on the days when it passed, and no longer all on the
+  day when the agent came back (#164).
+- The first day of the month or renewal closes the workspace to versions before 2.4.0, as the first group does.
+
 Privacy:
 
 - Full addresses of people and sites no longer stay on the disk of a server. The raw connection log is in memory,

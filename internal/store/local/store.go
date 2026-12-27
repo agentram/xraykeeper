@@ -20,6 +20,8 @@ type Store struct {
 	cleanup func()
 	// noCountry marks a read-only workspace without the country columns of servers.
 	noCountry bool
+	// noLimits marks a read-only workspace without the traffic month and the renewal of users.
+	noLimits bool
 }
 
 // Open opens (creating and migrating as needed) the local SQLite state database under dataDir.

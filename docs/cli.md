@@ -308,9 +308,15 @@ Expiry:
 ```bash
 ./xraykeeper user expiry-set --username alice --date 2026-12-31
 ./xraykeeper user expiry-clear --username alice
+./xraykeeper user extend alice --period 1m
+./xraykeeper user expiry-set alice --date 2026-12-31 --renew 1m
 ```
 
 Expiry is date-only and remains valid through the end of that UTC day.
+
+`extend` adds a period (`30d`, `1m`, `1y`) to the end date, or to today when the access has ended, and enables the user. A month that does not have the day ends on its last day.
+
+`--renew` moves the end date on by the period each time it comes, also while your computer is switched off. The servers and the subscription get no end date for such a user, so `server status`, Grafana and the Telegram bot show none. `expiry-set` without `--renew` makes the date an end again, and `expiry-clear` removes both.
 
 Quota:
 
@@ -319,9 +325,13 @@ Quota:
 ./xraykeeper user quota-set --username alice --monthly-bytes 322122547200
 ./xraykeeper user quota-set --username alice --enabled=false
 ./xraykeeper user quota-reset --username alice
+./xraykeeper user quota-period alice --day 15
+./xraykeeper user quota-period alice --day rolling
 ```
 
 `--monthly-gb` uses `1024^3` bytes per GB.
+A limit counts the last 30 days. With `quota-period --day 15` it counts from the 15th of each month at 00:00 UTC, and the limit itself stays. The days are 1 to 28, because every month has them. The servers need XrayKeeper 2.4.0; the command names those that you have to deploy first.
+The first day or renewal closes the workspace to versions before 2.4.0, as the first [group](#groups) does.
 `quota-reset` clears a quota block and re-adds the user to runtime access.
 
 Top traffic consumers:
@@ -336,7 +346,7 @@ You should not need a separate sync command for normal multi-server operation.
 
 ### Several users at once
 
-`user add`, `rm`, `enable`, `disable`, `expiry-set`, `expiry-clear` and `quota-set` take several names, a CSV file or the standard input (`--file -`). All but `add` also take the people of groups with `--group`.
+`user add`, `rm`, `enable`, `disable`, `expiry-set`, `expiry-clear`, `extend`, `quota-set` and `quota-period` take several names, a CSV file or the standard input (`--file -`). All but `add` also take the people of groups with `--group`.
 
 ```bash
 ./xraykeeper user add anna boris clara --expiry 2030-12-31 --links ~/new-links --qr
@@ -346,7 +356,7 @@ You should not need a separate sync command for normal multi-server operation.
 ./xraykeeper user links --group family --out ~/new-links
 ```
 
-A file has one name in a line, or a first line that names its columns. The columns are `username`, `email`, `uuid`, `expiry`, `quota-bytes`, `group`, `notes` and `tags`. An empty cell takes the value of the flag; commands other than `add` read only the names.
+A file has one name in a line, or a first line that names its columns. The columns are `username`, `email`, `uuid`, `expiry`, `quota-bytes`, `group`, `notes` and `tags`. An empty cell takes the value of the flag. `expiry-set` reads the names and the end dates, and the other commands only the names.
 
 ```csv
 username,expiry,group

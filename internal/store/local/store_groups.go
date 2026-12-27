@@ -44,7 +44,9 @@ var groupTables = []string{
 		quota_enabled INTEGER NOT NULL DEFAULT 1,
 		notes TEXT NOT NULL DEFAULT '',
 		tags_csv TEXT NOT NULL DEFAULT '',
-		updated_at TEXT NOT NULL
+		updated_at TEXT NOT NULL,
+		quota_day INTEGER NOT NULL DEFAULT 0,
+		renewal TEXT NOT NULL DEFAULT ''
 	);`,
 }
 
@@ -53,7 +55,7 @@ func (s *Store) markGroups(ctx context.Context) error {
 	return s.stampSchema(ctx, groupsSchemaVersion, groupsSchemaRelease)
 }
 
-// GroupsCloseToOlder reports whether the first group keeps programs before model.GroupsRelease away
+// GroupsCloseToOlder reports whether the first group, traffic month or renewal keeps programs before model.GroupsRelease away
 // from a workspace that they can open now.
 func (s *Store) GroupsCloseToOlder(ctx context.Context) (bool, error) {
 	var found int
@@ -147,7 +149,7 @@ func (s *Store) ListPeopleWithoutServer(ctx context.Context) ([]model.User, erro
 		return nil, err
 	}
 	var people []model.User
-	err := s.eachRow(ctx, `SELECT 0, 0, username, uuid, email, enabled, expiry_date, traffic_limit_byte, quota_enabled, 0, NULL, notes, tags_csv, updated_at, updated_at
+	err := s.eachRow(ctx, `SELECT 0, 0, username, uuid, email, enabled, expiry_date, traffic_limit_byte, quota_enabled, 0, NULL, notes, tags_csv, updated_at, updated_at, quota_day, renewal
 		FROM people_without_server WHERE username NOT IN (SELECT u.username FROM users u JOIN servers s ON s.id=u.server_id WHERE s.enabled=1)
 		ORDER BY username`, func(rows *sql.Rows) error {
 		u, err := scanUserRows(rows)
@@ -244,8 +246,8 @@ func savePeople(ctx context.Context, tx *sql.Tx, keep []model.User, forget []str
 	now := util.NowUTC().Format(time.RFC3339)
 	for _, u := range keep {
 		if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO people_without_server
-			(username, uuid, email, enabled, expiry_date, traffic_limit_byte, quota_enabled, notes, tags_csv, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			u.Username, u.UUID, u.Email, boolToInt(u.Enabled), nullableTime(u.ExpiryDate), nullableInt64(u.TrafficLimitByte), boolToInt(u.QuotaEnabled), u.Notes, u.TagsCSV, now); err != nil {
+			(username, uuid, email, enabled, expiry_date, traffic_limit_byte, quota_enabled, notes, tags_csv, updated_at, quota_day, renewal) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			u.Username, u.UUID, u.Email, boolToInt(u.Enabled), nullableTime(storedExpiry(&u)), nullableInt64(u.TrafficLimitByte), boolToInt(u.QuotaEnabled), u.Notes, u.TagsCSV, now, u.QuotaDay, u.Renewal); err != nil {
 			return err
 		}
 	}

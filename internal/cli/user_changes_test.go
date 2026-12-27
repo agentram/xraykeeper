@@ -38,9 +38,14 @@ type fleet struct {
 	calls  []string
 	// keepsLimits makes the agents answer with an old traffic limit.
 	keepsLimits bool
-	onChange    func()
-	direct      bool   // the agents are behind the fake ssh; see overSSH
-	input       string // the standard input of the next command
+	// oldAgent does not know the day of a traffic month.
+	oldAgent bool
+	// allowance is what each agent got, and used is the traffic that they all report.
+	allowance map[string]model.TrafficAllowance
+	used      int64
+	onChange  func()
+	direct    bool   // the agents are behind the fake ssh; see overSSH
+	input     string // the standard input of the next command
 }
 
 const (
@@ -55,7 +60,7 @@ func newFleet(t *testing.T) *fleet {
 	sshtest.Install(t)
 	real := strings.Split(os.Getenv("PATH"), string(os.PathListSeparator))[0]
 	f := &fleet{t: t, dir: filepath.Join(t.TempDir(), "data"), modes: t.TempDir(), servers: map[string]int64{},
-		broken: map[string]bool{}, live: map[string]map[string]model.UserAccessStatus{}, xray: map[string]map[string]string{}}
+		broken: map[string]bool{}, allowance: map[string]model.TrafficAllowance{}, live: map[string]map[string]model.UserAccessStatus{}, xray: map[string]map[string]string{}}
 	// A server can be down, or refuse the backup or the changes that follow it.
 	wrapper := t.TempDir()
 	script := `#!/bin/sh
@@ -167,13 +172,20 @@ func (f *fleet) agent(srv model.Server, method, url string, payload any) ([]byte
 				ExpiryDate: model.ExpiryDateString(u.ExpiryAt), EffectiveEnabled: model.IsEffectivelyEnabled(u.Enabled, u.ExpiryAt, time.Now())}
 		}
 	case "/quota/sync":
-		var req struct{ Users []model.QuotaUserPolicy }
+		var req struct {
+			Users     []model.QuotaUserPolicy
+			Allowance model.TrafficAllowance
+		}
 		if err := json.Unmarshal(raw, &req); err != nil {
 			return nil, err
 		}
+		f.allowance[srv.Name] = req.Allowance
 		for _, u := range req.Users {
 			s := live[u.Email]
 			s.HasRuntimeIdentity, s.QuotaEnabled = true, u.QuotaEnabled
+			if !f.oldAgent {
+				s.QuotaDay = u.QuotaDay
+			}
 			s.Window30DQuotaByte = stats.DefaultWindow30DQuotaBytes
 			if u.MonthlyQuotaByte != nil && !f.keepsLimits {
 				s.Window30DQuotaByte = *u.MonthlyQuotaByte
@@ -189,6 +201,10 @@ func (f *fleet) agent(srv model.Server, method, url string, payload any) ([]byte
 		}
 		return json.Marshal(status)
 	case "/quota/status":
+		if allowance := f.allowance[srv.Name]; allowance.GB > 0 {
+			status := model.NewAllowanceStatus(allowance, f.used, time.Now())
+			return json.Marshal(model.QuotaStatusResponse{Allowance: &status})
+		}
 		return []byte(`{"users":[]}`), nil
 	}
 	return []byte(`{"ok":true}`), nil

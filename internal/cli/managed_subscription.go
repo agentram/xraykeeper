@@ -200,7 +200,7 @@ func (a *App) managedEntries(bundle subscription.Bundle, nodes []subscriptionNod
 				return nil, err
 			}
 			parsed.Fragment = labels.fragment(srv, profile)
-			entries = append(entries, subscription.Entry{Link: parsed.String(), ExpiresAt: user.ExpiryDate, NodeID: srv.ID})
+			entries = append(entries, subscription.Entry{Link: parsed.String(), ExpiresAt: user.ServerExpiry(), NodeID: srv.ID})
 		}
 	}
 	return entries, nil
@@ -215,12 +215,13 @@ func (a *App) managedStatus(bundle subscription.Bundle, nodes []subscriptionNode
 		published[entry.NodeID] = true
 	}
 	status := &subscription.Status{}
-	report := func(nodeID, quota, used int64, at time.Time) {
+	report := func(nodeID, quota, used int64, day int, at time.Time) {
 		if len(entries) > 0 && !published[nodeID] ||
 			status.QuotaBytes != nil && quota-used >= *status.QuotaBytes-*status.UsedBytes {
 			return
 		}
 		status.NodeID, status.QuotaBytes, status.UsedBytes, status.UsageAt = nodeID, &quota, &used, &at
+		status.QuotaDay = day
 	}
 	var expiry *time.Time
 	assigned, unlimited, blocked := false, false, false
@@ -236,10 +237,10 @@ func (a *App) managedStatus(bundle subscription.Bundle, nodes []subscriptionNode
 			continue
 		}
 		assigned = true
-		if user.ExpiryDate == nil {
+		if end := user.ServerExpiry(); end == nil {
 			unlimited = true
-		} else if expiry == nil || user.ExpiryDate.After(*expiry) {
-			at := user.ExpiryDate.UTC()
+		} else if expiry == nil || end.After(*expiry) {
+			at := end.UTC()
 			expiry = &at
 		}
 		if !node.known {
@@ -247,7 +248,7 @@ func (a *App) managedStatus(bundle subscription.Bundle, nodes []subscriptionNode
 			blocked = blocked || user.QuotaBlocked || last != nil && last.State == subscription.StateQuota
 			if last != nil && last.NodeID == node.server.ID &&
 				last.QuotaBytes != nil && last.UsedBytes != nil && last.UsageAt != nil {
-				report(node.server.ID, *last.QuotaBytes, *last.UsedBytes, *last.UsageAt)
+				report(node.server.ID, *last.QuotaBytes, *last.UsedBytes, last.QuotaDay, *last.UsageAt)
 			}
 			continue
 		}
@@ -257,7 +258,7 @@ func (a *App) managedStatus(bundle subscription.Bundle, nodes []subscriptionNode
 		}
 		blocked = blocked || row.BlockedByQuota
 		if row.QuotaPolicyKnown && row.QuotaEnabled && row.Window30DQuotaByte > 0 {
-			report(node.server.ID, row.Window30DQuotaByte, max(row.Window30DUsageByte, 0), now.UTC().Truncate(time.Second))
+			report(node.server.ID, row.Window30DQuotaByte, max(row.Window30DUsageByte, 0), row.QuotaDay, now.UTC().Truncate(time.Second))
 		}
 	}
 	if !assigned {
@@ -299,7 +300,7 @@ func compareStatus(previous, next *subscription.Status) statusChange {
 		}
 		return statusSignificant
 	}
-	sameQuota := sameInt(previous.QuotaBytes, next.QuotaBytes)
+	sameQuota := sameInt(previous.QuotaBytes, next.QuotaBytes) && previous.QuotaDay == next.QuotaDay
 	switched := previous.NodeID != 0 && next.NodeID != 0 && previous.NodeID != next.NodeID
 	if previous.State != next.State || !sameTime(previous.ExpiresAt, next.ExpiresAt) ||
 		!sameQuota && !switched || usageBand(next) > usageBand(previous) {

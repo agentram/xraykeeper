@@ -188,7 +188,7 @@ func TestAgentRuntimeAddQuotaBranchesAndBadInputs(t *testing.T) {
 	if err := store.SetQuotaBlocked(ctx, "still-blocked@global", true, &blockedAt); err != nil {
 		t.Fatalf("set quota blocked: %v", err)
 	}
-	assertAgentStatus(t, mux, http.MethodPost, "/runtime/user/add", `{"email":"still-blocked@global","uuid":"22222222-2222-2222-2222-222222222222","inbound_tag":"vless-reality"}`, http.StatusConflict, "blocked by rolling 30d quota")
+	assertAgentStatus(t, mux, http.MethodPost, "/runtime/user/add", `{"email":"still-blocked@global","uuid":"22222222-2222-2222-2222-222222222222","inbound_tag":"vless-reality"}`, http.StatusConflict, "blocked by the traffic quota")
 }
 
 func TestAgentRoutesManualCollectAndRuntimeErrorBranches(t *testing.T) {
@@ -340,4 +340,26 @@ func writeTestCertificate(t *testing.T) string {
 		t.Fatalf("write cert: %v", err)
 	}
 	return path
+}
+
+func TestQuotaSyncBringsTheAllowance(t *testing.T) {
+	_, mux := newTestAgentMuxWithRuntime(t, &testRuntime{})
+	for _, step := range []struct {
+		body string
+		code int
+		want string
+	}{
+		{`{"users":[]}`, 200, ""},
+		{`{"users":[],"allowance":{"gb":1000,"day":5}}`, 200, `"gb":1000,"day":5`},
+		{`{"users":[]}`, 200, `"gb":1000,"day":5`}, // a version before 2.4.0
+		{`{"users":[],"allowance":{"gb":1000,"day":30}}`, 400, `"gb":1000,"day":5`},
+		{`{"users":[],"allowance":{"gb":0,"day":1}}`, 200, ""},
+	} {
+		assertAgentStatus(t, mux, http.MethodPost, "/quota/sync", step.body, step.code, "")
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/quota/status", nil))
+		if got := rec.Body.String(); step.want == "" && strings.Contains(got, "allowance") || !strings.Contains(got, step.want) {
+			t.Fatalf("after %s: %s", step.body, got)
+		}
+	}
 }

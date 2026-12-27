@@ -156,6 +156,7 @@ func (s *Store) UserStatus(ctx context.Context, now time.Time, window time.Durat
 			row.QuotaEnabled = quota.QuotaEnabled
 			row.Window30DQuotaByte = quota.Window30DQuotaByte
 			row.Window30DUsageByte = quota.Window30DUsageByte
+			row.QuotaDay = quota.QuotaDay
 			row.BlockedByQuota = quota.BlockedByQuota
 			row.BlockedAt = quota.BlockedAt
 			row.HasRuntimeIdentity = quota.HasRuntimeIdentity

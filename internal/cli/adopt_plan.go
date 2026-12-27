@@ -210,6 +210,8 @@ func planAdoption(found *deploy.Installation, base model.Server) (*adoptPlan, er
 	p.lost = append(p.lost,
 		"changes that were saved on the old computer and never reached this server",
 		"notes and tags of users",
+		"the monthly traffic allowance of the server",
+		"access that renews itself: such a person has no end date on the server",
 		"links to subscriptions and setup codes: only their checksums are on the server. Issue them again",
 		"the place of the server in subscriptions, with its label: `xraykeeper server subscription <server>`, then a deploy",
 		"the country of the server if you chose it",
@@ -386,6 +388,7 @@ func (p *adoptPlan) readUsers(config adoptedConfig, raw []byte) error {
 			if limit := status.Window30DQuotaByte; limit != stats.DefaultWindow30DQuotaBytes {
 				u.TrafficLimitByte = &limit
 			}
+			u.QuotaDay = status.QuotaDay
 			u.QuotaBlocked, u.QuotaBlockedAt = status.BlockedByQuota, status.BlockedAt
 		} else if !effectiveUserEnabled(*u) {
 			unlimited = append(unlimited, u.Username)
@@ -534,6 +537,9 @@ func (p *adoptPlan) compareUsers(known map[string]model.User, conflict func(stri
 			continue
 		}
 		u.Notes, u.TagsCSV = other.Notes, other.TagsCSV
+		if u.ExpiryDate == nil && other.Renewal != "" {
+			u.ExpiryDate, u.Renewal = cloneTimePtr(other.ExpiryDate), other.Renewal // the server does not know it
+		}
 		for _, field := range diffGlobalIdentityFields(other, *u) {
 			switch field {
 			case "uuid":
@@ -547,7 +553,7 @@ func (p *adoptPlan) compareUsers(known map[string]model.User, conflict func(stri
 			}
 		}
 		if !p.status[u.Email].QuotaPolicyKnown {
-			u.QuotaEnabled, u.TrafficLimitByte = other.QuotaEnabled, cloneInt64Ptr(other.TrafficLimitByte)
+			u.QuotaEnabled, u.TrafficLimitByte, u.QuotaDay = other.QuotaEnabled, cloneInt64Ptr(other.TrafficLimitByte), other.QuotaDay
 		}
 	}
 }
@@ -563,7 +569,7 @@ func adoptedLimit(u model.User) string {
 	if !u.QuotaEnabled {
 		return "off"
 	}
-	return formatTrafficBytes(cmp.Or(limitOf(u), stats.DefaultWindow30DQuotaBytes))
+	return formatTrafficBytes(cmp.Or(limitOf(u), stats.DefaultWindow30DQuotaBytes)) + monthText(u)
 }
 
 // save writes the plan into the workspace, all or nothing.

@@ -625,10 +625,19 @@ func (a *App) quotaPolicies(srv model.Server) (map[string]any, error) {
 				InboundTag:       inboundTag,
 				QuotaEnabled:     u.QuotaEnabled,
 				MonthlyQuotaByte: u.TrafficLimitByte,
+				QuotaDay:         u.QuotaDay,
 			})
 		}
 	}
-	return map[string]any{"users": policies}, nil
+	settings, err := a.settingsOf(srv)
+	if err != nil {
+		return nil, err
+	}
+	allowance, err := settings.allowance()
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"users": policies, "allowance": allowance}, nil
 }
 
 func (a *App) pushQuotaPolicy(srv model.Server) error {
@@ -681,7 +690,7 @@ func (a *App) userPolicies(srv model.Server, gone ...model.User) (map[string]any
 				Email:      u.Email,
 				UUID:       u.UUID,
 				Enabled:    u.Enabled,
-				ExpiryAt:   cloneTimePtr(u.ExpiryDate),
+				ExpiryAt:   cloneTimePtr(u.ServerExpiry()),
 				InboundTag: inboundTag,
 			})
 		}

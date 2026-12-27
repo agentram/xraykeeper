@@ -239,6 +239,8 @@ func newServerUser(srv model.Server, u model.User) *model.User {
 		Email:            u.Email,
 		Enabled:          u.Enabled,
 		ExpiryDate:       cloneTimePtr(u.ExpiryDate),
+		Renewal:          u.Renewal,
+		QuotaDay:         u.QuotaDay,
 		TrafficLimitByte: cloneInt64Ptr(u.TrafficLimitByte),
 		QuotaEnabled:     u.QuotaEnabled,
 		Notes:            u.Notes,

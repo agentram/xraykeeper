@@ -11,7 +11,7 @@ import (
 func (s *Store) ListCheckUsernames(ctx context.Context, serverID int64, after string, limit int, now time.Time) ([]string, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT u.username FROM users u JOIN servers s ON s.id=u.server_id
 		WHERE s.id=? AND s.enabled=1 AND u.enabled=1 AND u.quota_blocked=0 AND u.username>?
-		AND (u.expiry_date IS NULL OR julianday(u.expiry_date)>julianday(?))
+		AND (u.expiry_date IS NULL OR `+s.renews()+` OR julianday(u.expiry_date)>julianday(?))
 		ORDER BY u.username LIMIT ?`, serverID, after, now.UTC().Format(time.RFC3339Nano), limit)
 	if err != nil {
 		return nil, err
@@ -28,6 +28,16 @@ func (s *Store) ListCheckUsernames(ctx context.Context, serverID int64, after st
 	return names, rows.Err()
 }
 
+// renewal is the column of a renewal in the table u, and renews tells that there is one.
+func (s *Store) renewal() string {
+	if s.noLimits {
+		return "''"
+	}
+	return "u.renewal"
+}
+
+func (s *Store) renews() string { return "(" + s.renewal() + "<>'')" }
+
 type UserInventory struct {
 	Username                                                                                string
 	ConfiguredNodes, EnabledNodes, EligibleNodes, DisabledNodes, ExpiredNodes, BlockedNodes int
@@ -40,11 +50,12 @@ type UserInventory struct {
 // ListUserInventory groups legacy per-server records without returning credentials or contact details.
 func (s *Store) ListUserInventory(ctx context.Context, after string, limit int, now time.Time) ([]UserInventory, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT u.username,COUNT(*),SUM(s.enabled=1),
-		SUM(CASE WHEN s.enabled=1 AND u.enabled=1 AND u.quota_blocked=0 AND (u.expiry_date IS NULL OR julianday(u.expiry_date)>julianday(?)) THEN 1 ELSE 0 END),
+		SUM(CASE WHEN s.enabled=1 AND u.enabled=1 AND u.quota_blocked=0 AND (u.expiry_date IS NULL OR `+s.renews()+` OR julianday(u.expiry_date)>julianday(?)) THEN 1 ELSE 0 END),
 		SUM(s.enabled=1 AND u.enabled=0),
-		SUM(CASE WHEN s.enabled=1 AND u.expiry_date IS NOT NULL AND julianday(u.expiry_date)<=julianday(?) THEN 1 ELSE 0 END),
+		SUM(CASE WHEN s.enabled=1 AND u.expiry_date IS NOT NULL AND NOT `+s.renews()+` AND julianday(u.expiry_date)<=julianday(?) THEN 1 ELSE 0 END),
 		SUM(s.enabled=1 AND u.quota_blocked=1),
-		MIN(CASE WHEN s.enabled=1 THEN u.expiry_date END),
+		MIN(CASE WHEN s.enabled=1 AND NOT `+s.renews()+` THEN u.expiry_date END),
+		COALESCE(MAX(CASE WHEN s.enabled=1 THEN `+s.renewal()+` END),''),
 		COALESCE(MIN(CASE WHEN s.enabled=1 AND u.quota_enabled=1 AND u.traffic_limit_byte>0 THEN u.traffic_limit_byte END),0),
 		COALESCE(MAX(CASE WHEN s.enabled=1 AND u.quota_enabled=1 AND u.traffic_limit_byte>0 THEN u.traffic_limit_byte END),0),
 		SUM(s.enabled=1 AND u.quota_enabled=1 AND COALESCE(u.traffic_limit_byte,0)<=0),
@@ -65,11 +76,21 @@ func (s *Store) ListUserInventory(ctx context.Context, after string, limit int, 
 	for rows.Next() {
 		var user UserInventory
 		var expiry sql.NullString
+		var renewal model.Renewal
 		if err := rows.Scan(&user.Username, &user.ConfiguredNodes, &user.EnabledNodes, &user.EligibleNodes, &user.DisabledNodes,
-			&user.ExpiredNodes, &user.BlockedNodes, &expiry, &user.QuotaMinBytes, &user.QuotaMaxBytes, &user.DefaultQuotaNodes, &user.UnmeteredNodes, &user.PolicyDiff, &user.IdentityConflict); err != nil {
+			&user.ExpiredNodes, &user.BlockedNodes, &expiry, &renewal, &user.QuotaMinBytes, &user.QuotaMaxBytes, &user.DefaultQuotaNodes, &user.UnmeteredNodes, &user.PolicyDiff, &user.IdentityConflict); err != nil {
 			return nil, err
 		}
 		user.EarliestExpiry = expiry.String
+		if renewal != "" {
+			end, err := renewal.End(now)
+			if err != nil {
+				return nil, err
+			}
+			if text := end.Format(time.RFC3339); !expiry.Valid || text < user.EarliestExpiry {
+				user.EarliestExpiry = text
+			}
+		}
 		user.PolicyDiff = user.PolicyDiff || user.QuotaMinBytes != user.QuotaMaxBytes
 		user.PolicyDiff = user.PolicyDiff || user.DefaultQuotaNodes > 0 && user.DefaultQuotaNodes < user.EnabledNodes || user.UnmeteredNodes > 0 && user.UnmeteredNodes < user.EnabledNodes
 		items = append(items, user)

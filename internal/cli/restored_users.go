@@ -67,7 +67,7 @@ func (a *App) alignRestoredUsers(srv model.Server) ([]string, error) {
 	}
 	if statusErr == nil {
 		for _, u := range users {
-			if i := slices.IndexFunc(status.Users, func(s model.UserAccessStatus) bool { return s.UUID == u.UUID && s.Email == u.Email }); i < 0 || !userApplied(u, status.Users[i]) {
+			if i := slices.IndexFunc(status.Users, func(s model.UserAccessStatus) bool { return s.UUID == u.UUID && s.Email == u.Email }); i < 0 || !userApplied(a.asServed(u), status.Users[i]) {
 				differs(u.Username, u.UUID, u.Email)
 			}
 		}

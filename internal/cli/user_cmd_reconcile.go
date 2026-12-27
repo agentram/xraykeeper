@@ -175,7 +175,7 @@ func (a *App) newUserReconcileCmd() *cobra.Command {
 					updated.UUID = srcUser.UUID
 					updated.Email = srcUser.Email
 					updated.Enabled = srcUser.Enabled
-					updated.ExpiryDate = cloneTimePtr(srcUser.ExpiryDate)
+					updated.ExpiryDate, updated.Renewal, updated.QuotaDay = cloneTimePtr(srcUser.ExpiryDate), srcUser.Renewal, srcUser.QuotaDay
 					updated.TrafficLimitByte = cloneInt64Ptr(srcUser.TrafficLimitByte)
 					updated.QuotaEnabled = srcUser.QuotaEnabled
 					updated.QuotaBlocked = srcUser.QuotaBlocked
@@ -246,6 +246,7 @@ func usersEquivalentForReconcile(left model.User, right model.User) bool {
 		normalizeTimePtr(left.ExpiryDate) != normalizeTimePtr(right.ExpiryDate) ||
 		normalizeTimePtr(left.QuotaBlockedAt) != normalizeTimePtr(right.QuotaBlockedAt) ||
 		left.QuotaEnabled != right.QuotaEnabled ||
+		left.Renewal != right.Renewal || left.QuotaDay != right.QuotaDay ||
 		left.QuotaBlocked != right.QuotaBlocked ||
 		strings.TrimSpace(left.Notes) != strings.TrimSpace(right.Notes) ||
 		normalizeTagsCSV(left.TagsCSV) != normalizeTagsCSV(right.TagsCSV) {
@@ -279,6 +280,12 @@ func diffReconcileFields(src model.User, dst model.User) []string {
 	}
 	if normalizeTimePtr(src.QuotaBlockedAt) != normalizeTimePtr(dst.QuotaBlockedAt) {
 		out = append(out, "quota_blocked_at")
+	}
+	if src.Renewal != dst.Renewal {
+		out = append(out, "renewal")
+	}
+	if src.QuotaDay != dst.QuotaDay {
+		out = append(out, "quota_day")
 	}
 	if src.QuotaEnabled != dst.QuotaEnabled {
 		out = append(out, "quota_enabled")

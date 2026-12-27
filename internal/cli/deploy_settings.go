@@ -49,6 +49,8 @@ const (
 	setGrafanaImage     = "XRAYKEEPER_GRAFANA_IMAGE"
 	setNodeExporterImg  = "XRAYKEEPER_NODE_EXPORTER_IMAGE"
 	setCAdvisorImage    = "XRAYKEEPER_CADVISOR_IMAGE"
+	setAllowance        = "XRAYKEEPER_TRAFFIC_ALLOWANCE_GB"
+	setAllowanceDay     = "XRAYKEEPER_TRAFFIC_ALLOWANCE_DAY"
 	settingPrefix       = "XRAYKEEPER_"
 	limitAfterBytes     = "_AFTER_BYTES"
 	limitBytesPerSec    = "_BYTES_PER_SEC"
@@ -75,6 +77,8 @@ var deploySettingList = []deploySetting{
 	{name: setDiagnostics, fallback: "basic", remote: setDiagnostics},
 	{name: setAccessLog, fallback: "/var/log/xraykeeper/xray-access.log", remote: setAccessLog},
 	{name: setAccessLogMax, fallback: "31457280", remote: setAccessLogMax},
+	// The agent gets these with the limits of the users.
+	{name: setAllowance}, {name: setAllowanceDay, fallback: "1"},
 	{name: setAgentPort, fallback: "19000", remote: setAgentPort},
 	{name: setBotPort, fallback: "19001", remote: setBotPort},
 	{name: setAgentCertFile, fallback: "/tmp/xraykeeper-agent-cert.pem", remote: setAgentCertFile},
@@ -203,6 +207,24 @@ func (s deploySettings) port(name string) string {
 	return setting.fallback
 }
 
+// allowance is the monthly traffic that the provider gives the server; GB is 0 without one.
+func (s deploySettings) allowance() (model.TrafficAllowance, error) {
+	out := model.TrafficAllowance{}
+	var err error
+	if raw := s.get(setAllowance); raw != "" {
+		if out.GB, err = strconv.ParseInt(raw, 10, 64); err != nil {
+			return out, fmt.Errorf("%s must be a whole number of GB", setAllowance)
+		}
+	}
+	if out.Day, err = strconv.Atoi(s.get(setAllowanceDay)); err != nil || out.Day == 0 {
+		return out, fmt.Errorf("%s must be a day of the month from 1 to %d", setAllowanceDay, model.MaxMonthDay)
+	}
+	if err := out.Check(); err != nil {
+		return out, fmt.Errorf("%s: %w", setAllowance, err)
+	}
+	return out, nil
+}
+
 func (s deploySettings) accessLogPath() string {
 	return deploy.AccessLogPath(s.get(setDiagnostics), s.get(setAccessLog))
 }
@@ -223,6 +245,9 @@ func (s deploySettings) check() error {
 	}
 	if mode := strings.ToLower(s.get(setDiagnostics)); !slices.Contains([]string{"off", "basic", "debug"}, mode) {
 		return fmt.Errorf("%s must be \"basic\", \"debug\" or \"off\"", setDiagnostics)
+	}
+	if _, err := s.allowance(); err != nil {
+		return err
 	}
 	for _, name := range []string{setAgentPort, setBotPort, setGrafanaPort} {
 		if port, err := strconv.Atoi(s.get(name)); err != nil || port <= 0 || port > 65535 {

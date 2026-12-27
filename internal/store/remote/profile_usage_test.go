@@ -94,7 +94,7 @@ func TestProfileUsageTablesAreAddedToAnExistingStore(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := s.AddDeltaAndAdvanceCounter(ctx, "alice@global", 5, 6, time.Now().UTC(), "user>>>alice@global>>>traffic>>>uplink", 5); err != nil {
+	if err := s.AddDeltaAndAdvanceCounter(ctx, "alice@global", 5, 6, time.Time{}, time.Now().UTC(), "user>>>alice@global>>>traffic>>>uplink", 5); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Close(); err != nil {

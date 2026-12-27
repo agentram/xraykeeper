@@ -168,7 +168,7 @@ Many commands, such as `deploy` and user changes, accept `--dry-run` and show wh
 
 ## Good to know
 
-- **Limits.** Each person gets 300 GB per server in a rolling 30-day window unless you set another limit.
+- **Limits.** Each person gets 300 GB per server in a rolling 30-day window unless you set another limit or a day of the month from which it counts.
 - **Users are shared between servers.** `user add` creates the person on every enabled server. Links are made per server.
 - **Blocked by default.** BitTorrent and public trackers do not work through the VPN. See the [security model](docs/security.md).
 - **Back up your computer too.** `~/.xraykeeper` holds the keys and the user list, and you cannot manage your servers without it. `xraykeeper workspace export` saves it to one encrypted file.

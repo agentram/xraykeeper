@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -36,6 +37,9 @@ type userChange struct {
 	expiry  *time.Time
 	quota   *int64
 	enforce bool // of "quota-set"
+	day     int  // of "quota-period"
+	// renew makes the end date move on by this period.
+	renew *model.Period
 	// allowNoServer lets a new person have no server at all.
 	allowNoServer bool
 	// skipMissing leaves out servers without the user, as disabling a subscription does.
@@ -46,8 +50,11 @@ type changedPerson struct {
 	username string
 	user     model.User // the new user of "add"
 	groups   []string   // that "add" puts the person in
+	expiry   *time.Time // an own end date, instead of the one of the change
 	row      personRow  // where the person is in a list
 }
+
+func (c userChange) changesQuota() bool { return c.action == "quota-set" || c.action == "quota-period" }
 
 // onePerson is the list for a change of a single user.
 func onePerson(username string) []changedPerson { return []changedPerson{{username: username}} }
@@ -61,12 +68,22 @@ func (c userChange) names() []string {
 }
 
 // apply returns u as the change wants it.
-func (c userChange) apply(u model.User, now time.Time) model.User {
+func (c userChange) apply(person changedPerson, u model.User, now time.Time) model.User {
 	switch c.action {
 	case "enable", "disable":
 		u.Enabled = c.action == "enable"
 	case "expiry-set", "expiry-clear":
-		u, _ = userAfterExpiryUpdate(u, c.expiry, now)
+		end := cmp.Or(person.expiry, c.expiry)
+		u.Renewal = ""
+		if c.renew != nil && end != nil {
+			u.Renewal = model.NewRenewal(*c.renew, *end)
+			if next, err := u.Renewal.End(now); err == nil {
+				end = &next
+			}
+		}
+		u, _ = userAfterExpiryUpdate(u, end, now)
+	case "quota-period":
+		u.QuotaDay = c.day
 	case "quota-set":
 		u.QuotaEnabled, u.TrafficLimitByte = c.enforce, cloneInt64Ptr(c.quota)
 		if !u.QuotaEnabled {
@@ -85,7 +102,7 @@ func (c userChange) repairs(field string) bool {
 	case "enable", "disable":
 		return field == "enabled"
 	case "expiry-set", "expiry-clear":
-		return field == "expiry_date" || field == "enabled" && (c.expiry == nil || c.expiry.After(time.Now()))
+		return field == "expiry_date" || field == "renewal" || field == "enabled" && (c.expiry == nil || c.expiry.After(time.Now()))
 	}
 	return false
 }
@@ -232,6 +249,11 @@ func (a *App) planUserChange(change userChange) (changePlan, error) {
 	if !reflect.DeepEqual(before, state.groups) {
 		plan.changes.Groups, plan.changes.SetGroups = state.groups, true
 	}
+	if change.day > 0 {
+		if err := a.refuseOldMonth(servers); err != nil {
+			return plan, err
+		}
+	}
 	access := state.access()
 	rows := map[int64]map[string]*model.User{}
 	for _, srv := range servers {
@@ -298,6 +320,15 @@ func (a *App) planUserChange(change userChange) (changePlan, error) {
 	}
 	if change.many {
 		plan.count(change, servers)
+	}
+	if change.day > 0 || change.renew != nil {
+		closes, err := a.store.GroupsCloseToOlder(a.ctx)
+		if err != nil {
+			return plan, err
+		}
+		if closes {
+			plan.notes = append(plan.notes, fmt.Sprintf("From now on this workspace opens only in XrayKeeper %[1]s or later. The command line and XrayKeeper Desk before %[1]s refuse it, so update them on every computer that uses it.", model.LimitsRelease))
+		}
 	}
 	return plan, nil
 }
@@ -385,7 +416,7 @@ func (a *App) planPerson(change userChange, person changedPerson, targets []mode
 		case "rm":
 		default:
 			if parked != nil {
-				if after := change.apply(*parked, now); !sameUser(*parked, after) {
+				if after := change.apply(person, *parked, now); !sameUser(*parked, after) {
 					changes.WithoutServer = append(changes.WithoutServer, after)
 				}
 			}
@@ -395,7 +426,7 @@ func (a *App) planPerson(change userChange, person changedPerson, targets []mode
 	updates := len(changes.Update)
 	unchanged := map[int]model.Server{}
 	pending := func(srv model.Server, u model.User, access bool) {
-		changes.Pending = append(changes.Pending, local.PendingUserChange{ServerID: srv.ID, Username: u.Username, UUID: u.UUID, Email: u.Email, Access: access, Quota: change.action == "quota-set"})
+		changes.Pending = append(changes.Pending, local.PendingUserChange{ServerID: srv.ID, Username: u.Username, UUID: u.UUID, Email: u.Email, Access: access, Quota: change.changesQuota()})
 	}
 	for i, srv := range targets {
 		u := rows[i]
@@ -423,7 +454,7 @@ func (a *App) planPerson(change userChange, person changedPerson, targets []mode
 				pending(srv, identity, true)
 			}
 		case u != nil:
-			after := change.apply(*u, now)
+			after := change.apply(person, *u, now)
 			if sameUser(*u, after) {
 				unchanged[i] = srv
 				continue
@@ -436,7 +467,7 @@ func (a *App) planPerson(change userChange, person changedPerson, targets []mode
 		// The record can already say what the change wants while the server does not, for example
 		// after an older version failed there. Only a repeat that finishes other servers skips it.
 		for i, srv := range unchanged {
-			pending(srv, *rows[i], change.action != "quota-set")
+			pending(srv, *rows[i], !change.changesQuota())
 		}
 	}
 	return nil
@@ -469,7 +500,7 @@ func (a *App) removeFromDisabledServers(usernames []string, changes *local.UserC
 
 func sameUser(a, b model.User) bool {
 	return a.Enabled == b.Enabled && a.QuotaEnabled == b.QuotaEnabled && a.QuotaBlocked == b.QuotaBlocked &&
-		limitOf(a) == limitOf(b) && normalizeTimePtr(a.ExpiryDate) == normalizeTimePtr(b.ExpiryDate)
+		limitOf(a) == limitOf(b) && normalizeTimePtr(a.ExpiryDate) == normalizeTimePtr(b.ExpiryDate) && a.Renewal == b.Renewal && a.QuotaDay == b.QuotaDay
 }
 
 // codedError keeps a stable code for XrayKeeper Desk and scripts, and the details for a person.
@@ -633,13 +664,13 @@ func (a *App) previewUserChange(change userChange, plan changePlan) error {
 			if u == nil {
 				continue
 			}
-			after := change.apply(*u, time.Now().UTC())
+			after := change.apply(person, *u, time.Now().UTC())
 			switch change.action {
 			case "enable", "disable":
 				fmt.Fprintf(a.output(), "dry-run: would set user %s on %s: enabled %t -> %t\n", u.Username, srv.Name, u.Enabled, after.Enabled)
 			case "expiry-set", "expiry-clear":
 				fmt.Fprintf(a.output(), "dry-run: would set user %s on %s: expiry %s -> %s, enabled %t -> %t\n",
-					u.Username, srv.Name, expiryPreview(u.ExpiryDate), expiryPreview(after.ExpiryDate), u.Enabled, after.Enabled)
+					u.Username, srv.Name, endPreview(*u), endPreview(after), u.Enabled, after.Enabled)
 			case "quota-set":
 				fmt.Fprintf(a.output(), "dry-run: would set user %s on %s: quota %s -> %s\n", u.Username, srv.Name, quotaPreview(*u), quotaPreview(after))
 			}
@@ -988,18 +1019,18 @@ func (a *App) fetchUserStatus(srv model.Server) (model.UserStatusResponse, error
 	return status, nil
 }
 
-// userApplied reports whether the server runs the user as the local state wants.
+// userApplied reports whether the server runs the user as the local state wants; see (*App).asServed.
 func userApplied(want model.User, live model.UserAccessStatus) bool {
 	effective := effectiveUserEnabled(want)
 	limit := limitOf(want)
 	if limit == 0 {
 		limit = stats.DefaultWindow30DQuotaBytes
 	}
-	if effective && (live.QuotaEnabled != want.QuotaEnabled || want.QuotaEnabled && live.Window30DQuotaByte != limit) {
+	if effective && (live.QuotaEnabled != want.QuotaEnabled || want.QuotaEnabled && (live.Window30DQuotaByte != limit || live.QuotaDay != want.QuotaDay)) {
 		return false
 	}
 	if live.UUID != want.UUID || live.Email != want.Email || live.Enabled != want.Enabled || live.EffectiveEnabled != effective ||
-		live.ExpiryDate != model.ExpiryDateString(want.ExpiryDate) {
+		live.ExpiryDate != model.ExpiryDateString(want.ServerExpiry()) {
 		return false
 	}
 	if !effective {
@@ -1036,7 +1067,7 @@ func (a *App) verifyUsers(srv model.Server, action, username string) error {
 		if err != nil {
 			return err
 		}
-		if i < 0 || !userApplied(*want, status.Users[i]) {
+		if i < 0 || !userApplied(a.asServed(*want), status.Users[i]) {
 			return errors.New("APPLY_UNVERIFIED")
 		}
 	}

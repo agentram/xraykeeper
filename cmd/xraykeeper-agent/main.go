@@ -143,6 +143,13 @@ func main() {
 		Observer:        metrics,
 		Quota:           quotaEnforcer,
 		Expiry:          expiryEnforcer,
+		Allowance: &stats.AllowanceWatcher{
+			Store:    store,
+			OnStatus: metrics.setAllowance,
+			OnNotify: func(event, message string) error {
+				return postNotifyEvent(ctx, telegrambot.NotifyEvent{Event: event, Status: "warning", Severity: "warning", Source: "xraykeeper-agent", Message: message})
+			},
+		},
 	}
 	go func() {
 		if err := collector.Run(ctx); err != nil && err != context.Canceled {

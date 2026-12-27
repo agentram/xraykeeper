@@ -3,6 +3,7 @@ package local
 import (
 	"context"
 	"database/sql"
+	"slices"
 	"time"
 
 	"xraykeeper/internal/model"
@@ -54,6 +55,14 @@ func (s *Store) SaveUserChanges(ctx context.Context, changes UserChanges) error 
 		if err := s.markGroups(ctx); err != nil {
 			return err
 		}
+	}
+	for _, u := range slices.Concat(changes.Add, changes.Update) {
+		if err := s.markLimits(ctx, *u); err != nil {
+			return err
+		}
+	}
+	if err := s.markLimits(ctx, changes.WithoutServer...); err != nil {
+		return err
 	}
 	return s.inTx(ctx, func(tx *sql.Tx) error {
 		if changes.SetGroups {

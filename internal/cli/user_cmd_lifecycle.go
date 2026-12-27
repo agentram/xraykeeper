@@ -129,10 +129,10 @@ func (a *App) addPeople(list string, common map[string]string, allowNoServer boo
 // newUserExpirySetCmd builds the `user expiry-set` command.
 func (a *App) newUserExpirySetCmd(many bool) *cobra.Command {
 	who := peopleFlags{many: many}
-	var set struct{ date string }
+	var set struct{ date, renew string }
 	cmd := &cobra.Command{
 		Use:   "expiry-set",
-		Short: "Set user expiration date",
+		Short: "Set the end date of access",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			people, err := who.people(a)
@@ -143,15 +143,32 @@ func (a *App) newUserExpirySetCmd(many bool) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if expiry == nil {
-				return fmt.Errorf("--date is required")
+			change := userChange{action: "expiry-set", people: people, many: many, expiry: expiry, found: &problems{}}
+			for i, person := range people {
+				own := person.row.values["expiry"]
+				if people[i].expiry, err = model.ParseExpiryDate(own); err != nil {
+					change.found.add(person.row, fmt.Errorf("user %s: %q is not a date like 2030-12-31", person.username, own))
+				} else if own == "" && expiry == nil {
+					return errors.New("--date is required, or an end date for everybody in the column expiry of a file")
+				}
 			}
-			return a.runUserChange(userChange{action: "expiry-set", people: people, many: many, expiry: expiry})
+			if set.renew != "" {
+				period, err := model.ParsePeriod(set.renew)
+				if err != nil {
+					return fmt.Errorf("--renew: %w", err)
+				}
+				change.renew = &period
+			}
+			return a.runUserChange(change)
 		},
 	}
 	who.register(cmd)
 	cmd.Flags().StringVar(&set.date, "date", "", "Expiry date YYYY-MM-DD")
-	_ = cmd.MarkFlagRequired("date")
+	cmd.Flags().StringVar(&set.renew, "renew", "", "Move the end date on by this period each time it comes, for example 1m or 30d")
+	if !many {
+		markFlag(cmd, "date", neededFlag)
+		markFlag(cmd, "renew", terminalFlag)
+	}
 	return cmd
 }
 
@@ -259,6 +276,9 @@ func (a *App) newUserListCmd() *cobra.Command {
 			}
 			rows := buildUserAuditRows(users, quotaByEmail, now)
 			fmt.Fprintln(a.output(), renderUserAuditTable(rows))
+			if status.Allowance != nil {
+				fmt.Fprintf(a.output(), "all users together: %s\n", status.Allowance)
+			}
 			if quotaErr != nil {
 				fmt.Fprintf(os.Stderr, "quota runtime unavailable: %v\n", quotaErr)
 			}
@@ -304,6 +324,8 @@ func (a *App) newUserShowCmd() *cobra.Command {
 				"uuid":              u.UUID,
 				"enabled":           u.Enabled,
 				"expiry_date":       model.ExpiryDateString(u.ExpiryDate),
+				"renewal":           string(u.Renewal),
+				"quota_day":         u.QuotaDay,
 				"expired":           model.IsExpiredAt(u.ExpiryDate, now),
 				"effective_enabled": model.IsEffectivelyEnabled(u.Enabled, u.ExpiryDate, now),
 				"notes":             u.Notes,

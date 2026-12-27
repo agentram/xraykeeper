@@ -51,13 +51,14 @@ func OpenReadOnly(ctx context.Context, dataDir string) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
-	// The migration adds this column last.
+	// The migration adds these columns last.
 	hasCountry, err := s.hasColumn(ctx, "servers", "country_manual")
-	if err != nil {
+	hasLimits, limitsErr := s.hasColumn(ctx, "users", "renewal")
+	if err = errors.Join(err, limitsErr); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
-	s.noCountry = !hasCountry
+	s.noCountry, s.noLimits = !hasCountry, !hasLimits
 	return s, nil
 }
 

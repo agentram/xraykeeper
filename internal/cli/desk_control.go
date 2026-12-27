@@ -152,7 +152,7 @@ func (d *deskControl) snapshot(ctx context.Context) (controlSnapshot, string, er
 		if err != nil {
 			return snap, "", err
 		}
-		snap.Users = append(snap.Users, rows...)
+		snap.Users = append(snap.Users, stillEnds(rows)...)
 		backends, err := st.ListProxyBackends(ctx, server.ID)
 		if err != nil {
 			return snap, "", err
@@ -165,6 +165,7 @@ func (d *deskControl) snapshot(ctx context.Context) (controlSnapshot, string, er
 	if snap.WithoutServer, err = st.ListPeopleWithoutServer(ctx); err != nil {
 		return snap, "", err
 	}
+	stillEnds(snap.WithoutServer)
 	raw, err := json.Marshal(snap)
 	if err != nil {
 		return snap, "", err
@@ -1020,12 +1021,12 @@ func (d *deskControl) SavedState(ctx context.Context, p operations.Plan) (string
 	var rows []string
 	for _, u := range current.Users {
 		if u.Username == p.Request.Values["username"] {
-			rows = append(rows, fmt.Sprintf("%d/%s/%s/%t/%s/%t/%d", u.ServerID, u.UUID, u.Email, u.Enabled, normalizeTimePtr(u.ExpiryDate), u.QuotaEnabled, limitOf(u)))
+			rows = append(rows, fmt.Sprintf("%d/%s/%s/%t/%s/%t/%d", u.ServerID, u.UUID, u.Email, u.Enabled, normalizeTimePtr(u.ExpiryDate), u.QuotaEnabled, limitOf(u))+periodState(u))
 		}
 	}
 	for _, u := range current.WithoutServer {
 		if u.Username == p.Request.Values["username"] {
-			rows = append(rows, fmt.Sprintf("none/%s/%s/%t/%s/%t/%d", u.UUID, u.Email, u.Enabled, normalizeTimePtr(u.ExpiryDate), u.QuotaEnabled, limitOf(u)))
+			rows = append(rows, fmt.Sprintf("none/%s/%s/%t/%s/%t/%d", u.UUID, u.Email, u.Enabled, normalizeTimePtr(u.ExpiryDate), u.QuotaEnabled, limitOf(u))+periodState(u))
 		}
 	}
 	for _, name := range model.NewAccess(current.Groups, nil).GroupsOf(p.Request.Values["username"]) {
@@ -1121,7 +1122,7 @@ func (d *deskControl) validateUserRecovery(ctx context.Context, p operations.Pla
 				u.Enabled = previous.Enabled
 			case "user.expiry-set", "user.expiry-clear":
 				u.Enabled = previous.Enabled
-				u.ExpiryDate = previous.ExpiryDate
+				u.ExpiryDate, u.Renewal = previous.ExpiryDate, previous.Renewal
 			case "user.quota-set", "user.quota-reset":
 				u.TrafficLimitByte = previous.TrafficLimitByte
 				u.QuotaEnabled = previous.QuotaEnabled

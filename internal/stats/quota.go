@@ -21,7 +21,7 @@ type RuntimeManager interface {
 	RemoveUser(ctx context.Context, inboundTag, email string) error
 }
 
-// QuotaEnforcer applies hard rolling-window caps by removing users from the live Xray inbound when
+// QuotaEnforcer applies hard traffic caps, for the last 30 days or since a day of the month, by removing users from the live Xray inbound when
 // they exceed their quota, then adding them back automatically when usage drops below the cap.
 // Both are applied again on every run, because after a restart Xray loads its config file: it still
 // has a user who was blocked later, and lacks a user who was blocked when it was written.
@@ -46,7 +46,8 @@ type QuotaEnforcer struct {
 
 type runtimeIdentity struct{ inboundTag, email string }
 
-// Enforce blocks users whose rolling-window usage meets their quota and unblocks those that have dropped back below it.
+// Enforce blocks users whose usage meets their quota and unblocks those that have dropped back below it. It
+// asks for the period every time, so a month that began while the server was off counts at the next run.
 func (q *QuotaEnforcer) Enforce(ctx context.Context, now time.Time) error {
 	if q == nil || q.Store == nil {
 		return nil
@@ -59,7 +60,6 @@ func (q *QuotaEnforcer) Enforce(ctx context.Context, now time.Time) error {
 		window = DefaultQuotaWindow
 	}
 	windowEnd := now.UTC()
-	windowStart := windowEnd.Add(-window)
 
 	defaultQuota := q.DefaultWindow30DQuotaByte
 	if defaultQuota <= 0 {
@@ -74,7 +74,7 @@ func (q *QuotaEnforcer) Enforce(ctx context.Context, now time.Time) error {
 	if err != nil {
 		return err
 	}
-	usageByEmail, err := q.Store.ListUsageBetween(ctx, windowStart, windowEnd)
+	usageByEmail, err := q.Store.ListQuotaUsage(ctx, policies, windowEnd, window)
 	if err != nil {
 		return err
 	}
@@ -119,6 +119,11 @@ func (q *QuotaEnforcer) Enforce(ctx context.Context, now time.Time) error {
 			}
 		}
 		usage := usageByEmail[p.Email]
+		windowStart := model.TrafficStart(p.QuotaDay, window, windowEnd)
+		period := "in rolling 30d window"
+		if p.QuotaDay > 0 {
+			period = "since " + windowStart.Format(time.DateOnly) + " UTC"
+		}
 
 		if !p.QuotaEnabled {
 			if !isBlocked {
@@ -172,8 +177,8 @@ func (q *QuotaEnforcer) Enforce(ctx context.Context, now time.Time) error {
 				continue
 			}
 			q.recordEvent("unblock", "success")
-			q.notify("quota_unblock", fmt.Sprintf("quota unblock applied for %s when usage dropped below rolling 30d quota", p.Email))
-			q.logger().Info("quota unblock applied in rolling window", "email", p.Email, "window_start", windowStart.Format(time.RFC3339), "window_end", windowEnd.Format(time.RFC3339), "window_usage_bytes", usage, "window_quota_bytes", quota)
+			q.notify("quota_unblock", fmt.Sprintf("quota unblock applied for %s: usage is below the quota %s", p.Email, period))
+			q.logger().Info("quota unblock applied", "email", p.Email, "window_start", windowStart.Format(time.RFC3339), "window_end", windowEnd.Format(time.RFC3339), "window_usage_bytes", usage, "window_quota_bytes", quota)
 			continue
 		}
 
@@ -193,7 +198,7 @@ func (q *QuotaEnforcer) Enforce(ctx context.Context, now time.Time) error {
 		}
 		blockedEmails[p.Email] = true
 		q.recordEvent("block", "success")
-		q.notify("quota_block", fmt.Sprintf("quota block applied for %s in rolling 30d window", p.Email))
+		q.notify("quota_block", fmt.Sprintf("quota block applied for %s %s", p.Email, period))
 		q.logger().Warn("quota block applied", "email", p.Email, "window_start", windowStart.Format(time.RFC3339), "window_end", windowEnd.Format(time.RFC3339), "window_usage_bytes", usage, "window_quota_bytes", quota)
 	}
 

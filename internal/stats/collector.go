@@ -48,6 +48,7 @@ type Collector struct {
 	Observer        Observer
 	Quota           *QuotaEnforcer
 	Expiry          *ExpiryEnforcer
+	Allowance       *AllowanceWatcher
 
 	mu sync.Mutex
 }
@@ -121,13 +122,21 @@ func (c *Collector) CollectOnce(ctx context.Context) error {
 	now := time.Now().UTC()
 	c.logger().Debug("stats collected", "users", len(users), "timestamp", now.Format(time.RFC3339))
 
+	var since time.Time
+	if last, ok, err := c.Store.GetMeta(ctx, "last_collect_at"); err != nil {
+		retErr = err
+		return retErr
+	} else if ok {
+		// A time that cannot be read is no reason to lose traffic: all of it counts now.
+		since, _ = time.Parse(time.RFC3339, last)
+	}
 	for _, u := range users {
-		upDelta, err := c.consumeCounter(ctx, "user>>>"+u.Email+">>>traffic>>>uplink", u.Email, u.Uplink, true, now)
+		upDelta, err := c.consumeCounter(ctx, "user>>>"+u.Email+">>>traffic>>>uplink", u.Email, u.Uplink, true, since, now)
 		if err != nil {
 			retErr = err
 			return retErr
 		}
-		downDelta, err := c.consumeCounter(ctx, "user>>>"+u.Email+">>>traffic>>>downlink", u.Email, u.Downlink, false, now)
+		downDelta, err := c.consumeCounter(ctx, "user>>>"+u.Email+">>>traffic>>>downlink", u.Email, u.Downlink, false, since, now)
 		if err != nil {
 			retErr = err
 			return retErr
@@ -154,6 +163,10 @@ func (c *Collector) CollectOnce(ctx context.Context) error {
 		retErr = err
 		return retErr
 	}
+	// A warning never stops the enforcement.
+	if err := c.Allowance.Check(ctx, now); err != nil {
+		c.logger().Warn("traffic allowance not checked", "error", err)
+	}
 	if c.Quota != nil {
 		if err := c.Quota.Enforce(ctx, now); err != nil {
 			// Expired users must lose access also when a limit could not be applied.
@@ -170,7 +183,7 @@ func (c *Collector) CollectOnce(ctx context.Context) error {
 }
 
 // consumeCounter computes the delta against the stored counter, persisting both atomically, and returns the delta.
-func (c *Collector) consumeCounter(ctx context.Context, counterKey, email string, current int64, uplink bool, now time.Time) (int64, error) {
+func (c *Collector) consumeCounter(ctx context.Context, counterKey, email string, current int64, uplink bool, since, now time.Time) (int64, error) {
 	prev, ok, err := c.Store.GetCounter(ctx, counterKey)
 	if err != nil {
 		if c.Observer != nil {
@@ -202,7 +215,7 @@ func (c *Collector) consumeCounter(ctx context.Context, counterKey, email string
 	// Persist the delta and advance the source counter atomically. Splitting these into two
 	// writes risks double-counting: a failure (or crash) after the delta commit but before the
 	// counter advance would replay the same delta on the next collection.
-	if err := c.Store.AddDeltaAndAdvanceCounter(ctx, email, upDelta, downDelta, now, counterKey, current); err != nil {
+	if err := c.Store.AddDeltaAndAdvanceCounter(ctx, email, upDelta, downDelta, since, now, counterKey, current); err != nil {
 		if c.Observer != nil {
 			c.Observer.OnDBWriteError("add_delta")
 		}

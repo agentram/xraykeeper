@@ -17,14 +17,14 @@ type pageText struct {
 	Disabled, DisabledHint string
 	Empty, EmptyHint       string
 
-	Until, NoEnd                       string
-	Left, LeftOf, LeftNote, Measured   string
-	Support, Website                   string
-	Connect, ScanHint, CopyFromBrowser string
-	Add, Get, PasteHint                string
-	LinkTitle, LinkHint                string
-	Others, OtherLinks, Connections    string
-	Private                            string
+	Until, NoEnd                            string
+	Left, LeftOf, LeftNote, Since, Measured string
+	Support, Website                        string
+	Connect, ScanHint, CopyFromBrowser      string
+	Add, Get, PasteHint                     string
+	LinkTitle, LinkHint                     string
+	Others, OtherLinks, Connections         string
+	Private                                 string
 
 	months []string
 	units  [4]string
@@ -40,7 +40,7 @@ var pageTexts = map[string]pageText{
 		Disabled: "Access is turned off", DisabledHint: "This link no longer works. Ask the person who gave it to you.",
 		Empty: "No connection is available now", EmptyHint: "Try again later, or ask the person who gave you this link.",
 		Until: "Last day", NoEnd: "No end date",
-		Left: "Traffic left", LeftOf: "%s of %s", LeftNote: "Counts the last 30 days.", Measured: "Measured on %s.",
+		Left: "Traffic left", LeftOf: "%s of %s", LeftNote: "Counts the last 30 days.", Since: "Counts from %s (UTC).", Measured: "Measured on %s.",
 		Support: "Get help", Website: "Open the website",
 		Connect: "Connect a device", ScanHint: "Scan this code with a VPN app on another device.",
 		CopyFromBrowser: "Copy the address of this page from the browser and add it to a VPN app as a subscription.",
@@ -59,7 +59,7 @@ var pageTexts = map[string]pageText{
 		Disabled: "Доступ отключён", DisabledHint: "Эта ссылка больше не работает. Напишите тому, кто вам её дал.",
 		Empty: "Сейчас нет доступных подключений", EmptyHint: "Попробуйте позже или напишите тому, кто дал вам эту ссылку.",
 		Until: "Последний день", NoEnd: "Без срока",
-		Left: "Осталось трафика", LeftOf: "%s из %s", LeftNote: "Считается за последние 30 дней.", Measured: "Данные на %s.",
+		Left: "Осталось трафика", LeftOf: "%s из %s", LeftNote: "Считается за последние 30 дней.", Since: "Считается с %s (UTC).", Measured: "Данные на %s.",
 		Support: "Написать в поддержку", Website: "Открыть сайт",
 		Connect: "Подключить устройство", ScanHint: "Отсканируйте код в VPN-приложении на другом устройстве.",
 		CopyFromBrowser: "Скопируйте адрес этой страницы из браузера и добавьте его в VPN-приложение как подписку.",
@@ -79,7 +79,7 @@ var pageTexts = map[string]pageText{
 		Disabled: "访问已关闭", DisabledHint: "此链接已失效。请联系给你此链接的人。",
 		Empty: "目前没有可用的连接", EmptyHint: "请稍后再试，或联系给你此链接的人。",
 		Until: "有效期至", NoEnd: "无到期日",
-		Left: "剩余流量", LeftOf: "%s / %s", LeftNote: "按最近 30 天计算。", Measured: "数据日期：%s。",
+		Left: "剩余流量", LeftOf: "%s / %s", LeftNote: "按最近 30 天计算。", Since: "自 %s（UTC）起计算。", Measured: "数据日期：%s。",
 		Support: "联系支持", Website: "打开网站",
 		Connect: "连接设备", ScanHint: "在另一台设备上用 VPN 应用扫描此二维码。",
 		CopyFromBrowser: "从浏览器复制本页地址，并作为订阅添加到 VPN 应用。",

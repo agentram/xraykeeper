@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -88,6 +89,7 @@ func (s *Store) migrate(ctx context.Context) error {
 			inbound_tag TEXT NOT NULL,
 			quota_enabled INTEGER NOT NULL DEFAULT 1,
 			monthly_quota_byte INTEGER,
+			quota_day INTEGER NOT NULL DEFAULT 0,
 			updated_at TEXT NOT NULL,
 			PRIMARY KEY (email, inbound_tag)
 		);`,
@@ -201,6 +203,10 @@ func (s *Store) migrate(ctx context.Context) error {
 			updated_at TEXT NOT NULL,
 			PRIMARY KEY (email, inbound_tag)
 		);`, "email, uuid, inbound_tag, quota_enabled, monthly_quota_byte, updated_at"); err != nil {
+		return err
+	}
+	// An agent of an earlier release ignores the column and counts 30 days.
+	if _, err := s.db.ExecContext(ctx, `ALTER TABLE quota_policy ADD COLUMN quota_day INTEGER NOT NULL DEFAULT 0`); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column name") {
 		return err
 	}
 	if err := s.ensureCompositePolicyPK(ctx, "user_policy", `CREATE TABLE user_policy (
@@ -324,22 +330,56 @@ func (s *Store) AddDelta(ctx context.Context, email string, upDelta, downDelta i
 // AddDeltaAndAdvanceCounter persists a usage delta and advances the source counter in a single
 // transaction. Doing both atomically prevents double-counting: if the counter were advanced in a
 // separate write that failed (or the process crashed in between), the next collection would
-// recompute the same delta against the stale counter value and add it twice.
-func (s *Store) AddDeltaAndAdvanceCounter(ctx context.Context, email string, upDelta, downDelta int64, ts time.Time, counterName string, counterValue int64) error {
+// recompute the same delta against the stale counter value and add it twice. The delta is shared out
+// over the days since the counter was read before; a zero since puts all of it at ts.
+func (s *Store) AddDeltaAndAdvanceCounter(ctx context.Context, email string, upDelta, downDelta int64, since, ts time.Time, counterName string, counterValue int64) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
 	if upDelta > 0 || downDelta > 0 {
-		if err := addDeltaTx(ctx, tx, email, upDelta, downDelta, ts); err != nil {
-			return err
+		for _, part := range splitByDay(upDelta, downDelta, since, ts) {
+			if err := addDeltaTx(ctx, tx, email, part.up, part.down, part.at); err != nil {
+				return err
+			}
 		}
 	}
 	if err := upsertCounterTx(ctx, tx, counterName, counterValue, util.NowUTC().Format(time.RFC3339)); err != nil {
 		return err
 	}
 	return tx.Commit()
+}
+
+type dayDelta struct {
+	at       time.Time
+	up, down int64
+}
+
+// splitByDay shares traffic out over the UTC days between two readings of a counter, by their length.
+// Without it, a server whose agent was off over midnight counts the traffic of the old month in the new
+// one. After a gap of more than a month, all of it counts at the end.
+func splitByDay(up, down int64, since, ts time.Time) []dayDelta {
+	since, ts = since.UTC(), ts.UTC()
+	total := ts.Sub(since)
+	if since.IsZero() || total <= 0 || total > 31*24*time.Hour {
+		return []dayDelta{{ts, up, down}}
+	}
+	var out []dayDelta
+	restUp, restDown := up, down
+	for start := since; ; {
+		midnight := time.Date(start.Year(), start.Month(), start.Day()+1, 0, 0, 0, 0, time.UTC)
+		if !midnight.Before(ts) {
+			return append(out, dayDelta{ts, restUp, restDown})
+		}
+		share := float64(midnight.Sub(start)) / float64(total)
+		part := dayDelta{midnight.Add(-time.Second), min(restUp, int64(float64(up)*share)), min(restDown, int64(float64(down)*share))}
+		restUp, restDown = restUp-part.up, restDown-part.down
+		if part.up+part.down > 0 {
+			out = append(out, part)
+		}
+		start = midnight
+	}
 }
 
 func addDeltaTx(ctx context.Context, tx execer, email string, upDelta, downDelta int64, ts time.Time) error {

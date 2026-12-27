@@ -222,7 +222,7 @@ func TestPageTextsAreComplete(t *testing.T) {
 			t.Errorf("%s is incomplete", language)
 		}
 		for i, value := range []string{text.On, text.OnHint, text.Expired, text.AskHint, text.Quota, text.QuotaHint, text.Disabled,
-			text.DisabledHint, text.Empty, text.EmptyHint, text.Until, text.NoEnd, text.Left, text.LeftOf, text.LeftNote, text.Measured,
+			text.DisabledHint, text.Empty, text.EmptyHint, text.Until, text.NoEnd, text.Left, text.LeftOf, text.LeftNote, text.Since, text.Measured,
 			text.Support, text.Website, text.Connect, text.ScanHint, text.CopyFromBrowser, text.Add, text.Get, text.PasteHint,
 			text.LinkTitle, text.LinkHint, text.Others, text.OtherLinks, text.Connections, text.Private} {
 			if value == "" {

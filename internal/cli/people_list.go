@@ -301,7 +301,9 @@ func (a *App) severalPeople(command *cobra.Command, args []string) (*cobra.Comma
 	if add && !links && flags.Changed("qr") {
 		return nil, errors.New("--qr needs --links with a folder")
 	}
-	if file == "" && group == "" && len(names) <= 1 && (!links || len(names) == 0) {
+	// The operation for one user knows neither of these.
+	period := strings.HasPrefix(command.Name(), "quota-period") || command.Name() == "extend" || flags.Changed("renew")
+	if file == "" && group == "" && len(names) <= 1 && !period && (!links || len(names) == 0) {
 		if len(args) == 1 {
 			return nil, flags.Set("username", args[0])
 		}
@@ -505,14 +507,22 @@ func (d *deskControl) fixPeople(a *App, request *operations.Request) error {
 	for i, p := range people {
 		names[i] = p.username
 	}
-	request.Values["people"] = encodePeople(nameRows(names))
+	rows := nameRows(names)
+	if request.Action == "user.many.expiry-set" {
+		for i, p := range people {
+			if value := p.row.values["expiry"]; value != "" {
+				rows[i].values["expiry"] = value
+			}
+		}
+	}
+	request.Values["people"] = encodePeople(rows)
 	delete(request.Values, "group")
 	return nil
 }
 
 func (a *App) newUserManyCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "many", Short: "The operations for several users", Hidden: true}
-	cmd.AddCommand(a.newUserAddCmd(true), a.newUserExpirySetCmd(true), a.newUserExpiryClearCmd(true), a.newUserQuotaSetCmd(true), a.newUserSetEnabledCmd(true, true), a.newUserSetEnabledCmd(false, true), a.newUserRemoveCmd(true))
+	cmd.AddCommand(a.newUserAddCmd(true), a.newUserExpirySetCmd(true), a.newUserExpiryClearCmd(true), a.newUserQuotaSetCmd(true), a.newUserQuotaPeriodCmd(true), a.newUserSetEnabledCmd(true, true), a.newUserSetEnabledCmd(false, true), a.newUserRemoveCmd(true))
 	return cmd
 }
 
@@ -522,6 +532,11 @@ func (a *App) manyResult(request operations.Request) string {
 	if err != nil {
 		return ""
 	}
-	done := map[string]string{"add": "added", "rm": "removed", "enable": "enabled", "disable": "disabled", "expiry-set": "have a new end date", "expiry-clear": "have no end date now", "quota-set": "have a new traffic limit"}
+	have := "have"
+	if len(rows) == 1 {
+		have = "has"
+	}
+	done := map[string]string{"add": "added", "rm": "removed", "enable": "enabled", "disable": "disabled", "expiry-set": have + " a new end date", "expiry-clear": have + " no end date now", "quota-set": have + " a new traffic limit",
+		"quota-period": have + " another traffic period"}
 	return counted(len(rows), "user") + " " + done[strings.TrimPrefix(request.Action, "user.many.")]
 }

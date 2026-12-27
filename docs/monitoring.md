@@ -47,7 +47,7 @@ If it is opened on a regular VPN host, the HAProxy scrape target is shown as not
 Container presence cards use a two-minute cAdvisor freshness window and display `1` for present or `0` for missing.
 Generated Grafana provisioning includes empty `alerting` and `plugins` directories so Grafana starts without missing-provisioning-directory noise.
 
-Quota-related metrics are rolling-window semantics:
+Quota-related metrics count the last 30 days, or from the day of the month that `user quota-period` set for the user (UTC):
 
 - `xraykeeper_agent_user_window_30d_usage_bytes`
 - `xraykeeper_agent_user_window_30d_quota_bytes`
@@ -55,6 +55,25 @@ Quota-related metrics are rolling-window semantics:
 - `xraykeeper_agent_user_quota_blocked`
 
 The agent applies a traffic block again in every collection cycle, so a restart of Xray or of the server gives access back for one cycle at most. The notification comes only when a block starts or ends.
+
+### Monthly allowance of a server
+
+Many plans include a limited amount of traffic for a month. Tell XrayKeeper how much:
+
+```bash
+./xraykeeper server set-settings <server> TRAFFIC_ALLOWANCE_GB=1000 TRAFFIC_ALLOWANCE_DAY=5
+./xraykeeper deploy <server>
+```
+
+- The agent adds up the traffic of all users, also removed ones, from that day at 00:00 UTC. It blocks nobody.
+- The Telegram bot sends a warning at 80% and at 100%, each once a month. From 80% on `doctor` warns too, and
+  `user list --server <server>` shows the sum.
+- 1 GB is 10^9 bytes here, as providers count. The sum has what users sent and received. A provider that counts
+  incoming and outgoing traffic of the server sees each byte twice: enter half of the plan then. Updates and
+  other programs on the server are not in the sum, so leave some room.
+- Metrics: `xraykeeper_agent_traffic_allowance_bytes` and `xraykeeper_agent_traffic_allowance_used_bytes`.
+
+### End dates
 
 Expiry-related metrics:
 

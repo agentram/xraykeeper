@@ -148,8 +148,8 @@ func (p *adoptPlan) compareTargetUsers(target adoptTarget) {
 		if u.Enabled != next.Enabled {
 			p.differ("user %s: access is %s on the server and %s in this workspace, which replaces it", u.Username, onOff(u.Enabled), onOff(next.Enabled))
 		}
-		if known && normalizeTimePtr(u.ExpiryDate) != normalizeTimePtr(next.ExpiryDate) {
-			p.differ("user %s: the end date is %s on the server and %s in this workspace, which replaces it", u.Username, expiryPreview(u.ExpiryDate), expiryPreview(next.ExpiryDate))
+		if known && normalizeTimePtr(u.ExpiryDate) != normalizeTimePtr(next.ServerExpiry()) {
+			p.differ("user %s: the end date is %s on the server and %s in this workspace, which replaces it", u.Username, expiryPreview(u.ExpiryDate), endPreview(next))
 		}
 		if _, ok := target.others[u.Username]; !ok && target.others != nil && effectiveUserEnabled(next) {
 			p.differ("user %s: is only on this server, and a deploy of the others gives access there too", u.Username)

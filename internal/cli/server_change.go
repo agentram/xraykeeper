@@ -225,7 +225,7 @@ func (a *App) printUserDifference(srv model.Server) {
 		switch {
 		case i < 0:
 			added = append(added, u.Username)
-		case !userApplied(u, status.Users[i]):
+		case !userApplied(a.asServed(u), status.Users[i]):
 			changed = append(changed, u.Username)
 		}
 	}
