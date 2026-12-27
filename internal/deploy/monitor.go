@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"xraykeeper/internal/model"
 	"xraykeeper/internal/monitor"
 	"xraykeeper/internal/ssh"
 )
@@ -33,10 +34,15 @@ const (
 	factsTimer     = "xraykeeper-monitor-facts.timer"
 	repairService  = "xraykeeper-monitor-repair.service"
 	repairPath     = "xraykeeper-monitor-repair.path"
+	orderService   = "xraykeeper-monitor-order.service"
+	orderPath      = "xraykeeper-monitor-order.path"
 )
 
 // repairUnits are on a server only while it repairs itself.
 var repairUnits = []string{repairService, repairPath}
+
+// orderUnits are on a server only while the buttons in the chat are allowed.
+var orderUnits = []string{orderService, orderPath}
 
 // monitorInstallTimeout is for the script after the upload: it starts two units and waits for the first round.
 const monitorInstallTimeout = 90 * time.Second
@@ -77,6 +83,7 @@ Group=` + monitorUser + `
 RuntimeDirectory=` + filepath.Base(monitor.FactsDir) + `
 RuntimeDirectoryMode=0750
 RuntimeDirectoryPreserve=yes
+ReadWritePaths=-` + monitor.AnswersDir + `
 CapabilityBoundingSet=CAP_DAC_READ_SEARCH
 RestrictAddressFamilies=AF_UNIX AF_INET
 IPAddressDeny=any
@@ -122,6 +129,21 @@ PrivateNetwork=yes
 RestrictAddressFamilies=AF_UNIX
 MemoryMax=64M
 ` + monitorSandbox,
+	// The service orders with a file, and the program does only what is on its own list. It reaches Docker and
+	// systemd, so it is root in effect; without links it has no network and no way to the files of XrayKeeper.
+	orderPath: `[Unit]
+Description=Wait for an order from the chat of the XrayKeeper monitor
+
+[Path]
+PathExistsGlob=` + monitor.OrdersDir + `/*.json
+
+[Install]
+WantedBy=multi-user.target
+`,
+	orderService: orderUnit(`InaccessiblePaths=-` + RemoteDir + ` -` + RemoteBackupDir + `
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+`),
 	monitorService: `[Unit]
 Description=XrayKeeper monitor
 After=network.target
@@ -134,7 +156,7 @@ User=` + monitorUser + `
 Group=` + monitorUser + `
 StateDirectory=` + filepath.Base(monitor.StateDir) + `
 StateDirectoryMode=0700
-RuntimeDirectory=` + filepath.Base(monitor.StateCopyDir) + `
+RuntimeDirectory=` + filepath.Base(monitor.StateCopyDir) + ` ` + filepath.Base(monitor.OrdersDir) + `
 RuntimeDirectoryMode=0700
 RuntimeDirectoryPreserve=yes
 InaccessiblePaths=-` + RemoteDir + ` -` + RemoteBackupDir + ` -/run/docker.sock -/run/containerd -/run/lock
@@ -152,6 +174,35 @@ WantedBy=multi-user.target
 `,
 }
 
+// orderUnitWithLinks asks the agent on this computer for the people, and reads their subscriptions.
+var orderUnitWithLinks = orderUnit(`InaccessiblePaths=-` + RemoteBackupDir + `
+RestrictAddressFamilies=AF_UNIX AF_INET
+IPAddressDeny=any
+IPAddressAllow=localhost
+`)
+
+// orderUnit has one more right than the repair: the folder of the orders belongs to the service. The time is for
+// two containers.
+func orderUnit(access string) string {
+	return `[Unit]
+Description=Do what somebody ordered in the chat of the XrayKeeper monitor
+
+[Service]
+Type=oneshot
+ExecStart=` + monitorProgram + ` order
+TimeoutStartSec=4min
+Group=` + monitorUser + `
+StateDirectory=` + filepath.Base(monitor.RootDir) + ` ` + filepath.Base(monitor.LogsDir) + `
+StateDirectoryMode=0700
+RuntimeDirectory=` + filepath.Base(monitor.AnswersDir) + `
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=yes
+ReadWritePaths=` + monitor.OrdersDir + ` /run/lock
+CapabilityBoundingSet=CAP_DAC_OVERRIDE
+MemoryMax=64M
+` + access + monitorSandbox
+}
+
 // MonitorPackage is what a server gets: one archive that only its owner can read.
 type MonitorPackage struct {
 	Archive string
@@ -163,8 +214,8 @@ type MonitorPackage struct {
 func (p MonitorPackage) Remove() { _ = os.Remove(p.Archive) }
 
 // PackMonitor makes the archive from the program for the server, its configuration and the token of the bot.
-// Without a token the server only looks.
-func PackMonitor(program string, config monitor.Config, token string) (MonitorPackage, error) {
+// Without a token the server only looks. server is what links of people need, and only counts with config.Links.
+func PackMonitor(program string, config monitor.Config, token string, server model.Server) (MonitorPackage, error) {
 	// A limit of a newer version would stop the program after it replaced the one that works.
 	if _, err := monitor.NewLimits(config.Set); err != nil {
 		return MonitorPackage{}, err
@@ -187,9 +238,17 @@ func PackMonitor(program string, config monitor.Config, token string) (MonitorPa
 		files["token"] = token + "\n"
 	}
 	for name, text := range monitorUnits {
-		if !config.NoRepair || !slices.Contains(repairUnits, name) {
-			files[name] = text
+		if config.NoRepair && slices.Contains(repairUnits, name) || !config.Remote && slices.Contains(orderUnits, name) {
+			continue
 		}
+		files[name] = text
+	}
+	if config.Remote && config.Links {
+		public, err := json.Marshal(monitor.LinkServer(server))
+		if err != nil {
+			return MonitorPackage{}, err
+		}
+		files[orderService], files["server.json"] = orderUnitWithLinks, string(public)
 	}
 	mark := monitorFingerprint(files)
 	files["installed"] = mark + "\n"
@@ -245,6 +304,22 @@ else
   systemctl disable --now --quiet ` + repairPath + ` 2>/dev/null || true
   rm -f ` + unitDir + `/` + repairPath + ` ` + unitDir + `/` + repairService + ` ` + monitor.RequestFile + `
 fi
+if [ -e "$tmp/` + orderPath + `" ]; then
+  install -m 0644 -o root -g root "$tmp/` + orderService + `" "$tmp/` + orderPath + `" ` + unitDir + `
+  install -d -m 0700 -o root -g root ` + monitor.RootDir + `
+  if [ ! -s ` + monitor.KeyFile + ` ]; then
+    head -c 36 /dev/urandom >"$tmp/key"
+    install -m 0640 -o root -g ` + monitorUser + ` "$tmp/key" ` + monitor.KeyFile + `
+  fi
+else
+  systemctl disable --now --quiet ` + orderPath + ` 2>/dev/null || true
+  rm -f ` + unitDir + `/` + orderPath + ` ` + unitDir + `/` + orderService + ` ` + monitor.KeyFile + `
+fi
+if [ -e "$tmp/server.json" ]; then
+  install -m 0600 -o root -g root "$tmp/server.json" ` + monitor.ServerFile + `
+else
+  rm -rf ` + monitor.ServerFile + ` ` + monitor.AddressesFile + ` ` + monitor.AnswersDir + `
+fi
 systemctl daemon-reload
 if [ -e "$tmp/` + repairPath + `" ]; then
   if [ -d /etc/tmpfiles.d ]; then echo "` + savedLogsRule + `" >` + remoteLogsTmpfiles + `; fi
@@ -268,6 +343,10 @@ while [ ! ` + monitor.StateCopy + ` -nt "$tmp/before" ]; do
   sleep 1
 done
 systemctl is-active --quiet ` + monitorService + `
+if [ -e "$tmp/` + orderPath + `" ]; then
+  systemctl enable --quiet ` + orderPath + `
+  systemctl restart ` + orderPath + `
+fi
 install -m 0644 -o root -g root "$tmp/installed" ` + monitorMark
 
 // InstallMonitor installs or renews the monitor. Running it again repairs a half of an installation.
@@ -282,7 +361,7 @@ func InstallMonitor(ctx context.Context, runner Runner, cfg ssh.Config, pkg Moni
 }
 
 // monitorUnitNames lists all units in the order in which they stop: first what starts others.
-const monitorUnitNames = factsTimer + " " + factsService + " " + repairPath + " " + repairService + " " + monitorService
+const monitorUnitNames = factsTimer + " " + factsService + " " + repairPath + " " + repairService + " " + orderPath + " " + orderService + " " + monitorService
 
 // removeMonitorScript runs as root and leaves nothing of the monitor. It can run again.
 const removeMonitorScript = `PATH="$PATH:/usr/sbin:/sbin"; export PATH
@@ -292,15 +371,17 @@ if [ -d /run/systemd/system ]; then
     systemctl stop $unit 2>/dev/null || true
   done
 fi
+# What is left in the chat, for example a link, while the token is still here. Telegram is perhaps out of reach.
+if [ -e ` + monitor.TokenFile + ` ]; then timeout 20 runuser -u ` + monitorUser + ` -- ` + monitorProgram + ` leave 2>/dev/null || true; fi
 for unit in ` + monitorUnitNames + `; do rm -f ` + unitDir + `/$unit; done
 if [ -d /run/systemd/system ]; then
   systemctl daemon-reload || true
   systemctl reset-failed ` + monitorUnitNames + ` 2>/dev/null || true
 fi
-rm -rf ` + monitorDir + ` ` + monitor.ConfigDir + ` ` + monitor.FactsDir + ` ` + monitor.StateCopyDir + ` ` + monitor.StateDir + `
+rm -rf ` + monitorDir + ` ` + monitor.ConfigDir + ` ` + monitor.FactsDir + ` ` + monitor.StateCopyDir + ` ` + monitor.StateDir + ` ` + monitor.OrdersDir + ` ` + monitor.AnswersDir + ` ` + monitor.RootDir + `
 if getent passwd ` + monitorUser + ` >/dev/null; then userdel ` + monitorUser + `; fi
 if getent group ` + monitorUser + ` >/dev/null; then groupdel ` + monitorUser + `; fi
-for left in ` + monitorDir + ` ` + monitor.ConfigDir + ` ` + monitor.StateDir + `; do
+for left in ` + monitorDir + ` ` + monitor.ConfigDir + ` ` + monitor.StateDir + ` ` + monitor.RootDir + `; do
   if [ -e "$left" ]; then echo "$left is still there" >&2; exit 1; fi
 done`
 
@@ -317,7 +398,8 @@ func RemoveMonitor(ctx context.Context, runner Runner, cfg ssh.Config) error {
 // LookAtMonitorCommand prints what is on the server; see ParseMonitorLook. It changes nothing. The state is a
 // file of the service, so it is read with the rights of the service and cannot add lines to the answer.
 func LookAtMonitorCommand() string {
-	script := `if [ -d /run/systemd/system ]; then echo SYSTEMD=1; echo "SERVICE=$(systemctl is-active ` + monitorService + `)"; echo "TIMER=$(systemctl is-active ` + factsTimer + `)"; echo "REPAIR=$(systemctl is-active ` + repairPath + `)"; fi
+	script := `if [ -d /run/systemd/system ]; then echo SYSTEMD=1; echo "SERVICE=$(systemctl is-active ` + monitorService + `)"; echo "TIMER=$(systemctl is-active ` + factsTimer + `)"; echo "REPAIR=$(systemctl is-active ` + repairPath + `)"; echo "ORDERS=$(systemctl is-active ` + orderPath + `)"; fi
+if [ -e ` + monitor.ServerFile + ` ]; then echo LINKS=1; fi
 if [ -d ` + RemoteDir + ` ]; then echo DEPLOYED=1; fi
 echo "INSTALLED=$(cat ` + monitorMark + ` 2>/dev/null)"
 echo "OLD=$(docker ps -a --format "{{.Names}}" 2>/dev/null | grep -Ex "` + monitorServices + `" | tr "\n" " ")"
@@ -326,6 +408,20 @@ read_state() { timeout 5 runuser -u ` + monitorUser + ` -- head -c 1000000 "$1" 
 echo "STATE=$({ read_state ` + monitor.StateCopy + ` || read_state ` + monitor.StateFile + `; } | base64 -w 0)"
 echo END=1`
 	return "sudo -n sh -c " + shellQuote(script)
+}
+
+// SendAddresses gives a server the present addresses of the subscriptions of its people. Only root can read them.
+func SendAddresses(ctx context.Context, runner Runner, cfg ssh.Config, file string) error {
+	ctx, cancel := ssh.TimeoutCtx(ctx, monitorInstallTimeout)
+	defer cancel()
+	const script = `set -eu
+if [ ! -e ` + monitor.ServerFile + ` ]; then exit 0; fi
+install -m 0600 -o root -g root "$1" ` + monitor.AddressesFile + `.new
+mv -f ` + monitor.AddressesFile + `.new ` + monitor.AddressesFile
+	if _, err := runner.ExecFile(ctx, cfg, file, withRemoteTimeout(30*time.Second, "sudo sh -c "+shellQuote(script)+` sh "$`+ssh.UploadVar+`"`)); err != nil {
+		return fmt.Errorf("copy the addresses of subscriptions to %s: %w", cfg.Host, err)
+	}
+	return nil
 }
 
 // TestMonitorCommand sends a message from the server with the rights of the service.
@@ -347,6 +443,8 @@ type MonitorLook struct {
 	Deployed bool // XrayKeeper is on the server
 	Runs     bool // the service and its timer
 	Repairs  bool // it restarts a service that hangs
+	Remote   bool // buttons in the chat can restart the VPN and the server
+	Links    bool // and send the link of a person
 	Mark     string
 	// OldStack are the containers of `server monitor up`.
 	OldStack []string
@@ -370,7 +468,8 @@ func ParseMonitorLook(output string) (MonitorLook, error) {
 		return MonitorLook{}, errors.New("the server did not say how its monitoring is")
 	}
 	look := MonitorLook{Systemd: values["SYSTEMD"] == "1", Deployed: values["DEPLOYED"] == "1", Mark: values["INSTALLED"],
-		Repairs:  values["REPAIR"] == "active",
+		Repairs: values["REPAIR"] == "active",
+		Remote:  values["ORDERS"] == "active", Links: values["LINKS"] == "1",
 		Runs:     values["SERVICE"] == "active" && values["TIMER"] == "active",
 		OldStack: strings.Fields(values["OLD"]), Now: time.Unix(seconds, 0).UTC()}
 	var state monitor.State

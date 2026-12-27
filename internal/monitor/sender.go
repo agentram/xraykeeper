@@ -224,7 +224,7 @@ func (s *Sender) send(ctx context.Context, state *State, now time.Time) {
 		return
 	}
 	s.asked = now
-	date, _, err := outside(ctx, s.HTTP, http.MethodGet, s.Telegram.Base+"/", nil)
+	date, _, err := outside(ctx, s.HTTP, http.MethodGet, s.Telegram.Base+"/", "", nil)
 	s.answered(now, date)
 	switch {
 	case date.IsZero() && err != nil && d.FailingSince.IsZero():
@@ -296,7 +296,7 @@ func (s *Sender) beat(ctx context.Context, state *State, now time.Time, alive bo
 	if !alive || now.Sub(state.Signs.Last) < heartbeatEvery-Every/2 && now.After(state.Signs.Last) {
 		return
 	}
-	date, _, err := outside(ctx, s.HTTP, http.MethodGet, s.Heartbeat, nil)
+	date, _, err := outside(ctx, s.HTTP, http.MethodGet, s.Heartbeat, "", nil)
 	s.answered(now, date)
 	if err == nil {
 		*state.Signs = Signs{Last: now.UTC()}
@@ -340,12 +340,20 @@ type TestResult struct {
 	Reason string `json:"reason,omitempty"` // one of the Send constants
 }
 
-// Test sends one message now, also from a muted server.
-func (s *Sender) Test(ctx context.Context) TestResult {
+// Test sends one message now, also from a muted server. With buttons it has them too, so it also brings them back
+// when the message with the state was deleted.
+func (s *Sender) Test(ctx context.Context, phone *Phone) TestResult {
 	if s.Telegram == nil {
 		return TestResult{Reason: SendBadToken}
 	}
-	if _, err := s.Telegram.Send(ctx, s.ChatID, s.Label+": a test of the monitoring. Messages about problems of this server come to this chat.", false); err != nil {
+	text := s.Label + ": a test of the monitoring. Messages about problems of this server come to this chat."
+	var err error
+	if phone != nil && phone.On {
+		_, err = s.Telegram.sendKeys(ctx, s.ChatID, text, phone.keys(s.ChatID), false)
+	} else {
+		_, err = s.Telegram.Send(ctx, s.ChatID, text, false)
+	}
+	if err != nil {
 		return TestResult{Reason: SendReason(err)}
 	}
 	return TestResult{Sent: true}

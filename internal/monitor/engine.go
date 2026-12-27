@@ -46,6 +46,8 @@ type State struct {
 	PeopleTold time.Time `json:"people_told,omitzero"`
 	// Signs are the signs of life; nil without an address for them.
 	Signs *Signs `json:"signs,omitempty"`
+	// Phone is about the buttons in the chat; nil without them.
+	Phone *PhoneState `json:"phone,omitempty"`
 }
 
 // LoadState returns the newer one of the two copies. A copy that is missing or damaged does not count: at

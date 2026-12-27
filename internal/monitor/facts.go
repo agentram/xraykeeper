@@ -35,6 +35,16 @@ const (
 	RepairsFile = FactsDir + "/repairs.json"
 	// RepairsKept is a copy of it on the disk, so that a restart of the server does not reset the limits.
 	RepairsKept = ConfigDir + "/repairs.json"
+	// KeyFile is the key of the buttons in the chat. The service writes orders into OrdersDir; a unit with root
+	// reads them and answers in AnswersDir. Only root reads RootDir: what it did, how a link of this server
+	// looks, and the addresses of subscriptions.
+	KeyFile       = ConfigDir + "/buttons.key"
+	OrdersDir     = "/run/xraykeeper-monitor-orders"
+	AnswersDir    = "/run/xraykeeper-monitor-answers"
+	RootDir       = "/var/lib/xraykeeper-monitor-root"
+	DoneFile      = RootDir + "/orders.json"
+	ServerFile    = RootDir + "/server.json"
+	AddressesFile = RootDir + "/addresses.json"
 	// LogsDir keeps the last log lines of containers from before they were restarted or replaced.
 	LogsDir = "/var/lib/xraykeeper-logs"
 	// LockFile is the lock that every command which changes the server holds; the same as ssh.LockFile.
@@ -151,6 +161,9 @@ type Config struct {
 	ChatID string `json:"chat_id,omitempty"`
 	// Heartbeat is the address that gets a sign of life while Xray answers.
 	Heartbeat string `json:"heartbeat,omitempty"`
+	// Remote allows orders from the chat, and Links also the links of people.
+	Remote bool `json:"remote,omitempty"`
+	Links  bool `json:"links,omitempty"`
 }
 
 // ReadSender reads who gets the messages. No token means that nobody does.

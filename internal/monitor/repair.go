@@ -251,6 +251,8 @@ type containerDetails struct {
 	}
 }
 
+var errLeftAlone = errors.New("the container is not one of XrayKeeper that runs")
+
 // find returns the container of a service when it is ours and runs.
 func (r Repairer) find(ctx context.Context, client *http.Client, service string) (containerDetails, error) {
 	ctx, cancel := context.WithTimeout(ctx, logTimeout)
@@ -260,10 +262,10 @@ func (r Repairer) find(ctx context.Context, client *http.Client, service string)
 		return details, err
 	}
 	if details.Config.Labels["com.docker.compose.project"] != "xraykeeper" || details.Config.Labels["com.docker.compose.service"] != service {
-		return details, errors.New("the container is not one of XrayKeeper")
+		return details, errLeftAlone
 	}
 	if details.State.Status != "running" {
-		return details, fmt.Errorf("the container is %s", details.State.Status)
+		return details, fmt.Errorf("%w: %s", errLeftAlone, details.State.Status)
 	}
 	return details, nil
 }
@@ -280,6 +282,11 @@ func (r Repairer) restart(ctx context.Context, service string) Repair {
 		r.Logger.Info("nothing is repaired: the container started a moment ago", "service", service)
 		return Repair{}
 	}
+	return r.restartNow(ctx, client, service, details)
+}
+
+// restartNow saves the last lines of the log and restarts the container.
+func (r Repairer) restartNow(ctx context.Context, client *http.Client, service string, details containerDetails) Repair {
 	done := Repair{Result: Repaired}
 	if err := r.saveLog(ctx, client, service, details); err != nil {
 		r.Logger.Warn("the log was not saved", "service", service, "error", err)

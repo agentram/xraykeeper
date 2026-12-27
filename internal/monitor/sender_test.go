@@ -214,7 +214,7 @@ func TestTelegramSaysNo(t *testing.T) {
 		`<html>the page of a hotel</html>`:                                                        SendNoWay,
 	} {
 		s.telegram.refuse = refuse
-		if got := s.w.Sender.Test(t.Context()); got.Sent || got.Reason != reason {
+		if got := s.w.Sender.Test(t.Context(), nil); got.Sent || got.Reason != reason {
 			t.Errorf("%s: %+v", refuse, got)
 		}
 	}

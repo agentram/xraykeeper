@@ -1,0 +1,905 @@
+package monitor
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"xraykeeper/internal/clientprofile"
+	"xraykeeper/internal/model"
+)
+
+// chatMessage is a message in the false chat.
+type chatMessage struct {
+	id      int64
+	text    string
+	keys    [][]key
+	picture bool
+}
+
+// queuedPress is a press with the time when Telegram got it.
+type queuedPress struct {
+	press
+	at time.Time
+}
+
+// falseChat is one bot with one queue, as the server program of Telegram keeps it: a press stays 150 seconds,
+// everybody who asks without an offset sees the first 100, and nothing is confirmed.
+type falseChat struct {
+	*httptest.Server
+	t        *testing.T
+	now      time.Time
+	queue    []queuedPress
+	messages []*chatMessage
+	last     int64
+	refuse   map[string]string // the answer to a method
+	notes    []string          // the texts at the buttons
+	silent   int
+}
+
+func newFalseChat(t *testing.T) *falseChat {
+	t.Helper()
+	c := &falseChat{t: t, now: start, refuse: map[string]string{}, last: 100}
+	c.Server = httptest.NewServer(c)
+	t.Cleanup(c.Close)
+	return c
+}
+
+func (c *falseChat) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	method, found := strings.CutPrefix(r.URL.Path, "/bot"+testToken+"/")
+	if !found {
+		c.t.Errorf("request %s", r.URL.Path)
+	}
+	if answer := c.refuse[method]; answer != "" {
+		_, _ = io.WriteString(w, answer)
+		return
+	}
+	var ask struct {
+		Chat    string   `json:"chat_id"`
+		Message int64    `json:"message_id"`
+		Text    string   `json:"text"`
+		Silent  bool     `json:"disable_notification"`
+		Offset  *int     `json:"offset"`
+		Timeout *int     `json:"timeout"`
+		Kinds   []string `json:"allowed_updates"`
+		Markup  struct {
+			Keys [][]key `json:"inline_keyboard"`
+		} `json:"reply_markup"`
+	}
+	if method == "sendPhoto" {
+		file, _, err := r.FormFile("photo")
+		if err != nil {
+			c.t.Error(err)
+			return
+		}
+		png, _ := io.ReadAll(file)
+		if !strings.HasPrefix(string(png), "\x89PNG") {
+			c.t.Error("no picture")
+		}
+		ask.Chat, ask.Text = r.FormValue("chat_id"), r.FormValue("caption")
+	} else if err := json.NewDecoder(r.Body).Decode(&ask); err != nil {
+		c.t.Error(err)
+	}
+	if ask.Chat != "42" && method != "getUpdates" && method != "answerCallbackQuery" {
+		c.t.Errorf("%s to the chat %q", method, ask.Chat)
+	}
+	at := slices.IndexFunc(c.messages, func(m *chatMessage) bool { return m.id == ask.Message })
+	var result any = true
+	switch method {
+	case "getUpdates":
+		if ask.Offset != nil || ask.Timeout == nil || *ask.Timeout != 0 || !slices.Equal(ask.Kinds, []string{"callback_query"}) {
+			c.t.Errorf("getUpdates %+v", ask)
+		}
+		updates := []any{}
+		for _, one := range c.queue {
+			if c.now.Sub(one.at) < 150*time.Second && len(updates) < 100 {
+				updates = append(updates, map[string]any{"update_id": len(updates), "callback_query": one.press})
+			}
+		}
+		result = updates
+	case "sendMessage", "sendPhoto":
+		c.last++
+		c.messages = append(c.messages, &chatMessage{c.last, ask.Text, ask.Markup.Keys, method == "sendPhoto"})
+		if ask.Silent {
+			c.silent++
+		}
+		result = map[string]any{"message_id": c.last}
+	case "editMessageText":
+		if at < 0 {
+			_, _ = io.WriteString(w, `{"ok":false,"error_code":400,"description":"Bad Request: message to edit not found"}`)
+			return
+		}
+		m := c.messages[at]
+		if m.text == ask.Text && fmt.Sprint(m.keys) == fmt.Sprint(ask.Markup.Keys) {
+			_, _ = io.WriteString(w, `{"ok":false,"error_code":400,"description":"Bad Request: message is not modified: specified new message content is the same"}`)
+			return
+		}
+		m.text, m.keys = ask.Text, ask.Markup.Keys
+	case "deleteMessage":
+		if at < 0 {
+			_, _ = io.WriteString(w, `{"ok":false,"error_code":400,"description":"Bad Request: message to delete not found"}`)
+			return
+		}
+		c.messages = slices.Delete(c.messages, at, at+1)
+	case "answerCallbackQuery":
+		c.notes = append(c.notes, ask.Text)
+	default:
+		c.t.Errorf("method %s", method)
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "result": result})
+}
+
+// message returns the message of a server with buttons.
+func (c *falseChat) message(label string) *chatMessage {
+	c.t.Helper()
+	for _, m := range c.messages {
+		if strings.HasPrefix(m.text, label+": ") && !m.picture {
+			return m
+		}
+	}
+	c.t.Fatalf("no message of %s: %+v", label, c.messages)
+	return nil
+}
+
+func (m *chatMessage) String() string { return fmt.Sprintf("%d %q %v", m.id, m.text, m.keys) }
+
+func (m *chatMessage) button(t *testing.T, text string) string {
+	t.Helper()
+	for _, row := range m.keys {
+		for _, one := range row {
+			if one.Text == text {
+				return one.Data
+			}
+		}
+	}
+	t.Fatalf("no button %q in %+v", text, m)
+	return ""
+}
+
+// pressAs puts a press into the queue.
+func (c *falseChat) pressAs(from, chat int64, kind string, message int64, data string) {
+	var one press
+	one.ID, one.Data = fmt.Sprintf("press-%d", len(c.queue)), data
+	one.From.ID, one.Message.Chat.ID, one.Message.Chat.Type, one.Message.ID = from, chat, kind, message
+	c.queue = append(c.queue, queuedPress{one, c.now})
+}
+
+func (c *falseChat) press(label, text string) string {
+	c.t.Helper()
+	m := c.message(label)
+	data := m.button(c.t, text)
+	c.pressAs(42, 42, "private", m.id, data)
+	return data
+}
+
+// phoneServer is a server with the service, the program with root and a false Docker.
+type phoneServer struct {
+	t      *testing.T
+	chat   *falseChat
+	label  string
+	skew   time.Duration // how wrong its clock is
+	boot   string
+	state  State
+	sender Sender
+	phone  *Phone
+	root   Orderer
+	docker *fakeDocker
+	system []string // calls of systemctl
+	status map[string]string
+	files  string
+	people model.UserStatusResponse
+}
+
+func newPhoneServer(t *testing.T, chat *falseChat, label string, first byte) *phoneServer {
+	t.Helper()
+	s := &phoneServer{t: t, chat: chat, label: label, boot: "boot-1", files: t.TempDir(), status: map[string]string{}}
+	now := func() time.Time { return chat.now.Add(s.skew) }
+	repairer, docker := newRepairer(t)
+	repairer.Now, s.docker = now, docker
+	repairer.Systemctl = func(_ context.Context, args ...string) (string, error) {
+		s.system = append(s.system, strings.Join(args, " "))
+		return s.status[args[0]], nil
+	}
+	docker.containers["xraykeeper-haproxy"] = nil
+	docker.containers["xraykeeper-agent"] = composeContainer(serviceAgent, "xraykeeper", "running", start.Add(-time.Hour))
+	agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/users/status" || r.Header.Get("Authorization") != "Bearer secret" {
+			t.Errorf("%s %s", r.URL.Path, r.Header.Get("Authorization"))
+		}
+		_ = json.NewEncoder(w).Encode(s.people)
+	}))
+	t.Cleanup(agent.Close)
+	_, port, _ := net.SplitHostPort(agent.Listener.Addr().String())
+	for _, dir := range []string{"orders", "answers", "core/delivery/bundles"} {
+		if err := os.MkdirAll(filepath.Join(s.files, dir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.write("core/.env", "XRAYKEEPER_AGENT_HOST_PORT="+port+"\nXRAYKEEPER_AGENT_TOKEN=secret\n")
+	s.root = Orderer{Repairer: repairer, Config: Config{Remote: true, Links: true}, Owner: uint32(os.Getuid()),
+		People: Peoples{Collector: Collector{Dir: s.path("core"), DockerSocket: repairer.DockerSocket, Answer: time.Second, Now: now, Systemctl: repairer.Systemctl},
+			ServerPath: s.path("server.json"), AddressesPath: s.path("addresses.json")},
+		Orders: s.path("orders"), Answers: s.path("answers"), Done: s.path("done.json")}
+	s.sender = Sender{Telegram: &Telegram{Token: testToken, Base: chat.URL, HTTP: chat.Client()}, ChatID: "42", Label: label}
+	s.start(first)
+	return s
+}
+
+func (s *phoneServer) path(name string) string { return filepath.Join(s.files, name) }
+
+func (s *phoneServer) write(name, text string) {
+	s.t.Helper()
+	if err := os.WriteFile(s.path(name), []byte(text), 0o600); err != nil {
+		s.t.Fatal(err)
+	}
+}
+
+// start starts the service, as after an update: only what it saved is there.
+func (s *phoneServer) start(first byte) {
+	s.t.Helper()
+	var key ButtonKey
+	key[0], key[4] = first, first
+	s.phone = &Phone{On: true, Links: true, Key: key, Orders: s.path("orders"), Answers: s.path("answers"), Boot: func() string { return s.boot }}
+	s.state, _ = LoadState(s.path("state.json"))
+}
+
+// step lets the service work, and root when it wrote an order.
+func (s *phoneServer) step() {
+	s.t.Helper()
+	s.service()
+	if waits, _ := filepath.Glob(s.path("orders/*.json")); len(waits) > 0 {
+		s.work()
+	}
+}
+
+func (s *phoneServer) service() {
+	now := s.chat.now.Add(s.skew)
+	s.state.Saved = now
+	s.phone.step(s.t.Context(), &s.state, &s.sender, now, func() bool { return s.state.Save(s.path("state.json")) == nil })
+}
+
+func (s *phoneServer) work() {
+	s.t.Helper()
+	if err := s.root.Run(s.t.Context()); err != nil {
+		s.t.Fatal(err)
+	}
+}
+
+func (s *phoneServer) reboots() int {
+	n := 0
+	for _, call := range s.system {
+		if strings.HasSuffix(call, "reboot.target") {
+			n++
+		}
+	}
+	return n
+}
+
+// pass lets time go by in steps of a few seconds.
+func (c *falseChat) pass(d time.Duration, servers ...*phoneServer) {
+	for end := c.now.Add(d); c.now.Before(end); {
+		c.now = c.now.Add(5 * time.Second)
+		for _, s := range servers {
+			s.step()
+		}
+	}
+}
+
+func TestAPressReachesOnlyItsServer(t *testing.T) {
+	chat := newFalseChat(t)
+	servers := []*phoneServer{newPhoneServer(t, chat, "one", 1), newPhoneServer(t, chat, "two", 2), newPhoneServer(t, chat, "three", 3)}
+	servers[2].skew = time.Hour
+	chat.pass(20*time.Second, servers...)
+	if len(chat.messages) != 3 || chat.silent != 3 || chat.message("two").text != "two: no problems" {
+		t.Fatalf("%+v", chat.messages)
+	}
+	for i, label := range []string{"two", "three"} {
+		chat.press(label, "Restart VPN")
+		chat.pass(20*time.Second, servers...)
+		if len(servers[i+1].docker.restarts) != 0 {
+			t.Fatal("no question came first")
+		}
+		chat.press(label, "Yes, restart")
+		chat.pass(20*time.Second, servers...)
+		if got := servers[i+1].docker.restarts; !slices.Equal(got, []string{"id-xray"}) || !strings.Contains(chat.message(label).text, "The VPN was restarted at") {
+			t.Fatalf("%q, %q", got, chat.message(label).text)
+		}
+	}
+	if len(servers[0].docker.restarts) != 0 || len(chat.messages) != 3 || strings.Contains(chat.message("one").text, "restarted") {
+		t.Fatalf("%q %+v", servers[0].docker.restarts, chat.messages)
+	}
+	// All presses stay in the queue for 150 seconds and work once.
+	chat.pass(5*time.Minute, servers...)
+	if len(servers[1].docker.restarts) != 1 || len(servers[2].docker.restarts) != 1 {
+		t.Fatal("a press worked again")
+	}
+}
+
+func TestPressesThatDoNotCount(t *testing.T) {
+	chat := newFalseChat(t)
+	s, other := newPhoneServer(t, chat, "main", 1), newPhoneServer(t, chat, "other", 2)
+	step := func() { chat.pass(20*time.Second, s, other) }
+	step()
+	m := chat.message("main")
+	yes := func() string {
+		return s.phone.Key.data("42", button{do: buttonRestartVPN, arg: randomNumber(), end: seconds(chat.now.Add(time.Minute))})
+	}
+	quiet := func(what string) {
+		t.Helper()
+		step()
+		if len(s.docker.restarts)+len(other.docker.restarts) != 0 || s.state.Phone.Waiting != nil || len(chat.notes) != 0 {
+			t.Fatalf("%s: %q, notes %q", what, s.docker.restarts, chat.notes)
+		}
+	}
+	chat.pressAs(7, 42, "private", m.id, yes())
+	quiet("another person")
+	chat.pressAs(42, 7, "private", m.id, yes())
+	quiet("another chat")
+	chat.pressAs(42, 42, "group", m.id, yes())
+	quiet("a group")
+	chat.pressAs(42, -42, "supergroup", m.id, yes())
+	quiet("a large group")
+	changed := []byte(yes())
+	changed[7] ^= 1 // what the button does
+	chat.pressAs(42, 42, "private", m.id, string(changed))
+	quiet("a changed button")
+	chat.pressAs(42, 42, "private", m.id, "")
+	chat.pressAs(42, 42, "private", m.id, strings.Repeat("A", 31))
+	quiet("no button of ours")
+	stolen := other.phone.Key
+	copy(stolen[:buttonServer], s.phone.Key[:buttonServer]) // the number of a server is no secret, its key is
+	chat.pressAs(42, 42, "private", m.id, stolen.data("42", button{do: buttonRestartVPN, end: seconds(chat.now.Add(time.Minute))}))
+	quiet("a code of another server")
+	chat.pressAs(42, 42, "private", m.id, s.phone.Key.data("43", button{do: buttonRestartVPN, end: seconds(chat.now.Add(time.Minute))}))
+	quiet("a code for another chat")
+
+	// A question that waits too long is gone, and its button does nothing, also when Telegram brings it late.
+	chat.press("main", "Restart VPN")
+	step()
+	late := chat.message("main").button(t, "Yes, restart")
+	chat.pass(questionFor, s, other)
+	if text := chat.message("main").text; text != "main: no problems" {
+		t.Fatalf("the question stays: %q", text)
+	}
+	chat.notes = nil
+	chat.pressAs(42, 42, "private", m.id, late)
+	step()
+	if len(s.docker.restarts) != 0 || len(chat.notes) != 1 || !strings.Contains(chat.notes[0], "short time") {
+		t.Fatalf("%q %q", s.docker.restarts, chat.notes)
+	}
+	// Two touches, one after the other, are one order.
+	chat.press("main", "Restart VPN")
+	step()
+	chat.press("main", "Yes, restart")
+	chat.press("main", "Yes, restart")
+	step()
+	data := chat.queue[len(chat.queue)-1].Data
+	chat.pressAs(42, 42, "private", m.id, data)
+	step()
+	if len(s.docker.restarts) != 1 || chat.notes[len(chat.notes)-1] != "This was ordered already." {
+		t.Fatalf("%q %q", s.docker.restarts, chat.notes)
+	}
+}
+
+func TestARestartOfTheServerHappensOnce(t *testing.T) {
+	chat := newFalseChat(t)
+	s := newPhoneServer(t, chat, "main", 1)
+	chat.pass(20*time.Second, s)
+	chat.press("main", "Restart server")
+	chat.pass(20*time.Second, s)
+	chat.press("main", "Yes, restart")
+	chat.pass(5*time.Second, s)
+	if s.reboots() != 1 || s.system[len(s.system)-1] != "start --no-block --job-mode=replace-irreversibly reboot.target" || !strings.Contains(chat.message("main").text, "restarts now") {
+		t.Fatalf("%q %q", s.system, chat.message("main").text)
+	}
+	// The server is back while the press is still in the queue. Its memory is empty and its disk is not.
+	chat.now = chat.now.Add(40 * time.Second)
+	s.boot = "boot-2"
+	s.start(1)
+	chat.pass(30*time.Second, s)
+	if text := chat.message("main").text; !strings.Contains(text, "was away for 45 s") || s.reboots() != 1 || len(chat.message("main").keys) != 2 {
+		t.Fatalf("%q, %q", text, s.system)
+	}
+	// The disk of the service was full, so it forgot everything. Root did not.
+	if err := os.Remove(s.path("state.json")); err != nil {
+		t.Fatal(err)
+	}
+	s.start(1)
+	chat.pass(20*time.Second, s)
+	if s.reboots() != 1 {
+		t.Fatal("the same press restarted the server twice")
+	}
+	// Another press within the hour is too early.
+	chat.pass(5*time.Minute, s)
+	again := func() {
+		chat.press("main", "Restart server")
+		chat.pass(20*time.Second, s)
+		chat.press("main", "Yes, restart")
+		chat.pass(20*time.Second, s)
+	}
+	again()
+	if text := chat.message("main").text; s.reboots() != 1 || !strings.Contains(text, "allowed once in 1 h") {
+		t.Fatalf("%q", text)
+	}
+	chat.pass(time.Hour, s)
+	again()
+	if s.reboots() != 2 {
+		t.Fatal("after an hour nothing happened")
+	}
+	chat.pass(11*time.Minute, s)
+	if text := chat.message("main").text; !strings.Contains(text, "did not restart") {
+		t.Fatalf("%q", text)
+	}
+}
+
+// The service stops between its note and the order: nothing happens, and it says so.
+func TestAnOrderThatWasInterruptedIsNotRepeated(t *testing.T) {
+	chat := newFalseChat(t)
+	s := newPhoneServer(t, chat, "main", 1)
+	chat.pass(20*time.Second, s)
+	chat.press("main", "Restart VPN")
+	chat.pass(20*time.Second, s)
+	chat.press("main", "Yes, restart")
+	s.phone.Orders = s.path("missing") // the program ends before the file is there
+	chat.now = chat.now.Add(5 * time.Second)
+	saved := State{}
+	s.phone.step(t.Context(), &s.state, &s.sender, chat.now, func() bool {
+		if s.state.Phone.Waiting != nil {
+			saved = s.state
+			waiting := *s.state.Phone.Waiting
+			saved.Phone = &PhoneState{Chat: s.state.Phone.Chat, Message: s.state.Phone.Message, Handled: slices.Clone(s.state.Phone.Handled), Waiting: &waiting}
+		}
+		return true
+	})
+	if err := saved.Save(s.path("state.json")); err != nil || saved.Phone == nil {
+		t.Fatalf("not noted before the order: %v", err)
+	}
+	s.start(1)
+	chat.pass(6*time.Minute, s)
+	if len(s.docker.restarts) != 0 || !strings.Contains(chat.message("main").text, "no answer to the last order") {
+		t.Fatalf("%q, %q", s.docker.restarts, chat.message("main").text)
+	}
+}
+
+func TestNothingIsOrderedWithoutANote(t *testing.T) {
+	chat := newFalseChat(t)
+	s := newPhoneServer(t, chat, "main", 1)
+	chat.pass(20*time.Second, s)
+	chat.press("main", "Restart server")
+	chat.pass(20*time.Second, s)
+	chat.press("main", "Yes, restart")
+	chat.now = chat.now.Add(5 * time.Second)
+	s.phone.step(t.Context(), &s.state, &s.sender, chat.now, func() bool { return false })
+	if waits, _ := os.ReadDir(s.path("orders")); len(waits) != 0 || !strings.Contains(chat.notes[len(chat.notes)-1], "cannot be noted") {
+		t.Fatalf("%v %q", waits, chat.notes)
+	}
+	// Root cannot note it either.
+	s.root.Done = s.path("missing/done.json")
+	if got := s.root.do(t.Context(), Order{ID: randomID(), At: chat.now, Do: OrderRestartServer}); got.Result != OrderDisk || s.reboots() != 0 {
+		t.Fatalf("%+v", got)
+	}
+	s.write("done.json", "{")
+	s.root.Done = s.path("done.json")
+	if got := s.root.do(t.Context(), Order{ID: randomID(), At: chat.now, Do: OrderRestartServer}); got.Result != OrderDisk || s.reboots() != 0 {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestManyPressesAndAnotherProgram(t *testing.T) {
+	chat := newFalseChat(t)
+	s := newPhoneServer(t, chat, "main", 1)
+	chat.pass(20*time.Second, s)
+	m := chat.message("main")
+	for range 150 {
+		chat.pressAs(42, 42, "private", m.id, m.button(t, "Restart VPN"))
+	}
+	chat.pass(20*time.Second, s)
+	if len(chat.notes) != 100 || len(s.docker.restarts) != 0 || !strings.Contains(chat.message("main").text, "restart the VPN?") {
+		t.Fatalf("%d notes, %q", len(chat.notes), chat.message("main").text)
+	}
+	chat.pass(5*time.Minute, s)
+	if len(s.state.Phone.Handled) != 0 {
+		t.Fatalf("%d presses are remembered for ever", len(s.state.Phone.Handled))
+	}
+	// Two servers asked at the same moment. That is over in the next round, and nothing is lost.
+	chat.refuse["getUpdates"] = `{"ok":false,"error_code":409,"description":"Conflict: terminated by other getUpdates request"}`
+	chat.press("main", "Restart VPN")
+	chat.pass(20*time.Second, s)
+	chat.refuse["getUpdates"] = ""
+	chat.pass(20*time.Second, s)
+	if !strings.Contains(chat.message("main").text, "restart the VPN?") {
+		t.Fatalf("%q", chat.message("main").text)
+	}
+}
+
+func TestTheMessageWithTheState(t *testing.T) {
+	chat := newFalseChat(t)
+	s := newPhoneServer(t, chat, "main", 1)
+	chat.pass(20*time.Second, s)
+	first := chat.message("main").id
+	s.state.Problems = []Problem{{ID: "disk", Level: Critical, Text: "disk almost full"}}
+	chat.pass(20*time.Second, s)
+	if m := chat.message("main"); m.id != first || m.text != "main: open problems: 1\n- critical: disk almost full" {
+		t.Fatalf("%+v", m)
+	}
+	s.start(1) // it finds its message again
+	chat.pass(20*time.Second, s)
+	if len(chat.messages) != 1 {
+		t.Fatalf("%+v", chat.messages)
+	}
+	// Somebody deleted it: a new one within the hour, and no sooner than needed.
+	chat.messages = nil
+	chat.pass(panelEvery+10*time.Second, s)
+	if len(chat.messages) != 1 || chat.message("main").id == first {
+		t.Fatalf("%+v", chat.messages)
+	}
+	// A message of `monitor test` has the buttons too, and takes the place of the old one.
+	if got := s.sender.Test(t.Context(), s.phone); !got.Sent || len(chat.messages) != 2 {
+		t.Fatalf("%+v", got)
+	}
+	test := chat.messages[1]
+	chat.pressAs(42, 42, "private", test.id, test.button(t, "Status"))
+	chat.pass(20*time.Second, s)
+	if len(chat.messages) != 1 || chat.messages[0].id != test.id || !strings.Contains(test.text, "Looked at 13:") {
+		t.Fatalf("%+v", chat.messages)
+	}
+	// Telegram refuses for a while: one new try a minute, and no second message.
+	chat.refuse["editMessageText"] = `{"ok":false,"error_code":429,"description":"Too Many Requests","parameters":{"retry_after":90}}`
+	s.state.Problems = nil
+	chat.pass(5*time.Minute, s)
+	delete(chat.refuse, "editMessageText")
+	chat.pass(2*time.Minute, s)
+	if len(chat.messages) != 1 || test.text != "main: no problems" {
+		t.Fatalf("%+v", chat.messages)
+	}
+	// Another bot or chat: the number means nothing there.
+	s.state.Phone.Chat = "87654321/42"
+	chat.pass(20*time.Second, s)
+	if len(chat.messages) != 2 {
+		t.Fatalf("%+v", chat.messages)
+	}
+	// Turned off: no buttons are left.
+	s.phone.On = false
+	s.service()
+	if m := chat.messages[1]; len(m.keys) != 0 || !strings.Contains(m.text, "turned off") || s.state.Phone != nil {
+		t.Fatalf("%+v", m)
+	}
+}
+
+func TestLinksFromThePhone(t *testing.T) {
+	chat := newFalseChat(t)
+	s := newPhoneServer(t, chat, "main", 1)
+	srv := model.Server{Name: "main", Host: "192.0.2.10", Country: "DE", RealityPublicKey: "public", RealityPrivateKey: "private", RealityShortIDs: "01", RealityServerName: "example.com", Enabled: true}
+	raw, _ := json.Marshal(LinkServer(srv))
+	s.write("server.json", string(raw))
+	for i := range 10 {
+		s.people.Users = append(s.people.Users, model.UserAccessStatus{Username: fmt.Sprintf("person-%d", 9-i), UUID: fmt.Sprintf("00000000-0000-4000-8000-00000000000%d", 9-i), EffectiveEnabled: i != 9})
+	}
+	chat.pass(20*time.Second, s)
+	open := func(presses ...string) {
+		t.Helper()
+		for _, text := range presses {
+			chat.press("main", text)
+			chat.pass(20*time.Second, s)
+		}
+	}
+	open("Links")
+	if m := chat.message("main"); m.text != "main: whose link? Page 1 of 2." || len(m.keys) != 9 || m.keys[0][0].Text != "person-0" || len(m.keys[8]) != 2 {
+		t.Fatalf("%+v", m)
+	}
+	open("▶", "person-9")
+	link, err := clientprofile.Link(srv, model.User{Username: "person-9", UUID: "00000000-0000-4000-8000-000000000009"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(chat.messages) != 2 || !chat.messages[1].picture || !strings.Contains(chat.messages[1].text, "the link of person-9\n\n"+link+"\n") ||
+		!strings.Contains(chat.messages[1].text, "If this person has a subscription") || !strings.Contains(chat.messages[1].text, "is deleted at") {
+		t.Fatalf("%+v", chat.messages)
+	}
+	if text := chat.message("main").text; !strings.Contains(text, "The link was sent.") || strings.Contains(text, "person") {
+		t.Fatalf("%q", text)
+	}
+	// Neither names nor links are kept.
+	for _, name := range []string{"state.json", "done.json"} {
+		if raw, err := os.ReadFile(s.path(name)); err != nil || strings.Contains(string(raw), "person") || strings.Contains(string(raw), "vless") {
+			t.Fatalf("%s: %s, %v", name, raw, err)
+		}
+	}
+	// It goes after its time, also when the service started again.
+	s.start(1)
+	chat.pass(linkKept-time.Minute, s)
+	if len(chat.messages) != 2 {
+		t.Fatal("deleted too early")
+	}
+	chat.pass(2*time.Minute, s)
+	if len(chat.messages) != 1 || len(s.state.Phone.Delete) != 0 {
+		t.Fatalf("the link stays: %+v", chat.messages)
+	}
+
+	// The names go by themselves.
+	open("Links")
+	chat.pass(questionFor, s)
+	if text := chat.message("main").text; strings.Contains(text, "whose") {
+		t.Fatalf("%q", text)
+	}
+	// The person got a new ID after the list was made: the old button gives nothing.
+	open("Links")
+	s.people.Users[9].UUID = "00000000-0000-4000-8000-0000000000ff"
+	open("person-0")
+	if text := chat.message("main").text; len(chat.messages) != 1 || !strings.Contains(text, "new link") {
+		t.Fatalf("%q", text)
+	}
+
+	// The addresses of subscriptions: the present one, an outdated one, and one that nobody knows.
+	token := strings.Repeat("t", 43)
+	address := "https://vpn.example.com/sub/" + strings.Repeat("a", 32) + "/" + token
+	addresses, _ := json.Marshal(map[string]string{PersonKey(s.people.Users[0].UUID): address, PersonKey(s.people.Users[1].UUID): ""})
+	s.write("addresses.json", string(addresses))
+	bundle := func(token string) {
+		s.write("core/delivery/bundles/"+strings.Repeat("a", 32)+".json", `{"owner":"person-9","token_hash":"`+PersonKey(token)+`"}`)
+	}
+	bundle(token)
+	ask := func(at int) *PersonLink {
+		t.Helper()
+		return s.root.People.link(t.Context(), personNumber(s.people.Users[at].UUID)).Link
+	}
+	if got := ask(0); got == nil || got.Link != address || got.Subscription != SubscriptionSent {
+		t.Fatalf("%+v", got)
+	}
+	bundle("another")
+	if got := ask(0); got == nil || got.Link != link || got.Subscription != SubscriptionUnknown {
+		t.Fatalf("an address that does not work: %+v", got)
+	}
+	if got := ask(1); got == nil || !strings.HasPrefix(got.Link, "vless://") || got.Subscription != SubscriptionUnknown {
+		t.Fatalf("%+v", got)
+	}
+	if got := ask(9); got == nil || got.Subscription != "" || !got.Off {
+		t.Fatalf("%+v", got)
+	}
+	// Another program could listen instead of an agent that was stopped.
+	s.docker.containers["xraykeeper-agent"] = composeContainer(serviceAgent, "xraykeeper", "exited", start)
+	if got := s.root.People.page(t.Context(), 0); got.Result != OrderFailed {
+		t.Fatalf("%+v", got)
+	}
+}
+
+// A link with the keys of the post-quantum profile does not fit below a picture.
+func TestALongLinkComesInTwoMessages(t *testing.T) {
+	chat := newFalseChat(t)
+	s := newPhoneServer(t, chat, "main", 1)
+	chat.pass(20*time.Second, s)
+	news := s.phone.sendLink(t.Context(), s.state.Phone, &s.sender, PersonLink{Name: "anna", Link: "vless://" + strings.Repeat("a", 1800)}, chat.now)
+	if news != "The link was sent." || len(chat.messages) != 3 || chat.messages[1].picture || !chat.messages[2].picture || len(s.state.Phone.Delete) != 2 {
+		t.Fatalf("%q %+v", news, s.state.Phone.Delete)
+	}
+	// The monitoring is removed before the time is over.
+	Leave(t.Context(), s.state, s.sender, chat.now)
+	if len(chat.messages) != 1 || len(chat.messages[0].keys) != 0 {
+		t.Fatalf("%+v", chat.messages)
+	}
+}
+
+func TestCopiedCountsLikeTelegram(t *testing.T) {
+	if got := copied("ä 🇩🇪: vless://x\n", "vless://x"); len(got) != 1 || got[0] != (textPart{"code", 8, 9}) {
+		t.Fatalf("%+v", got)
+	}
+}
+
+// Somebody took the service over and writes what he wants.
+func TestRootTakesOnlyOrders(t *testing.T) {
+	chat := newFalseChat(t)
+	s := newPhoneServer(t, chat, "main", 1)
+	s.status["show"] = "LoadState=loaded\nActiveState=active\n"
+	id := randomID()
+	good := func(id, do string) string {
+		return fmt.Sprintf(`{"id":%q,"at":%q,"do":%q}`, id, chat.now.Format(time.RFC3339), do)
+	}
+	secret := s.path("secret")
+	s.write("secret", good(id, OrderRestartVPN))
+	place := s.path("orders/" + id + ".json")
+	for name, put := range map[string]func() error{
+		"a link to another file":  func() error { return os.Symlink(secret, place) },
+		"a second name of a file": func() error { return os.Link(secret, place) },
+		"a pipe":                  func() error { return syscall.Mkfifo(place, 0o600) },
+		"a folder":                func() error { return os.MkdirAll(filepath.Join(place, "full"), 0o700) },
+		"a big file": func() error {
+			return os.WriteFile(place, []byte(good(id, OrderRestartVPN)+strings.Repeat(" ", orderAtMost)), 0o600)
+		},
+		"another command":    func() error { return os.WriteFile(place, []byte(good(id, "restart-vpn; id")), 0o600) },
+		"another name":       func() error { return os.WriteFile(place, []byte(good(randomID(), OrderRestartVPN)), 0o600) },
+		"a path as the name": func() error { return os.WriteFile(place, []byte(good("../../secret", OrderRestartVPN)), 0o600) },
+		"more fields": func() error {
+			return os.WriteFile(place, []byte(strings.Replace(good(id, OrderRestartVPN), "{", `{"service":"x",`, 1)), 0o600)
+		},
+		"two orders": func() error {
+			return os.WriteFile(place, []byte(good(id, OrderRestartVPN)+good(id, OrderRestartServer)), 0o600)
+		},
+		"an old order": func() error {
+			return os.WriteFile(place, []byte(strings.Replace(good(id, OrderRestartVPN), "2027", "2026", 1)), 0o600)
+		},
+	} {
+		if err := put(); err != nil {
+			t.Fatal(name, err)
+		}
+		s.work()
+		if _, err := os.Lstat(place); !errors.Is(err, os.ErrNotExist) || len(s.docker.restarts)+s.reboots() != 0 {
+			t.Fatalf("%s: %v, %q", name, err, s.docker.restarts)
+		}
+	}
+	if raw, err := os.ReadFile(secret); err != nil || string(raw) != good(id, OrderRestartVPN) {
+		t.Fatalf("the other file was changed: %s, %v", raw, err)
+	}
+	owner := s.root.Owner
+	s.root.Owner++
+	s.write("orders/"+id+".json", good(id, OrderRestartVPN))
+	if s.work(); len(s.docker.restarts) != 0 {
+		t.Fatal("a file of another user")
+	}
+	s.root.Owner = owner
+
+	// Right orders, as many as it likes: the limits are of root, and one name works once.
+	order := func(id, do string) string {
+		t.Helper()
+		s.write("orders/"+id+".json", good(id, do))
+		s.work()
+		if do == OrderRestartServer {
+			if answer, err := readAnswer(s.root.Answers, id); err == nil {
+				return answer.Result
+			}
+			return OrderDone
+		}
+		answer, err := readAnswer(s.root.Answers, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return answer.Result
+	}
+	if order(id, OrderRestartVPN) != OrderDone || order(id, OrderRestartVPN) != OrderAgain {
+		t.Fatalf("%q", s.docker.restarts)
+	}
+	for range 5 {
+		order(randomID(), OrderRestartVPN)
+		order(randomID(), OrderRestartServer)
+	}
+	if len(s.docker.restarts) != 3 || s.reboots() != 1 {
+		t.Fatalf("%q, %d restarts of the server", s.docker.restarts, s.reboots())
+	}
+	for range 35 {
+		order(randomID(), OrderLink)
+	}
+	if got := order(randomID(), OrderLink); got != OrderTooMany {
+		t.Fatal(got)
+	}
+
+	// What stops an order does not count.
+	chat.now = chat.now.Add(2 * time.Hour)
+	release, err := lockFile(s.root.LockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := order(randomID(), OrderRestartServer); got != OrderBusy {
+		t.Fatal(got)
+	}
+	release()
+	s.status["show"] = "LoadState=loaded\nActiveState=inactive\n"
+	if got := order(randomID(), OrderRestartVPN); got != OrderDocker || len(s.docker.restarts) != 3 {
+		t.Fatalf("a stopped Docker: %s, %q", got, s.docker.restarts)
+	}
+	s.status["show"] = ""
+	s.docker.containers["xraykeeper-xray"] = composeContainer(serviceXray, "xraykeeper", "exited", start)
+	if got := order(randomID(), OrderRestartVPN); got != OrderStopped || len(s.docker.restarts) != 3 {
+		t.Fatalf("a stopped Xray: %s, %q", got, s.docker.restarts)
+	}
+	s.docker.containers["xraykeeper-xray"] = composeContainer(serviceXray, "xraykeeper", "running", start)
+	s.docker.containers["xraykeeper-haproxy"] = composeContainer(serviceHAProxy, "xraykeeper", "running", start)
+	if got := order(randomID(), OrderRestartVPN); got != OrderDone || len(s.docker.restarts) != 5 {
+		t.Fatalf("an entry server: %s, %q", got, s.docker.restarts)
+	}
+	if got := order(randomID(), OrderRestartServer); got != OrderDone || s.reboots() != 2 {
+		t.Fatal(got)
+	}
+
+	s.root.Config.Links = false
+	if got := order(randomID(), OrderPeople); got != OrderOff {
+		t.Fatal(got)
+	}
+	s.root.Config = Config{}
+	if got := order(randomID(), OrderRestartVPN); got != OrderOff {
+		t.Fatal(got)
+	}
+}
+
+func TestAnswersGo(t *testing.T) {
+	dir := t.TempDir()
+	for name, age := range map[string]time.Duration{"old.json": 2 * time.Minute, "new.json": 0} {
+		path := filepath.Join(dir, name)
+		if err := errors.Join(os.WriteFile(path, nil, 0o600), os.Chtimes(path, start.Add(-age), start.Add(-age))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := CleanAnswers(dir, start.Add(-AnswersKept)); err != nil {
+		t.Fatal(err)
+	}
+	if left, _ := os.ReadDir(dir); len(left) != 1 || left[0].Name() != "new.json" {
+		t.Fatalf("%v", left)
+	}
+	if err := CleanAnswers(filepath.Join(dir, "missing"), start); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestButtonsAreOffWithoutTheSetting(t *testing.T) {
+	key := filepath.Join(t.TempDir(), "key")
+	if err := os.WriteFile(key, []byte(strings.Repeat("k", len(ButtonKey{}))), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		config Config
+		on     bool
+	}{
+		{Config{ChatID: "42"}, false},
+		{Config{ChatID: "42", Links: true}, false},
+		{Config{ChatID: "-10042", Remote: true}, false},
+		{Config{ChatID: "@channel", Remote: true}, false},
+		{Config{ChatID: "42", Remote: true}, true},
+	} {
+		phone, err := ReadPhone(test.config, key)
+		if phone.On != test.on || (err != nil) != (test.config.Remote && !test.on) {
+			t.Errorf("%+v: %+v, %v", test.config, phone, err)
+		}
+	}
+	if phone, err := ReadPhone(Config{ChatID: "42", Remote: true}, key+"-missing"); err == nil || phone.On {
+		t.Fatal("buttons without a key")
+	}
+	if data := (ButtonKey{}).data("42", button{do: buttonRestartServer, arg: 1, end: 2}); len(data) != 31 {
+		t.Fatalf("%d characters", len(data))
+	}
+	// The service starts without buttons and asks Telegram for nothing.
+	chat := newFalseChat(t)
+	s := newPhoneServer(t, chat, "main", 1)
+	s.phone.On = false
+	chat.refuse["getUpdates"] = "asked"
+	chat.pass(time.Minute, s)
+	if len(chat.messages) != 0 || s.state.Phone != nil || s.phone.pause(&s.state, start) != Every {
+		t.Fatalf("%+v", chat.messages)
+	}
+}
+
+// The loop of the service looks after rounds and buttons.
+func TestTheServiceAsksForPresses(t *testing.T) {
+	chat := newFalseChat(t)
+	s := newWatched(t)
+	asked := make(chan struct{}, 10)
+	chat.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/getUpdates") {
+			asked <- struct{}{}
+		}
+		_, _ = io.WriteString(w, `{"ok":true,"result":[]}`)
+	})
+	s.w.Sender.Telegram.Base, s.w.Now, s.w.Logger = chat.URL, time.Now, slog.New(slog.DiscardHandler)
+	s.w.Lookup = func(context.Context, string) error { return nil }
+	s.w.Phone = &Phone{On: true, Boot: func() string { return "" }}
+	ctx, stop := context.WithCancel(t.Context())
+	ended := make(chan struct{})
+	go func() { s.w.Run(ctx); close(ended) }()
+	select {
+	case <-asked:
+	case <-time.After(10 * time.Second):
+		t.Error("nobody asked for presses")
+	}
+	stop()
+	<-ended
+}

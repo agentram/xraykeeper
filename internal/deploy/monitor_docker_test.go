@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"xraykeeper/internal/model"
 	"xraykeeper/internal/monitor"
 	"xraykeeper/internal/ssh"
 )
@@ -123,7 +124,7 @@ func (s *systemdServer) monitorPackageWith(config monitor.Config, token string) 
 	if out, err := build.CombinedOutput(); err != nil {
 		s.t.Fatalf("build: %v: %s", err, out)
 	}
-	pkg, err := PackMonitor(program, config, token)
+	pkg, err := PackMonitor(program, config, token, model.Server{Name: "main", Host: "192.0.2.10", RealityPublicKey: "key", RealityShortIDs: "01", RealityServerName: "example.com", RealityPrivateKey: "never"})
 	if err != nil {
 		s.t.Fatal(err)
 	}

@@ -132,6 +132,20 @@ type fakeDocker struct {
 func (f *fakeDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	name, action, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/containers/"), "/")
 	switch {
+	case name == "json":
+		var list []any
+		for _, one := range f.containers {
+			if one != nil {
+				list = append(list, map[string]any{"Id": one["Id"], "Labels": one["Config"].(map[string]any)["Labels"]})
+			}
+		}
+		_ = json.NewEncoder(w).Encode(list)
+	case action == "json" && strings.HasPrefix(name, "id-"):
+		for _, one := range f.containers {
+			if one != nil && one["Id"] == name {
+				_ = json.NewEncoder(w).Encode(one)
+			}
+		}
 	case action == "restart" && r.Method == http.MethodPost:
 		f.restarts = append(f.restarts, name)
 		if f.fail {

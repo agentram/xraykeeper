@@ -1,11 +1,13 @@
 // Command xraykeeper-monitor finds problems of a server by itself. `facts` runs from a timer as root and
 // writes one small file; `watch` is a service without rights that judges it; `repair` runs as root when a
-// service hangs, and restarts it; `test` sends one message.
+// service hangs, and restarts it; `order` runs as root when somebody pressed a button in the chat; `test` sends one
+// message; `leave` takes the buttons out of the chat before the monitoring is removed.
 package main
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -19,7 +21,7 @@ import (
 	"xraykeeper/internal/version"
 )
 
-const usage = "usage: xraykeeper-monitor facts|repair|test|watch|version"
+const usage = "usage: xraykeeper-monitor facts|leave|order|repair|test|watch|version"
 
 func main() {
 	if len(os.Args) != 2 {
@@ -30,6 +32,10 @@ func main() {
 	switch os.Args[1] {
 	case "facts":
 		err = facts()
+	case "leave":
+		err = leave()
+	case "order":
+		err = order()
 	case "repair":
 		err = repair()
 	case "test":
@@ -54,12 +60,16 @@ func facts() error {
 		return err
 	}
 	previous, _ := monitor.ReadFacts(monitor.FactsFile) // none in the first round
-	collector := monitor.Collector{Dir: "/opt/xraykeeper", DockerSocket: "/run/docker.sock", Proc: "/proc", Answer: limits.Time("answer"), Now: time.Now, Systemctl: systemctl}
-	facts := collector.Collect(context.Background(), previous)
-	if err := monitor.WriteFacts(monitor.FactsFile, facts); err != nil || config.NoRepair {
+	facts := collector(limits).Collect(context.Background(), previous)
+	err = errors.Join(monitor.WriteFacts(monitor.FactsFile, facts), monitor.CleanAnswers(monitor.AnswersDir, time.Now().Add(-monitor.AnswersKept)))
+	if err != nil || config.NoRepair {
 		return err
 	}
 	return monitor.RequestRepairs(facts, []string{monitor.RepairsFile, monitor.RepairsKept}, monitor.RequestFile)
+}
+
+func collector(limits monitor.Limits) monitor.Collector {
+	return monitor.Collector{Dir: "/opt/xraykeeper", DockerSocket: "/run/docker.sock", Proc: "/proc", Answer: limits.Time("answer"), Now: time.Now, Systemctl: systemctl}
 }
 
 func repair() error {
@@ -67,10 +77,34 @@ func repair() error {
 	if err != nil {
 		return err
 	}
+	return repairer(logger).Run(context.Background())
+}
+
+func repairer(logger *slog.Logger) monitor.Repairer {
 	return monitor.Repairer{
 		DockerSocket: "/run/docker.sock", RequestPath: monitor.RequestFile, RepairsPath: monitor.RepairsFile, KeptPath: monitor.RepairsKept, LockPath: monitor.LockFile,
 		LogsDir: monitor.LogsDir, DockerDisk: "/var/lib", PackageLocks: []string{"/var/lib/dpkg/lock-frontend", "/var/lib/dpkg/lock"},
 		Systemctl: systemctl, Now: time.Now, Logger: logger,
+	}
+}
+
+func order() error {
+	logger, err := newLogger()
+	if err != nil {
+		return err
+	}
+	config, limits, err := monitor.ReadConfig(monitor.ConfigFile)
+	if err != nil {
+		return err
+	}
+	owner, err := monitor.OrdersOwner(monitor.OrdersDir)
+	if err != nil {
+		return err
+	}
+	return monitor.Orderer{
+		Repairer: repairer(logger), Config: config, Owner: owner,
+		People: monitor.Peoples{Collector: collector(limits), ServerPath: monitor.ServerFile, AddressesPath: monitor.AddressesFile},
+		Orders: monitor.OrdersDir, Answers: monitor.AnswersDir, Done: monitor.DoneFile,
 	}.Run(context.Background())
 }
 
@@ -96,7 +130,25 @@ func test() error {
 	if err != nil {
 		return err
 	}
-	return json.NewEncoder(os.Stdout).Encode(sender.Test(context.Background()))
+	phone, err := monitor.ReadPhone(config, monitor.KeyFile)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "xraykeeper-monitor: no buttons:", err)
+	}
+	return json.NewEncoder(os.Stdout).Encode(sender.Test(context.Background(), phone))
+}
+
+func leave() error {
+	config, _, err := monitor.ReadConfig(monitor.ConfigFile)
+	if err != nil {
+		return err
+	}
+	sender, err := monitor.ReadSender(config, monitor.TokenFile, monitor.MuteFile)
+	if err != nil {
+		return err
+	}
+	state, _ := monitor.LoadState(monitor.StateCopy, monitor.StateFile)
+	monitor.Leave(context.Background(), state, sender, time.Now())
+	return nil
 }
 
 func watch() error {
@@ -112,6 +164,10 @@ func watch() error {
 	if err != nil {
 		return err
 	}
+	phone, err := monitor.ReadPhone(config, monitor.KeyFile)
+	if err != nil {
+		logger.Error("the buttons in the chat do not work", "error", err) // the rest does
+	}
 	paths := []string{monitor.StateCopy, monitor.StateFile}
 	state, _ := monitor.LoadState(paths...) // none at the first start
 	state.Version = version.Current()
@@ -121,7 +177,7 @@ func watch() error {
 		Engine: monitor.Engine{State: state, Limits: limits}, Logger: logger, FactsPath: monitor.FactsFile, StatePath: paths,
 		// Docker keeps its images in /var/lib, which can be a disk of its own.
 		Proc: "/proc", Disks: []string{"/", "/var/lib"}, Now: time.Now, Dial: monitor.DialTarget,
-		Lookup: monitor.LookupName, RepairsPaths: []string{monitor.RepairsFile, monitor.RepairsKept}, Root: "/", Sender: sender,
+		Lookup: monitor.LookupName, RepairsPaths: []string{monitor.RepairsFile, monitor.RepairsKept}, Root: "/", Sender: sender, Phone: phone,
 	}
 	logger.Info("started", "version", version.Current(), "open_problems", len(state.Problems))
 	watcher.Run(ctx)

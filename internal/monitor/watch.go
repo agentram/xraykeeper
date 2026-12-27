@@ -33,6 +33,7 @@ type Watcher struct {
 	RepairsPaths []string
 	Root         string // the file system of the server; "/" but in tests
 	Sender       Sender
+	Phone        *Phone // nil without a bot
 
 	started   bool
 	facts     *Facts
@@ -44,16 +45,23 @@ type Watcher struct {
 	unsaved   string
 }
 
-// Run makes a round every minute until the context ends.
+// Run makes a round every minute until the context ends, and looks after the buttons in between.
 func (w *Watcher) Run(ctx context.Context) {
 	ticker := time.NewTicker(Every)
 	defer ticker.Stop()
+	w.Round(ctx)
 	for {
-		w.Round(ctx)
+		var phone <-chan time.Time
+		if w.Phone != nil {
+			phone = time.After(w.Phone.pause(&w.Engine.State, w.Now()))
+		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			w.Round(ctx)
+		case <-phone:
+			w.Phone.step(ctx, &w.Engine.State, &w.Sender, w.Now(), w.save)
 		}
 	}
 }
@@ -93,15 +101,21 @@ func (w *Watcher) Round(ctx context.Context) []Event {
 	return events
 }
 
-func (w *Watcher) save() {
-	text := ""
-	if err := w.Engine.State.Save(w.StatePath...); err != nil {
-		text = err.Error()
+// save returns false when not even one copy was written.
+func (w *Watcher) save() bool {
+	text, written := "", false
+	for _, path := range w.StatePath {
+		if err := w.Engine.State.Save(path); err != nil {
+			text += err.Error() + "; "
+		} else {
+			written = true
+		}
 	}
 	if (text == "") != (w.unsaved == "") { // once, not every minute
 		w.Logger.Warn("state on the disk", "works", text == "", "error", text)
 	}
 	w.unsaved = text
+	return written
 }
 
 // booted is when the system started.
