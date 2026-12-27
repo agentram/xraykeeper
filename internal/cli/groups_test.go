@@ -110,10 +110,15 @@ func TestGroupChangesGiveAndTakeServers(t *testing.T) {
 	f.onServer("second", "bob", true)
 	wantNames(t, "waiting on second", f.waiting("second"))
 
-	var list []dto.Group
-	if err := json.Unmarshal([]byte(f.mustRun("group", "list", "--json")), &list); err != nil {
+	var result struct {
+		Data struct {
+			Groups []dto.Group `json:"groups"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(f.mustRun("group", "list", "--json")), &result); err != nil {
 		t.Fatal(err)
 	}
+	list := result.Data.Groups
 	if len(list) != 1 || list[0].Name != "Friends" || list[0].PeopleTotal != 1 || len(list[0].Servers) != 1 || list[0].Servers[0].Name != "main" {
 		t.Fatalf("group list: %+v", list)
 	}

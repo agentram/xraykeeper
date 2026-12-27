@@ -50,7 +50,7 @@ func TestRenderUserAuditTableIncludesCompactColumns(t *testing.T) {
 		UUIDShort:  "fa1050e8",
 	}})
 
-	for _, want := range []string{"USER", "EMAIL", "STATE", "EXPIRY", "30D USAGE/QUOTA", "QUOTA %", "fa1050e8", "alice@example.com"} {
+	for _, want := range []string{"USER", "EMAIL", "STATE", "EXPIRY", "USAGE/QUOTA (30D)", "QUOTA %", "fa1050e8", "alice@example.com"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("expected %q in table:\n%s", want, out)
 		}

@@ -134,6 +134,11 @@ func workspaceOutputs(t *testing.T, dir string) map[string]any {
 		must(err)
 		quotas, err := a.quotaPolicies(srv)
 		must(err)
+		// 2.4.0 also sends the traffic allowance of the server, which an older agent ignores.
+		if allowance, ok := quotas["allowance"].(model.TrafficAllowance); !ok || allowance.GB != 0 {
+			t.Fatalf("%s has no allowance, but gets %+v", srv.Name, quotas["allowance"])
+		}
+		delete(quotas, "allowance")
 		out["policies of "+srv.Name] = []string{text(users), text(quotas)}
 		node := subscriptionNode{server: srv, known: true, users: map[string]bool{}, access: map[string]model.UserAccessStatus{}}
 		rows, err := st.ListUsers(ctx, srv.ID)

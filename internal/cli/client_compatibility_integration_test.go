@@ -147,6 +147,9 @@ func TestClientCoreCompatibility(t *testing.T) {
 			t.Fatal(err)
 		}
 		rendered["outbounds"] = cfg.Outbounds
+		// Connection diagnostics are off, so a server writes no connection line. The check of the client
+		// address needs them in the log of this container.
+		delete(rendered["log"].(map[string]any), "access")
 		raw, err := json.Marshal(rendered)
 		if err != nil {
 			t.Fatal(err)

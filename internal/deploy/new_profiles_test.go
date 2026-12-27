@@ -90,7 +90,7 @@ func TestWebServiceSortsXHTTPByPath(t *testing.T) {
 		t.Errorf("other accounts can read the secret path: %v, %v", mode, windows)
 	}
 	for _, want := range []string{"listen 8081 proxy_protocol;", "http2 on;", "location ^~ " + xraycfg.XHTTPPath(model.TransportProfileXHTTPTLS, "key") + "/ {", "set $xray xray:8444;",
-		"X-Forwarded-For $proxy_protocol_addr;", "location ^~ /sub/", "location / {"} {
+		"X-Forwarded-For $proxy_protocol_addr;", "location @delivery {", "location / {"} {
 		if strings.Count(conf, want) != 1 {
 			t.Errorf("%q is there %d times, want once", want, strings.Count(conf, want))
 		}
