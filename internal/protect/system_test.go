@@ -16,19 +16,21 @@ func TestSettings(t *testing.T) {
 		state   State
 		text    string // of the setting or its next step
 	}{
-		"new server, table":       {parse(t, bare), Options{}, SettingConntrack, Planned, "65536 places instead of 7680"},
-		"new server, journal":     {parse(t, bare), Options{}, SettingJournal, Planned, "older entries are deleted"},
-		"new server, crash":       {parse(t, bare), Options{}, SettingPanic, Planned, "after 10 seconds"},
-		"new server, Docker":      {parse(t, bare), Options{}, SettingLiveRestore, Planned, "nothing restarts"},
-		"new server, clock":       {parse(t, bare), Options{}, SettingTime, Planned, "turn on"},
-		"new server, fail2ban":    {parse(t, bare), Options{}, SettingFail2ban, Ready, "not needed"}, // the logins with a password go off
-		"playbooks, table":        {parse(t, prepared), Options{}, SettingConntrack, Ready, "65536"},
-		"playbooks, journal":      {parse(t, prepared), Options{}, SettingJournal, Ready, "60-xraykeeper.conf"},
-		"playbooks, crash":        {parse(t, prepared), Options{}, SettingPanic, Planned, ""},
-		"playbooks, Docker":       {parse(t, prepared), Options{}, SettingLiveRestore, Ready, ""},
-		"playbooks, clock":        {parse(t, prepared), Options{}, SettingTime, Ready, "systemd-timesyncd"},
-		"playbooks, fail2ban":     {parse(t, prepared), Options{}, SettingFail2ban, Ready, ""},
-		"nothing about the files": {parse(t, bare, "SYSCTL_READ=1\n", ""), Options{}, SettingConntrack, Kept, "could not be read"},
+		"new server, table":             {parse(t, bare), Options{}, SettingConntrack, Planned, "65536 places instead of 7680"},
+		"new server, journal":           {parse(t, bare), Options{}, SettingJournal, Planned, "older entries are deleted"},
+		"new server, crash":             {parse(t, bare), Options{}, SettingPanic, Planned, "after 10 seconds"},
+		"new server, Docker":            {parse(t, bare), Options{}, SettingLiveRestore, Planned, "nothing restarts"},
+		"new server, clock":             {parse(t, bare), Options{}, SettingTime, Planned, "turn on"},
+		"new server, fail2ban":          {parse(t, bare), Options{}, SettingFail2ban, Ready, "not needed"}, // the logins with a password go off
+		"playbooks, table":              {parse(t, prepared), Options{}, SettingConntrack, Ready, "65536"},
+		"playbooks, journal":            {parse(t, prepared), Options{}, SettingJournal, Ready, "60-xraykeeper.conf"},
+		"playbooks, crash":              {parse(t, prepared), Options{}, SettingPanic, Planned, ""},
+		"playbooks, Docker":             {parse(t, prepared), Options{}, SettingLiveRestore, Ready, ""},
+		"playbooks, clock":              {parse(t, prepared), Options{}, SettingTime, Ready, "systemd-timesyncd"},
+		"limit of somebody after ours":  {parse(t, bare, "JOURNAL_READ=1", "JOURNAL_READ=1\nJOURNAL=/etc/systemd/journald.conf.d/10-xraykeeper.conf SystemMaxUse 200M\nJOURNAL=/etc/systemd/journald.conf.d/99-own.conf SystemMaxUse 1G"), Options{}, SettingJournal, Ready, "99-own.conf has a limit already, SystemMaxUse=1G"},
+		"journal in memory, after ours": {parse(t, bare, "JOURNAL_READ=1", "JOURNAL_READ=1\nJOURNAL=/etc/systemd/journald.conf.d/10-xraykeeper.conf SystemMaxUse 200M\nJOURNAL=/etc/systemd/journald.conf.d/99-own.conf Storage volatile"), Options{}, SettingJournal, Ready, "not kept on the disk"},
+		"playbooks, fail2ban":           {parse(t, prepared), Options{}, SettingFail2ban, Ready, ""},
+		"nothing about the files":       {parse(t, bare, "SYSCTL_READ=1\n", ""), Options{}, SettingConntrack, Kept, "could not be read"},
 
 		"table larger by itself":    {parse(t, bare, "CONNTRACK_max=7680", "CONNTRACK_max=262144"), Options{}, SettingConntrack, Planned, "for a day"},
 		"table larger by somebody":  {parse(t, prepared, "CONNTRACK_max=65536", "CONNTRACK_max=200000", "nf_conntrack_max 65536", "nf_conntrack_max 200000"), Options{}, SettingConntrack, Ready, "200000 places, set in /etc/sysctl.d/98"},
