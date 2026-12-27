@@ -16,7 +16,7 @@ const guide = "https://github.com/agentram/xraykeeper/blob/main/docs/first-serve
 const hint = "Run `xraykeeper server protect <server>`: it shows what it would change and asks first."
 
 // Names of the checks, in the order of Checks.
-var checkNames = []string{"SSH logins", "Firewall", "Security updates", "Swap", "Tracked connections"}
+var checkNames = []string{"SSH logins", "Firewall", "Security updates", "Swap", "Tracked connections", "System settings"}
 
 // NotKnown returns the checks for a server whose facts could not be read.
 func NotKnown(reason string) []doctor.Check {
@@ -35,7 +35,7 @@ func (f Facts) Checks() []doctor.Check {
 		reason = "reading it needs administrator rights"
 	}
 	checks := NotKnown(reason)
-	for i, judge := range []func(*doctor.Check){f.ssh, f.firewall, f.updates, f.swap, f.conntrack} {
+	for i, judge := range []func(*doctor.Check){f.ssh, f.firewall, f.updates, f.swap, f.conntrack, f.settings} {
 		judge(&checks[i])
 	}
 	return checks
@@ -124,9 +124,41 @@ func (f Facts) conntrack(check *doctor.Check) {
 	}
 	message := fmt.Sprintf("%d%% of the table is used (%d of %d)", table.Percent(), table.Count, table.Limit)
 	if table.Percent() >= ConntrackWarnPercent {
+		if f.Root && f.conntrackSetting().State == Planned {
+			warn(check, message+"; when it is full, new connections fail", hint)
+			return
+		}
 		warn(check, message+"; when it is full, new connections fail",
 			fmt.Sprintf("Raise the limit on the server: `echo net.netfilter.nf_conntrack_max=%d | sudo tee /etc/sysctl.d/99-conntrack.conf && sudo sysctl --system`", table.Limit*2))
 		return
 	}
 	pass(check, message)
+}
+
+// settings judges what the part "system" of a plan would do.
+func (f Facts) settings(check *doctor.Check) {
+	if !f.Root {
+		return
+	}
+	step := NewPlan(f, Options{}).Step(PartSystem)
+	var missing []string
+	unknown := len(step.Settings) == 0
+	for _, setting := range step.Settings {
+		switch {
+		case setting.State == Planned:
+			missing = append(missing, setting.Title())
+			check.Details = append(check.Details, setting.Name+": "+setting.Text)
+		case setting.unknown:
+			unknown = true
+			check.Details = append(check.Details, setting.Name+": not known: "+setting.Text)
+		case setting.State == Kept:
+			check.Details = append(check.Details, setting.Name+": "+setting.Text)
+		}
+	}
+	switch {
+	case len(missing) > 0:
+		warn(check, "missing: "+strings.Join(missing, ", "), hint)
+	case !unknown:
+		pass(check, "nothing is missing")
+	}
 }
