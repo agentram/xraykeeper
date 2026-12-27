@@ -1,0 +1,357 @@
+package monitor
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+var start = time.Date(2027, 1, 10, 12, 0, 0, 0, time.UTC)
+
+// server is a server whose facts a test changes between the rounds.
+type server struct {
+	t      *testing.T
+	engine Engine
+	now    time.Time
+	in     Inputs
+}
+
+func newServer(t *testing.T, set map[string]string) *server {
+	t.Helper()
+	limits, err := NewLimits(set)
+	if err != nil {
+		t.Fatal(err)
+	}
+	facts := &Facts{Installed: true, DockerWorks: true, Agent: &Agent{Answers: true, XrayAnswers: true}, Target: "example.com:443",
+		Containers:  []Container{{Service: "xray"}, {Service: "xraykeeper-agent"}},
+		Connections: &Connections{Count: 10, Limit: 100}, Traffic: &Traffic{AllowanceBytes: 100, UsedBytes: 1}}
+	return &server{t: t, engine: Engine{Limits: limits}, now: start, in: Inputs{Facts: facts,
+		Host: Host{AvailableMB: 500, Disks: []Disk{{Path: "/", FreeSpace: 50, FreeInodes: 90}}}}}
+}
+
+// rounds makes n rounds, a minute apart, and returns what happened as "<minute> <kind> <check> <level>".
+func (s *server) rounds(n int) []string {
+	var seen []string
+	for range n {
+		s.now = s.now.Add(Every)
+		s.in.Now, s.in.Facts.At = s.now, s.now
+		s.in.Target = &Try{At: s.now, Good: s.in.Target == nil || s.in.Target.Good}
+		for _, event := range s.engine.Round(s.now, Evaluate(s.in, s.engine.Limits, s.engine.Open())) {
+			seen = append(seen, strings.Join([]string{s.now.Sub(start).String(), string(event.Kind), event.Problem.ID, event.Problem.Level.String()}, " "))
+		}
+	}
+	return seen
+}
+
+func (s *server) want(n int, want ...string) {
+	s.t.Helper()
+	if got := s.rounds(n); !slices.Equal(got, want) {
+		s.t.Fatalf("after %s: got %q, want %q", s.now.Sub(start), got, want)
+	}
+}
+
+func TestProblemStartsAfterItsTimeAndEndsAfterTwoGoodRounds(t *testing.T) {
+	s := newServer(t, nil)
+	s.want(5)
+	s.in.Facts.Agent.XrayAnswers = false
+	s.want(3) // a deploy recreates the containers in less
+	s.in.Facts.Agent.XrayAnswers = true
+	s.want(1)
+	s.in.Facts.Agent.XrayAnswers = false
+	s.want(4, "13m0s started xray critical")
+	if p := s.engine.State.Problems[0]; !p.Started.Equal(start.Add(10*time.Minute)) || p.ForServer("main") != "xraykeeper server logs main --service xray" {
+		t.Fatalf("problem %+v", p)
+	}
+	s.in.Facts.Agent.XrayAnswers = true
+	s.want(1)
+	s.in.Facts.Agent.XrayAnswers = false
+	s.want(1) // one good round is not the end
+	s.in.Facts.Agent.XrayAnswers = true
+	s.want(2, "17m0s ended xray critical")
+}
+
+func TestSameFactsCountOnce(t *testing.T) {
+	s := newServer(t, nil)
+	s.in.Facts.Agent.XrayAnswers = false
+	s.want(4, "4m0s started xray critical")
+	s.in.Facts.Agent.XrayAnswers = true
+	s.want(1)
+	s.in.Now = s.now.Add(Every)
+	if events := s.engine.Round(s.in.Now, Evaluate(s.in, s.engine.Limits, s.engine.Open())); len(events) > 0 {
+		t.Fatalf("the same good facts ended a problem: %+v", events)
+	}
+}
+
+func TestOneCauseGivesOneProblem(t *testing.T) {
+	tests := map[string]struct {
+		break_ func(*Inputs)
+		want   string
+	}{
+		"xray container": {func(in *Inputs) {
+			in.Facts.Containers[0].Problem = "is not running (exited)"
+			in.Facts.Agent.XrayAnswers = false
+			in.Target = &Try{}
+		}, "4m0s started container:xray critical"},
+		"agent hangs": {func(in *Inputs) {
+			in.Facts.Agent, in.Facts.Traffic = &Agent{}, nil
+			in.Target = &Try{}
+		}, "4m0s started agent critical"},
+		"agent container": {func(in *Inputs) {
+			in.Facts.Containers[1].Problem = "keeps restarting"
+			in.Facts.Agent = &Agent{}
+		}, "4m0s started container:xraykeeper-agent critical"},
+		"docker": {func(in *Inputs) {
+			in.Facts.DockerWorks, in.Facts.Containers, in.Facts.Agent = false, nil, &Agent{}
+		}, "4m0s started docker critical"},
+		"every container": {func(in *Inputs) {
+			in.Facts.Containers[0].Problem, in.Facts.Containers[1].Problem = "is missing", "is missing"
+			in.Facts.Agent = &Agent{}
+		}, "4m0s started container critical"},
+		"old facts": {func(in *Inputs) {
+			in.FactsAge = 5 * time.Minute
+			in.Facts.Agent, in.Facts.DockerWorks = &Agent{}, false
+		}, "1m0s started facts warning"},
+	}
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			s := newServer(t, nil)
+			test.break_(&s.in)
+			s.want(20, test.want)
+		})
+	}
+}
+
+func TestLevels(t *testing.T) {
+	s := newServer(t, map[string]string{"connections": "50"})
+	s.in.Host.Disks = append(s.in.Host.Disks, Disk{Path: "/var/lib", FreeSpace: 14, FreeInodes: -1})
+	s.in.Facts.Connections.Count = 60
+	s.want(16, "6m0s started connections warning", "16m0s started disk warning")
+	if text := s.engine.State.Problems[1].Text; text != "disk almost full, 14% free on /var/lib" {
+		t.Fatal(text)
+	}
+	s.in.Host.Disks[1].FreeSpace = 0
+	s.want(6, "22m0s worse disk critical")
+	s.in.Host.Disks[1].FreeSpace = 10
+	s.want(3) // better, but not over
+	if p := s.engine.State.Problems[1]; p.Level != Warning || p.Text != "disk almost full, 10% free on /var/lib" {
+		t.Fatalf("problem %+v", p)
+	}
+	s.in.Host.Disks[1].FreeSpace = 30
+	s.want(2, "27m0s ended disk warning")
+}
+
+func TestTargetCertificateAndClock(t *testing.T) {
+	s := newServer(t, nil)
+	offline := false
+	s.in.Target, s.in.Online = &Try{}, &offline
+	s.want(15) // without a way out nobody knows
+	s.in.Online = nil
+	s.want(11, "26m0s started target warning")
+	s.in.Target = nil
+	s.want(2, "28m0s ended target warning")
+
+	// A lifetime of 8 days warns 2 days before the end.
+	s.in.Facts.Certificate = &Certificate{NotBefore: s.now.Add(-5 * 24 * time.Hour), NotAfter: s.now.Add(3 * 24 * time.Hour)}
+	s.want(35)
+	s.in.Facts.Certificate.NotAfter = s.now.Add(time.Hour)
+	s.want(31, "1h34m0s started certificate warning")
+	s.in.Facts.Certificate = nil // not used any more
+	s.want(2, "1h36m0s ended certificate warning")
+
+	off := -6 * time.Minute
+	s.in.ClockOff = &off
+	s.want(16, "1h52m0s started clock warning")
+}
+
+func TestRemovedServerIsSaidOnce(t *testing.T) {
+	s := newServer(t, nil)
+	s.in.Host.AvailableMB = 1
+	s.want(3, "3m0s started memory critical")
+	*s.in.Facts = Facts{}
+	s.want(40, "14m0s started removed warning")
+	if got := s.engine.Open(); !slices.Equal(got, []string{"removed"}) {
+		t.Fatal(got)
+	}
+}
+
+func TestLimits(t *testing.T) {
+	for _, limit := range AllLimits {
+		if limit.Default != "" {
+			if err := CheckLimit(limit.Name, limit.Default); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	for name, value := range map[string]string{"disk": "0", "memory": "x", "xray-for": "5", "answer": "20s", "nothing": "1", "disk-critical": "20"} {
+		if _, err := NewLimits(map[string]string{name: value}); err == nil {
+			t.Errorf("%s=%s was accepted", name, value)
+		}
+	}
+	// Every time that a check asks for must exist, or the problem would count at once.
+	limits, _ := NewLimits(nil)
+	for _, id := range []string{"xray", "agent", "docker", "container", "container:xray", "memory", "disk", "inodes", "connections", "certificate", "target", "backends", "clock", "removed"} {
+		if limits.lasts(id, Critical) == 0 {
+			t.Errorf("%s has no time", id)
+		}
+	}
+}
+
+func TestStateSurvivesAFullDisk(t *testing.T) {
+	dir := t.TempDir()
+	disk, memory := filepath.Join(dir, "disk.json"), filepath.Join(dir, "memory.json")
+	old := State{Saved: start, Problems: []Problem{{ID: "disk", Level: Critical}}}
+	if err := old.Save(disk, memory); err != nil {
+		t.Fatal(err)
+	}
+	newer := State{Saved: start.Add(time.Minute), Problems: []Problem{{ID: "memory", Level: Warning}}}
+	if err := newer.Save(filepath.Join(dir, "no room", "disk.json"), memory); err == nil {
+		t.Fatal("no error for the copy without room")
+	}
+	if got, _ := LoadState(memory, disk); len(got.Problems) != 1 || got.Problems[0].ID != "memory" || got.Problems[0].Level != Warning {
+		t.Fatalf("state %+v", got)
+	}
+	if err := os.WriteFile(memory, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := LoadState(memory, disk); len(got.Problems) != 1 || got.Problems[0].ID != "disk" {
+		t.Fatalf("state after a damaged copy %+v", got)
+	}
+}
+
+func TestWatcherReadsTheSystem(t *testing.T) {
+	proc, run := t.TempDir(), t.TempDir()
+	write := func(path, text string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(proc, "meminfo"), "MemTotal: 1000000 kB\nMemAvailable:   51200 kB\n")
+	write(filepath.Join(proc, "vmstat"), "oom_kill 3\n")
+	limits, _ := NewLimits(map[string]string{"memory-for": "0s"})
+	now, tries := start, 0
+	w := Watcher{Engine: Engine{Limits: limits}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Proc: proc, FactsPath: filepath.Join(run, "facts.json"),
+		StatePath: []string{filepath.Join(run, "state.json")}, Disks: []string{run}, Now: func() time.Time { return now },
+		Dial: func(context.Context, string) error { tries++; return errors.New("no answer") }}
+	round := func() (seen []string) {
+		now = now.Add(Every)
+		for _, event := range w.Round(context.Background()) {
+			seen = append(seen, string(event.Kind)+" "+event.Problem.ID)
+		}
+		return seen
+	}
+	if got := round(); !slices.Equal(got, []string{"started memory"}) {
+		t.Fatal(got)
+	}
+	write(filepath.Join(proc, "vmstat"), "oom_kill 4\n")
+	if got := round(); !slices.Equal(got, []string{"started killed"}) {
+		t.Fatal(got)
+	}
+	// Without facts for five minutes the service says so; with new ones it asks the target now and then.
+	round()
+	round()
+	round()
+	if got := round(); !slices.Equal(got, []string{"started facts"}) {
+		t.Fatal(got)
+	}
+	for range 6 {
+		if err := WriteFacts(w.FactsPath, Facts{At: now.Add(Every), Installed: true, Target: "example.com:443"}); err != nil {
+			t.Fatal(err)
+		}
+		round()
+	}
+	if tries != 2 || slices.Contains(w.Engine.Open(), "facts") {
+		t.Fatalf("%d tries, open %v", tries, w.Engine.Open())
+	}
+	if saved, err := LoadState(w.StatePath...); err != nil || !saved.Saved.Equal(now) || len(saved.Problems) == 0 {
+		t.Fatalf("state %+v, %v", saved, err)
+	}
+}
+
+func TestCollect(t *testing.T) {
+	dir, proc := t.TempDir(), t.TempDir()
+	const token = "secret-token"
+	agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/health":
+			_, _ = io.WriteString(w, `{"ok":true,"xray_api_reachable":true}`)
+		case "/metrics":
+			_, _ = io.WriteString(w, "xraykeeper_agent_user_quota_percent{email=\"anna@example.com\"} 5\nxraykeeper_agent_traffic_allowance_bytes 1e+12\nxraykeeper_agent_traffic_allowance_used_bytes 5e+11\n")
+		case "/ha/status":
+			if r.Header.Get("Authorization") != "Bearer "+token {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			_, _ = io.WriteString(w, `{"supported":true,"backends":[{"available":true},{"available":false},{}]}`)
+		}
+	}))
+	defer agent.Close()
+	_, port, _ := net.SplitHostPort(agent.Listener.Addr().String())
+	// A short path: a Unix socket has at most 104 characters on macOS.
+	short, err := os.MkdirTemp("/tmp", "xk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(short)
+	socket := filepath.Join(short, "d")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inspect := func(status string, restarts int, started time.Time) map[string]any {
+		return map[string]any{"RestartCount": restarts, "State": map[string]any{"Status": status, "StartedAt": started}}
+	}
+	docker := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		entry := func(id string) map[string]any {
+			return map[string]any{"Id": id, "Labels": map[string]string{"com.docker.compose.service": id}}
+		}
+		answers := map[string]any{
+			"/containers/json":           []any{entry("xray"), entry("haproxy"), entry("grafana")},
+			"/containers/xray/json":      inspect("running", 4, start.Add(-10*time.Second)),
+			"/containers/haproxy/json":   inspect("running", 4, start.Add(-time.Hour)),
+			"/containers/grafana/json":   inspect("exited", 0, start),
+			"/containers/forbidden/json": nil,
+		}
+		_ = json.NewEncoder(w).Encode(answers[r.URL.Path])
+	}), ReadHeaderTimeout: time.Second}
+	go func() { _ = docker.Serve(listener) }()
+	defer docker.Close()
+	for name, text := range map[string]string{
+		filepath.Join(dir, ".env"):                                  "XRAYKEEPER_AGENT_HOST_PORT=" + port + "\nXRAYKEEPER_AGENT_TOKEN=" + token + "\n",
+		filepath.Join(dir, "docker-compose.yml"):                    "services:\n  xray:\n    image: x\n    ports:\n  # note\n  haproxy:\n    image: x\n  xraykeeper-agent:\n    image: x\nvolumes:\n  data:\n",
+		filepath.Join(dir, "xray/config.json"):                      `{"inbounds":[{"tag":"api"},{"streamSettings":{"realitySettings":{"target":"example.com:443","privateKey":"key"}}}]}`,
+		filepath.Join(proc, "sys/net/netfilter/nf_conntrack_count"): "7\n",
+		filepath.Join(proc, "sys/net/netfilter/nf_conntrack_max"):   "100\n",
+	} {
+		if err := errors.Join(os.MkdirAll(filepath.Dir(name), 0o700), os.WriteFile(name, []byte(text), 0o600)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	collector := Collector{Dir: dir, DockerSocket: socket, Proc: proc, Answer: time.Second, Now: func() time.Time { return start }}
+	raw, err := json.Marshal(collector.Collect(context.Background()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"at":"2027-01-10T12:00:00Z","installed":true,"docker_works":true,` +
+		`"containers":[{"service":"haproxy"},{"service":"xray","problem":"keeps restarting"},{"service":"xraykeeper-agent","problem":"is missing"}],` +
+		`"agent":{"answers":true,"xray_answers":true},"traffic":{"allowance_bytes":1000000000000,"used_bytes":500000000000},` +
+		`"backends":{"usable":1,"all":3},"connections":{"count":7,"limit":100},"target":"example.com:443"}`
+	if string(raw) != want {
+		t.Fatalf("facts\n%s\nwant\n%s", raw, want)
+	}
+	collector.Dir = filepath.Join(dir, "gone")
+	if facts := collector.Collect(context.Background()); facts.Installed || facts.Agent != nil {
+		t.Fatalf("facts without XrayKeeper: %+v", facts)
+	}
+}
