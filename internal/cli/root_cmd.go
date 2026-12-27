@@ -113,6 +113,8 @@ type App struct {
 	workspaceArchive *workspaceArchive
 	skipMissingUsers bool
 	beforeUserSave   func() error
+	// allowOlder lets this version change a server that a newer one deployed.
+	allowOlder bool
 	// appliedUsers are the waiting user changes that the last apply or deploy carried. They
 	// are forgotten after the server is verified.
 	appliedUsers []local.PendingUserChange
@@ -228,6 +230,7 @@ func newRootCmd(app *App) *cobra.Command {
 	cmd.AddCommand(app.versionCmd())
 	cmd.AddCommand(app.machineCmd())
 	cmd.AddCommand(app.observeCmd())
+	app.olderVersionFlags(cmd)
 	attachOperationHandlers(cmd, app)
 	// A setup failure skips RunE and its cleanup, so undo the setup here.
 	setup := cmd.PersistentPreRunE

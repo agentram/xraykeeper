@@ -12,11 +12,13 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"xraykeeper/internal/defaults"
 	"xraykeeper/internal/deploy"
 	"xraykeeper/internal/errtext"
 	"xraykeeper/internal/model"
 	"xraykeeper/internal/ssh"
 	"xraykeeper/internal/util"
+	"xraykeeper/internal/version"
 )
 
 // A server keeps the ID of its last change in a file. A workspace keeps the ID of every change that
@@ -29,6 +31,12 @@ import (
 // stateOutdated is the stable code of the refusal.
 const stateOutdated = "STATE_OUTDATED"
 
+// serverNewer is the stable code for a server that a newer version of XrayKeeper deployed.
+const serverNewer = "SERVER_NEWER"
+
+// olderVersionFlag lets this version change such a server.
+const olderVersionFlag = "allow-older-version"
+
 // changeUnreadable is the stable code for a server that answers, but not with its last change.
 const changeUnreadable = "CHANGE_UNREADABLE"
 
@@ -40,28 +48,51 @@ func sendsState(action string) bool {
 	return action == "server.restore" || returnsToBackup(action) || accessMutation(action)
 }
 
+// needsRelease lists the operations of sendsState that an older version must not do by accident. A return to
+// a backup brings the version of the backup along.
+func needsRelease(action string) bool {
+	return sendsState(action) && action != "server.restore"
+}
+
+// olderVersionFlags adds the flag to the commands that it is for. An update never goes back to an older
+// version, so it has none.
+func (a *App) olderVersionFlags(cmd *cobra.Command) {
+	for _, child := range cmd.Commands() {
+		a.olderVersionFlags(child)
+	}
+	id := actionID(cmd)
+	if cmd.RunE != nil && id != "update.apply" && (needsRelease(id) || cmd.Annotations[severalPeopleKey] != "") {
+		cmd.Flags().BoolVar(&a.allowOlder, olderVersionFlag, false, "Go on when a newer version of XrayKeeper deployed the server")
+	}
+}
+
 // lastChangeCommand prints the last change of the server, or nothing when it has none.
 func lastChangeCommand() string {
 	return fmt.Sprintf("set -e; sudo -n true; if sudo -n test -e %[1]s; then sudo -n head -c 200 %[1]s; fi", deploy.RemoteChangeFile)
 }
 
+// writeChangeCommand replaces the record. The release in it stays: it is the one that deployed the server,
+// and this change is no deploy.
 func writeChangeCommand(change string) string {
 	// An empty host stays empty, so that an installation still finds nothing there.
-	return fmt.Sprintf("set -e; sudo -n true; sudo -n test -f %[1]s/docker-compose.yml || exit 0; printf '%%s\\n' '%[3]s' | sudo -n tee %[2]s.new >/dev/null; sudo -n mv -f %[2]s.new %[2]s", deploy.RemoteDir, deploy.RemoteChangeFile, change)
+	return fmt.Sprintf("set -e; sudo -n true; sudo -n test -f %[1]s/docker-compose.yml || exit 0; release=$(sudo -n head -c 200 %[2]s 2>/dev/null | awk 'NR==1 {print $3}'); printf '%%s\\n' '%[3]s'\"${release:+ $release}\" | sudo -n tee %[2]s.new >/dev/null; sudo -n mv -f %[2]s.new %[2]s", deploy.RemoteDir, deploy.RemoteChangeFile, change)
 }
 
-// readLastChange returns the ID of the last change of a server and when it was made.
-func (a *App) readLastChange(runner *ssh.Runner, srv model.Server) (id, at string, err error) {
+// serverChange is the record of the last change: the ID, the time, and since 2.4.0 the release that deployed
+// the server. Versions before 2.4.0 write and read only the first two.
+type serverChange struct{ id, at, release string }
+
+func (a *App) readLastChange(runner *ssh.Runner, srv model.Server) (serverChange, error) {
 	res, err := a.execRemote(runner, sshFromServer(srv), changeTimeout, lastChangeCommand())
 	if err != nil {
 		err = fmt.Errorf("read the last change of %s: %w", srv.Name, err)
 		if errtext.Code(err) == "" { // an SSH problem has its own code
 			err = &detailedError{code: changeUnreadable, detail: err}
 		}
-		return "", "", err
+		return serverChange{}, err
 	}
-	_, at, _ = strings.Cut(strings.TrimSpace(res.Stdout), " ")
-	return changeID(res.Stdout), at, nil
+	fields := append(strings.Fields(res.Stdout), "", "", "")
+	return serverChange{fields[0], fields[1], fields[2]}, nil
 }
 
 // changeID returns the ID in the record of a change.
@@ -76,9 +107,43 @@ func (a *App) refuseOutdated(srv model.Server) error {
 	if a.offlineSSH {
 		return nil
 	}
-	id, at, err := a.readLastChange(a.newReader(), srv)
-	if err != nil || id == "" {
+	last, err := a.readLastChange(a.newReader(), srv)
+	if err != nil {
 		return err
+	}
+	return a.refuseUnknownChange(srv, last)
+}
+
+// refuseChange is refuseOutdated for a deploy or a change of users. It also stops an older version than the
+// one that deployed the server: that would take away what only the newer one knows.
+func (a *App) refuseChange(srv model.Server) error {
+	if a.offlineSSH {
+		return nil
+	}
+	last, err := a.readLastChange(a.newReader(), srv)
+	if err != nil {
+		return err
+	}
+	if err := a.refuseUnknownChange(srv, last); err != nil || a.allowOlder {
+		return err
+	}
+	release := last.release
+	if release == "" {
+		// The server does not say it, for example after a change by a version before 2.4.0.
+		if release, err = a.deployedCore(srv.ID); err != nil {
+			return err
+		}
+	}
+	if order, ok := defaults.CompareVersions(release, version.Current()); !ok || order <= 0 {
+		return nil
+	}
+	return &detailedError{code: serverNewer, detail: fmt.Errorf("XrayKeeper %s deployed %s, and this is %s; nothing was changed there. Update XrayKeeper on this computer. To go on with the older version on purpose, add --%s", release, srv.Name, version.Current(), olderVersionFlag)}
+}
+
+func (a *App) refuseUnknownChange(srv model.Server, last serverChange) error {
+	id, at := last.id, last.at
+	if id == "" {
+		return nil
 	}
 	known, err := a.store.KnowsChange(a.ctx, id)
 	if err != nil || known {
@@ -97,9 +162,9 @@ func (a *App) refuseOutdated(srv model.Server) error {
 	return &detailedError{code: stateOutdated, detail: fmt.Errorf("%s was changed from another computer or workspace%s, and this one does not have that change; nothing was changed there", srv.Name, when)}
 }
 
-// refuseOutdatedServers checks the servers of one operation before the first of them changes. A
+// refuseServers checks the servers of one operation before the first of them changes. A
 // server that does not answer is no reason to stop: it is checked again when its turn comes.
-func (a *App) refuseOutdatedServers(ids []int64) error {
+func (a *App) refuseServers(ids []int64) error {
 	errs := make([]error, len(ids))
 	var wg sync.WaitGroup
 	for i, id := range ids {
@@ -107,11 +172,11 @@ func (a *App) refuseOutdatedServers(ids []int64) error {
 		if err != nil {
 			return err
 		}
-		wg.Go(func() { errs[i] = a.refuseOutdated(*srv) })
+		wg.Go(func() { errs[i] = a.refuseChange(*srv) })
 	}
 	wg.Wait()
 	for _, err := range errs {
-		if errtext.Code(err) == stateOutdated {
+		if code := errtext.Code(err); code == stateOutdated || code == serverNewer {
 			return err
 		}
 	}
@@ -153,7 +218,7 @@ func (a *App) markBundle(bundle *deploy.Bundle) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(bundle.Dir, filepath.Base(deploy.RemoteChangeFile)), []byte(change+"\n"), 0o644) // #nosec G306 -- A random ID and a time, no secret.
+	return os.WriteFile(filepath.Join(bundle.Dir, filepath.Base(deploy.RemoteChangeFile)), []byte(change+" "+version.Current()+"\n"), 0o644) // #nosec G306 -- A random ID, a time and a version, no secret.
 }
 
 func (a *App) newServerTakeOverCmd() *cobra.Command {
@@ -169,7 +234,7 @@ the server now.`,
 			if err != nil {
 				return err
 			}
-			id, _, err := a.readLastChange(a.newReader(), *srv)
+			last, err := a.readLastChange(a.newReader(), *srv)
 			if err != nil {
 				return err
 			}
@@ -189,7 +254,7 @@ the server now.`,
 				fmt.Fprintf(a.output(), "nothing changed. The other computer may have newer users, keys and settings. To drop them and go on from here, run `xraykeeper server take-over %s --confirm %s`\n", srv.Name, srv.Name)
 				return nil
 			}
-			if err := a.store.AddKnownChange(a.ctx, id); err != nil {
+			if err := a.store.AddKnownChange(a.ctx, last.id); err != nil {
 				return err
 			}
 			fmt.Fprintf(a.output(), "%s accepts changes from this computer again. The next deploy or user change replaces what the other computer changed; to do it now, run `xraykeeper deploy %s`\n", srv.Name, srv.Name)

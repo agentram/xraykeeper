@@ -79,6 +79,11 @@ Disk space:
 - `server restore` downloads the images of an old backup first, while the VPN still runs. Without them it changes
   nothing and says why (#195).
 
+Several computers:
+
+- A server remembers the release that deployed it. From 2.4.0 on an older version refuses to deploy it or to change
+  its users (`SERVER_NEWER`), unless you add `--allow-older-version` (#160).
+
 Fixed:
 
 - `server backend attach` and `detach` ignored `--dry-run` and changed the workspace.

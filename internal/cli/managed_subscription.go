@@ -545,6 +545,7 @@ func (d *deskControl) BeforeApply(ctx context.Context, plan operations.Plan) err
 		return err
 	}
 	defer a.store.Close()
+	a.allowOlder = d.allowsOlder(plan)
 	for _, target := range plan.Targets {
 		if raw, ok := strings.CutPrefix(target.ID, "node-"); ok {
 			id, err := strconv.ParseInt(raw, 10, 64)
@@ -556,7 +557,7 @@ func (d *deskControl) BeforeApply(ctx context.Context, plan operations.Plan) err
 	}
 	// Refuse before the first of several servers changes. Each one is checked again under its lock.
 	if savedUserChange(plan.Action) || len(a.changeTargets) > 1 {
-		if err := a.refuseOutdatedServers(a.changeTargets); err != nil {
+		if err := a.refuseServers(a.changeTargets); err != nil {
 			return err
 		}
 	}

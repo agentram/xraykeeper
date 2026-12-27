@@ -1017,12 +1017,23 @@ func (d *deskControl) Lock(ctx context.Context, p operations.Plan, target operat
 	}
 	if sendsState(p.Action) {
 		a.ctx = lease
-		if err := a.refuseOutdated(*server); err != nil {
+		a.allowOlder = d.allowsOlder(p)
+		check := a.refuseOutdated
+		if needsRelease(p.Action) {
+			check = a.refuseChange
+		}
+		if err := check(*server); err != nil {
 			release()
 			return nil, nil, err
 		}
 	}
 	return lease, release, nil
+}
+
+// allowsOlder reports whether the operator lets this version change a server of a newer one.
+func (d *deskControl) allowsOlder(p operations.Plan) bool {
+	allow, _ := strconv.ParseBool(p.Request.Values[olderVersionFlag])
+	return allow
 }
 
 // SavedState identifies what a user change wrote to the local state, so a job that continues

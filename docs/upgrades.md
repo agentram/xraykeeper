@@ -355,6 +355,10 @@ In addition, each deploy copies the previous server files to `/opt/xraykeeper-ba
 These backups are on the same computer and the same server. For a lost computer keep a [copy of the
 workspace](workspace-copy.md) in another place.
 
+### An older version on a newer server
+
+From 2.4.0 on a server remembers the release that deployed it. An older version refuses to deploy it or to change its users (`SERVER_NEWER`), because that would take away what only the newer one knows. Update XrayKeeper on that computer. To go back on purpose, run `xraykeeper deploy <server> --allow-older-version`; `server restore` works without it. Versions before 2.4.0 do not check this.
+
 ### Back to 2.3 or earlier
 
 A workspace with a [group](cli.md#groups) opens only in 2.4.0 or later, also after you remove the group. Go back only with a backup of the workspace from before the first one. Earlier versions give every server to everybody, so remove the people by hand where they should have no access. Without groups nothing stands in the way.

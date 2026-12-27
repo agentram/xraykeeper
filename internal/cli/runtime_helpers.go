@@ -105,7 +105,7 @@ func (a *App) deployServer(srv model.Server, bootstrap bool) (err error) {
 		return err
 	}
 	if a.dryRun {
-		if err := a.refuseOutdated(srv); err != nil {
+		if err := a.refuseChange(srv); err != nil {
 			fmt.Fprintf(a.output(), "warning: the deploy will stop: %v\n", err)
 		}
 		a.printSettings(srv, settings)
