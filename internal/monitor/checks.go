@@ -50,7 +50,18 @@ type Host struct {
 	// Killed says that the system stopped a program for lack of memory a short time ago.
 	Killed bool
 	Disks  []Disk
+	CPU    *CPU // nil when not known
+	// RestartDue is how long the system has waited for a restart of the server; 0 when it does not.
+	RestartDue time.Duration
+	// UpdatesAge is how long the security updates have not worked; nil when they are off or not known.
+	UpdatesAge *time.Duration
+	// ChangeErrors is how often the agent failed to change users in Xray a short time ago.
+	ChangeErrors float64
 }
+
+// CPU is the work of all processors since the round before, in percent. Stolen is the part of Busy that
+// the provider took for other servers.
+type CPU struct{ Busy, Stolen float64 }
 
 // Disk is one file system. The shares are percent of what a normal user can use, as in df.
 type Disk struct {
@@ -73,6 +84,8 @@ type Inputs struct {
 	FactsAge time.Duration
 	Host     Host
 	Target   *Try
+	// Names says whether the server finds the address of a name.
+	Names *Try
 	// Online says whether another address outside answers; nil when nothing tells. Without a way out a
 	// silent target says nothing about the target.
 	Online *bool
@@ -163,12 +176,41 @@ func Evaluate(in Inputs, limits Limits, open []string) []Result {
 		}
 	}
 
+	if cpu := host.CPU; cpu != nil {
+		text := fmt.Sprintf("the processor is %.0f%% busy", cpu.Busy)
+		if cpu.Stolen >= 10 {
+			text += fmt.Sprintf("; the provider takes %.0f%% of it for other servers", cpu.Stolen)
+		}
+		add("cpu", in.Now, true, when(cpu.Busy > limits.number("cpu"), Warning), doctorCommand, "%s", text)
+	} else {
+		add("cpu", in.Now, false, Good, "", "")
+	}
+	add("restart-due", in.Now, true, when(host.RestartDue >= limits.days("restart-due"), Warning), doctorCommand,
+		"an update has waited for a restart of the server for %d days", int(host.RestartDue.Hours()/24))
+	if age := host.UpdatesAge; age != nil {
+		add("updates", in.Now, true, when(*age >= limits.days("updates"), Warning), doctorCommand,
+			"security updates have not worked for %d days; /var/log/unattended-upgrades on the server says why", int(age.Hours()/24))
+	} else {
+		add("updates", in.Now, true, Good, "", "")
+	}
+
 	agent := facts.Agent
 	if agent == nil {
 		agent = &Agent{}
 	}
 	add("agent", facts.At, docker && !broken["xraykeeper-agent"], when(!agent.Answers, Critical), "xraykeeper server logs <server> --service xraykeeper-agent", "xraykeeper-agent does not answer")
 	add("xray", facts.At, docker && agent.Answers && !broken["xray"], when(!agent.XrayAnswers, Critical), "xraykeeper server logs <server> --service xray", "Xray does not answer")
+
+	add("change-errors", facts.At, docker && agent.Answers, when(host.ChangeErrors >= limits.number("change-errors"), Warning), "xraykeeper server logs <server> --service xraykeeper-agent",
+		"xraykeeper-agent could not change users in Xray, %.0f times in %s", host.ChangeErrors, short(changeErrorsWindow))
+	for _, one := range []struct{ id, service, name string }{
+		{"haproxy", serviceHAProxy, "HAProxy"}, {"web", serviceWeb, "the web page"}, {"delivery", serviceDelivery, "the delivery of subscriptions"},
+	} {
+		answers, known := facts.Answers[one.service]
+		_, there := broken[one.service]
+		// A server without the service has no problem with it.
+		add(one.id, facts.At, docker && (known && !broken[one.service] || !there), when(there && !answers, Critical), "xraykeeper server logs <server> --service "+one.service, "%s does not answer", one.name)
+	}
 
 	if traffic := facts.Traffic; traffic != nil {
 		used := 0.0
@@ -180,7 +222,11 @@ func Evaluate(in Inputs, limits Limits, open []string) []Result {
 		add("traffic", facts.At, false, Good, "", "")
 	}
 	if backends := facts.Backends; backends != nil {
-		add("backends", facts.At, docker && agent.Answers && !broken["haproxy"] && !broken["xray"], when(backends.Usable == 0, Critical), doctorCommand, "none of the %d servers behind this entry works", backends.All)
+		level, text := when(backends.Usable < backends.All, Warning), fmt.Sprintf("only %d of the %d servers behind this entry work", backends.Usable, backends.All)
+		if backends.Usable == 0 {
+			level, text = Critical, fmt.Sprintf("none of the %d servers behind this entry works", backends.All)
+		}
+		add("backends", facts.At, docker && agent.Answers && !broken["haproxy"] && !broken["xray"], level, doctorCommand, "%s", text)
 	} else {
 		// Without HAProxy the server is no entry any more, so nothing can be wrong behind it.
 		_, entry := broken["haproxy"]
@@ -202,18 +248,25 @@ func Evaluate(in Inputs, limits Limits, open []string) []Result {
 		add("certificate", facts.At, here, Good, "", "")
 	}
 
-	works := docker && agent.Answers && agent.XrayAnswers && !broken["xray"]
+	named := in.Names == nil || in.Names.Good
+	if in.Names != nil {
+		add("names", in.Names.At, true, when(!in.Names.Good, Critical), doctorCommand, "the server cannot find the addresses of names, or has no way out to the internet")
+	} else {
+		add("names", in.Now, false, Good, "", "")
+	}
+	works := named && docker && agent.Answers && agent.XrayAnswers && !broken["xray"]
 	switch {
 	case here && facts.Target == "":
 		add("target", facts.At, true, Good, "", "")
 	case in.Target == nil:
 		add("target", in.Now, false, Good, "", "")
 	default:
-		text := "the site %s that REALITY shows to strangers does not answer"
+		// Messages leave the server, so the text does not name the site.
+		text := "the site that REALITY shows to strangers does not answer"
 		if in.Online == nil {
 			text += ", or the server has no way out to the internet"
 		}
-		add("target", in.Target.At, works && (in.Target.Good || in.Online == nil || *in.Online), when(!in.Target.Good, Warning), "xraykeeper server reality check <server>", text, facts.Target)
+		add("target", in.Target.At, works && (in.Target.Good || in.Online == nil || *in.Online), when(!in.Target.Good, Warning), "xraykeeper server reality check <server>", "%s", text)
 	}
 	if off := in.ClockOff; off != nil {
 		add("clock", in.Now, true, when(off.Abs() > limits.Time("clock"), Warning), doctorCommand, "the clock of the server is off by %s", short(off.Abs()))

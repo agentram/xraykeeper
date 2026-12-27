@@ -21,7 +21,10 @@ There are two kinds, and a server has one of them:
 - A timer looks every minute as root and writes a small file into memory: numbers, names of services and the
   REALITY target. No users, no keys.
 - A service of its own user reads that file and decides. It has no rights, cannot see `/opt/xraykeeper` or Docker, and
-  opens no port. Once in 5 minutes it opens a TLS connection to the REALITY target.
+  opens no port. Once in 5 minutes it opens a TLS connection to the REALITY target, and one to Telegram when a bot is
+  connected.
+- `monitor status` also shows how many people are blocked by their traffic limit and how many have an access that ends
+  within 2 days: numbers, no names.
 - Both work with a full disk.
 - A deploy and an update renew the monitoring where it is on. `server cleanup` removes it.
 - It needs systemd, and it does not run beside Prometheus and Grafana: `server monitor down <server>` comes first.
@@ -42,7 +45,13 @@ container of Xray is down, nothing else is said about Xray.
 | Certificate | a quarter of its lifetime is left, 21 days at most; critical: it ended | 30 min | `certificate` (days), `certificate-for` | renewal starts at a third, so it failed for days already |
 | [Monthly traffic](#monthly-allowance-of-a-server) | 80% and 100% of the allowance | at once | `traffic`, `traffic-critical` | the warning of the agent |
 | REALITY target | three tries, 5 minutes apart, without a TLS answer | 10 min | `target-for`, `target-every` | a guess |
-| Servers behind an entry | none works | 2 min | `backends-for` | a guess |
+| Servers behind an entry | one does not work; critical: none works | 5 min; 2 min | `backends-for`, `backends-critical-for` | a guess |
+| HAProxy, web page, delivery of subscriptions | no answer | 3 min | `haproxy-for`, `web-for`, `delivery-for` | the same as for Xray |
+| Changes of people in Xray | the agent failed twice within 15 minutes | at once | `change-errors` | the alert of Prometheus |
+| Processor | more than 90% busy, with what the provider takes for other servers | 15 min | `cpu`, `cpu-for` | the alert of Prometheus |
+| Names | the address of the REALITY target cannot be found | 10 min | `names-for` | a guess |
+| Restart of the server | an update has waited for it for 7 days | at once | `restart-due` | a guess |
+| Security updates | they are on, and did not work for 3 days | 12 h | `updates`, `updates-for` | they run once a day; the rest is a guess |
 | File of the timer | nothing new for 5 minutes | at once | `facts` | five missed rounds |
 | XrayKeeper is not on the server any more | the folder is gone | 10 min | `removed-for` | a guess; said once, then the monitoring is silent |
 
@@ -55,11 +64,82 @@ The round of a minute and the two good rounds are fixed. Measured on a server li
 of memory: the service takes 11 MB, the timer another 11 MB for a moment every minute, and both together less than
 0.1% of one processor.
 
+### Messages through Telegram
+
+1. In Telegram, open [@BotFather](https://t.me/BotFather), send `/newbot` and choose a name. It answers with a token.
+   Take a new bot: one that another program uses is refused and left alone.
+   <!-- picture: the answer of BotFather with the token hidden -->
+2. Run `./xraykeeper monitor on --all` and paste the token. It is not shown.
+   <!-- picture: the terminal with the question and the link -->
+3. Open the link that appears and press Start. It works for 10 minutes and connects only your chat.
+   <!-- picture: the chat of the bot with the button Start -->
+4. Every server sends a test message.
+   <!-- picture: the test message and a message about a problem -->
+
+That is all, also for servers that you add later. This computer does not have to reach Telegram; the servers do.
+
+```bash
+./xraykeeper monitor test <server>             # send a test message
+./xraykeeper monitor mute <server> --for 2h    # 7 days at most; --end ends it
+./xraykeeper monitor token --all               # another bot for all servers
+./xraykeeper monitor token <server>            # a bot only for this server; --shared takes it back
+./xraykeeper monitor off --all                 # remove all of it, and the token from this computer
+```
+
+For a script or a group: `monitor on --all --token-file <file> --chat-id <number>`. The bot has to be in the group.
+
+- A message comes when a problem begins, when it gets worse and when it is over, and once a day while it stays. What
+  happens in the same minute comes together. A message has the next command, and no names, addresses or links.
+- Once a day without a sound: how many people are blocked by their limit or have an access that ends within 2 days.
+- After a restart the server says how long it was away, from 5 minutes on.
+- Without a way to Telegram it tries again after 1 minute, then more seldom, at the latest every 15. What was over in the
+  meantime comes as one message with both times. At most 100 messages wait. `monitor status` and `doctor` say since when
+  nothing gets out, and why.
+- The token is in the workspace, encrypted when there is a [secret key](security.md#encrypt-the-server-keys), and on the
+  servers in `/etc/xraykeeper-monitor/token`, for root and the service. Who has it can write as the bot. When a server is
+  lost, get a new token from @BotFather and run `monitor token --all`.
+
+### Signs of life
+
+A server that is off cannot write. A service outside can: it gets a sign of life every 5 minutes and writes to you when
+they stop. Take one that has a free plan, for example healthchecks.io, make a check with a period of 5 minutes and a grace
+time of 10, and give its address to the server:
+
+```bash
+./xraykeeper monitor on <server> --heartbeat https://<address of the check>    # none turns it off
+```
+
+Each server needs a check of its own. The signs come only while Xray answers, also from a muted server. The service learns
+the address of the server and when it works, and nothing about people.
+
+### Repair
+
+Docker starts a program again when it ended. One that runs and does not answer stays as it is, so the server restarts it:
+Xray, `xraykeeper-agent`, HAProxy, the web page and the delivery of subscriptions, each by its own check, after 3 minutes
+without an answer.
+
+- Xray only when its API and its public port are both silent. A REALITY target that does not answer, or a server without
+  internet, is no reason.
+- At most 3 times in 6 hours, 10 minutes apart. After that it only reports the problem.
+- Never while a command changes the server, for example a deploy, an update or a return to a backup.
+- What a person stopped stays stopped. Docker itself is started only when it failed; not while packages are being
+  installed, and not on a full disk.
+- The last lines of the log are saved first: `xraykeeper logs <server> --since 1h`.
+- The server never restarts itself.
+
+`monitor status` shows what was done in the last day. `xraykeeper monitor on <server> --no-repair` turns it off, and
+`--repair` on again.
+
+The part that repairs runs as root, because it needs Docker. It starts only when there is something to repair, has no
+network, cannot see `/opt/xraykeeper`, and takes orders only from the timer, not from the service.
+
+### Remove it by hand
+
 After `server cleanup` with a version before 2.6.0 the monitoring stays. `xraykeeper monitor off <server>` removes it.
 Without the workspace, on the server:
 
 ```bash
-systemctl disable --now xraykeeper-monitor-facts.timer xraykeeper-monitor.service
+systemctl disable --now xraykeeper-monitor-facts.timer xraykeeper-monitor-repair.path xraykeeper-monitor.service
 rm -rf /etc/systemd/system/xraykeeper-monitor* /usr/local/lib/xraykeeper-monitor /etc/xraykeeper-monitor /var/lib/xraykeeper-monitor /run/xraykeeper-monitor*
 systemctl daemon-reload && userdel xraykeeper-monitor
 ```

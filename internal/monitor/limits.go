@@ -17,6 +17,7 @@ const (
 	Megabyte Unit = "MB"
 	Days     Unit = "days"
 	Duration Unit = "time"
+	Times    Unit = "times"
 )
 
 // Limit is one threshold or time of the monitor. docs/monitoring.md has the source of each default.
@@ -54,9 +55,20 @@ var AllLimits = []Limit{
 	{"certificate-for", Duration, "30m", ""},
 	{"traffic", Percent, strconv.Itoa(model.AllowanceWarnPercent), "of the monthly allowance is a warning"},
 	{"traffic-critical", Percent, "100", "of the monthly allowance is critical"},
+	{"cpu", Percent, "90", "a processor that is busier is a warning"},
+	{"cpu-for", Duration, "15m", ""},
+	{"haproxy-for", Duration, "3m", "HAProxy does not answer"},
+	{"web-for", Duration, "3m", "the web page does not answer"},
+	{"delivery-for", Duration, "3m", "the delivery of subscriptions does not answer"},
+	{"change-errors", Times, "2", "the agent fails to change users in Xray, within 15 minutes"},
+	{"names-for", Duration, "10m", "names cannot be resolved; asked together with the target"},
+	{"restart-due", Days, "7", "an update waits for a restart of the server"},
+	{"updates", Days, "3", "security updates do not work"},
+	{"updates-for", Duration, "12h", ""},
 	{"target-every", Duration, "5m", "time between two tries of the REALITY target"},
 	{"target-for", Duration, "10m", "the REALITY target does not answer"},
-	{"backends-for", Duration, "2m", "an entry server can use none of its servers"},
+	{"backends-for", Duration, "5m", "an entry server cannot use one of its servers"},
+	{"backends-critical-for", Duration, "2m", "it can use none of them"},
 	{"clock", Duration, "5m", "how far the clock may be off"},
 	{"clock-for", Duration, "15m", ""},
 	{"facts", Duration, "5m", "age of the facts that the timer writes"},
@@ -103,13 +115,13 @@ func CheckLimit(name, value string) error {
 			case err != nil || d < 0 || d > 24*time.Hour:
 				return fmt.Errorf("%s is a time up to 24h, for example %s", name, limit.Default)
 			case name == "answer" && (d < time.Second || d > 6*time.Second):
-				// The timer asks up to four times and has 30 seconds.
+				// The timer asks a few times and has collectTime.
 				return fmt.Errorf("%s is a time from 1s to 6s", name)
 			}
 			return nil
 		}
 		n, err := strconv.Atoi(value)
-		most := map[Unit]int{Percent: 100, Megabyte: 1 << 20, Days: 365}[limit.Unit]
+		most := map[Unit]int{Percent: 100, Megabyte: 1 << 20, Days: 365, Times: 1000}[limit.Unit]
 		if err != nil || n < 1 || n > most {
 			return fmt.Errorf("%s is a number from 1 to %d (%s)", name, most, limit.Unit)
 		}
@@ -126,6 +138,10 @@ func CheckLimit(name, value string) error {
 func (l Limits) number(name string) float64 {
 	n, _ := strconv.Atoi(l[name])
 	return float64(n)
+}
+
+func (l Limits) days(name string) time.Duration {
+	return time.Duration(l.number(name)) * 24 * time.Hour
 }
 
 // Time returns the value of a limit that is a time.

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -36,9 +37,21 @@ type Collector struct {
 	Now          func() time.Time
 }
 
-// Collect reads the facts. What cannot be read is missing in them.
-func (c Collector) Collect(ctx context.Context) Facts {
-	facts := Facts{At: c.Now().UTC()}
+// collectTime ends a round before systemd does (TimeoutStartSec of the unit), so the facts are written
+// also when nothing answers. What was not asked in time is not known.
+const collectTime = 25 * time.Second
+
+// Collect reads the facts. What cannot be read is missing in them. previous are the facts of the round before.
+func (c Collector) Collect(ctx context.Context, previous Facts) Facts {
+	ctx, cancel := context.WithTimeout(ctx, collectTime)
+	defer cancel()
+	facts := c.collect(ctx)
+	facts.Hangs = hangs(previous, facts)
+	return facts
+}
+
+func (c Collector) collect(ctx context.Context) Facts {
+	facts := Facts{At: c.Now().UTC(), Answers: map[string]bool{}}
 	facts.Connections = c.connections()
 	if _, err := os.Stat(c.Dir); err != nil {
 		facts.Installed = !errors.Is(err, os.ErrNotExist)
@@ -51,12 +64,16 @@ func (c Collector) Collect(ctx context.Context) Facts {
 	if containers, err := c.containers(ctx); err == nil {
 		facts.DockerWorks, facts.Containers = true, containers
 	}
+	facts.Answers[serviceDocker] = facts.DockerWorks
 	if stopped := slices.ContainsFunc(facts.Containers, func(one Container) bool { return one.Service == "xraykeeper-agent" && one.Problem != "" }); stopped {
 		// Another program could listen on its port meanwhile, and it must not get the token.
 		facts.Agent = &Agent{}
 		return facts
 	}
 	c.agent(ctx, env, &facts)
+	if ctx.Err() == nil {
+		c.services443(ctx, &facts)
+	}
 	return facts
 }
 
@@ -164,7 +181,11 @@ func (c Collector) certificate(env map[string]string) *Certificate {
 	if err != nil {
 		return nil
 	}
-	return &Certificate{NotBefore: leaf.NotBefore.UTC(), NotAfter: leaf.NotAfter.UTC()}
+	out := &Certificate{NotBefore: leaf.NotBefore.UTC(), NotAfter: leaf.NotAfter.UTC()}
+	if len(leaf.DNSNames) > 0 {
+		out.domain = leaf.DNSNames[0]
+	}
+	return out
 }
 
 // services names what the compose file starts. The file is made from our own template.
@@ -202,7 +223,7 @@ func (c Collector) containers(ctx context.Context) ([]Container, error) {
 	if err := getJSON(ctx, client, "http://docker/containers/json?all=1&filters="+url.QueryEscape(filters), "", &list); err != nil {
 		return nil, err
 	}
-	found := map[string]string{}
+	found := map[string]Container{}
 	for _, entry := range list {
 		service := entry.Labels["com.docker.compose.service"]
 		if service == "" || slices.Contains(oldMonitoring, service) {
@@ -222,19 +243,15 @@ func (c Collector) containers(ctx context.Context) ([]Container, error) {
 			}
 			return nil, err
 		}
-		found[service] = containerProblem(details.State.Status, details.RestartCount, c.Now().Sub(details.State.StartedAt))
+		found[service] = Container{Service: service, started: details.State.StartedAt,
+			Problem: containerProblem(details.State.Status, details.RestartCount, c.Now().Sub(details.State.StartedAt))}
 	}
 	for _, service := range c.services() {
 		if _, there := found[service]; !there && !slices.Contains(oldMonitoring, service) {
-			found[service] = "is missing"
+			found[service] = Container{Service: service, Problem: "is missing"}
 		}
 	}
-	containers := make([]Container, 0, len(found))
-	for service, problem := range found {
-		containers = append(containers, Container{Service: service, Problem: problem})
-	}
-	slices.SortFunc(containers, func(a, b Container) int { return strings.Compare(a.Service, b.Service) })
-	return containers, nil
+	return slices.SortedFunc(maps.Values(found), func(a, b Container) int { return strings.Compare(a.Service, b.Service) }), nil
 }
 
 func containerProblem(status string, restarts int, runs time.Duration) string {
@@ -264,10 +281,12 @@ func (c Collector) agent(ctx context.Context, env map[string]string, facts *Fact
 	}
 	facts.Agent = &Agent{}
 	if err := getJSON(ctx, client, base+"/health", "", &health); err != nil || !health.OK {
+		facts.Answers[serviceAgent] = false
 		return
 	}
 	facts.Agent.Answers, facts.Agent.XrayAnswers = true, health.Xray
-	facts.Traffic = traffic(ctx, client, base)
+	facts.Answers[serviceAgent] = true
+	metrics(ctx, client, base, facts)
 
 	var status struct {
 		Supported bool   `json:"supported"`
@@ -276,10 +295,15 @@ func (c Collector) agent(ctx context.Context, env map[string]string, facts *Fact
 			Available *bool `json:"available"`
 		} `json:"backends"`
 	}
-	if !slices.Contains(c.services(), "haproxy") {
+	if !slices.Contains(c.services(), serviceHAProxy) {
 		return
 	}
-	if err := getJSON(ctx, client, base+"/ha/status", env["XRAYKEEPER_AGENT_TOKEN"], &status); err != nil || !status.Supported || status.Code != "" {
+	if err := getJSON(ctx, client, base+"/ha/status", env["XRAYKEEPER_AGENT_TOKEN"], &status); err != nil || !status.Supported {
+		return
+	}
+	// The agent reads the page of HAProxy, so this is the answer of HAProxy.
+	facts.Answers[serviceHAProxy] = status.Code != "HA_METRICS_UNAVAILABLE"
+	if status.Code != "" {
 		return
 	}
 	facts.Backends = &Backends{All: len(status.Backends)}
@@ -290,32 +314,44 @@ func (c Collector) agent(ctx context.Context, env map[string]string, facts *Fact
 	}
 }
 
-// traffic reads two numbers of the metrics. The others name people, so they are passed over line by line.
-func traffic(ctx context.Context, client *http.Client, base string) *Traffic {
+// metrics reads a few numbers. The others name people, so they are passed over line by line.
+func metrics(ctx context.Context, client *http.Client, base string, facts *Facts) {
 	response, err := get(ctx, client, base+"/metrics", "")
 	if err != nil {
-		return nil
+		return
 	}
 	defer response.Body.Close()
-	out, found := Traffic{}, 0
+	const failed = "xraykeeper_agent_runtime_operations_total{"
+	values, errorsSeen := map[string]float64{}, 0.0
 	scanner := bufio.NewScanner(io.LimitReader(response.Body, 64<<20))
 	for scanner.Scan() {
 		name, value, _ := strings.Cut(scanner.Text(), " ")
-		number, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
-		if err != nil {
+		ours := strings.HasPrefix(name, "xraykeeper_agent_") && !strings.Contains(name, "{")
+		if !ours && (!strings.HasPrefix(name, failed) || !strings.Contains(name, `result="error"`)) {
 			continue
 		}
-		switch name {
-		case "xraykeeper_agent_traffic_allowance_bytes":
-			out.AllowanceBytes, found = number, found+1
-		case "xraykeeper_agent_traffic_allowance_used_bytes":
-			out.UsedBytes, found = number, found+1
+		number, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
+		switch {
+		case err != nil:
+		case ours:
+			values[strings.TrimPrefix(name, "xraykeeper_agent_")] = number
+		default:
+			errorsSeen += number
 		}
 	}
-	if scanner.Err() != nil || found != 2 {
-		return nil
+	if scanner.Err() != nil {
+		return
 	}
-	return &out
+	facts.Agent.ChangeErrors = &errorsSeen
+	all := func(names ...string) bool {
+		return !slices.ContainsFunc(names, func(name string) bool { _, there := values[name]; return !there })
+	}
+	if all("traffic_allowance_bytes", "traffic_allowance_used_bytes") {
+		facts.Traffic = &Traffic{AllowanceBytes: values["traffic_allowance_bytes"], UsedBytes: values["traffic_allowance_used_bytes"]}
+	}
+	if all("quota_blocked_users", "users_expiring_2d") {
+		facts.People = &People{Blocked: int(values["quota_blocked_users"]), Ending: int(values["users_expiring_2d"])}
+	}
 }
 
 type statusError int

@@ -31,7 +31,12 @@ const (
 	monitorService = "xraykeeper-monitor.service"
 	factsService   = "xraykeeper-monitor-facts.service"
 	factsTimer     = "xraykeeper-monitor-facts.timer"
+	repairService  = "xraykeeper-monitor-repair.service"
+	repairPath     = "xraykeeper-monitor-repair.path"
 )
+
+// repairUnits are on a server only while it repairs itself.
+var repairUnits = []string{repairService, repairPath}
 
 // monitorInstallTimeout is for the script after the upload: it starts two units and waits for the first round.
 const monitorInstallTimeout = 90 * time.Second
@@ -89,6 +94,34 @@ AccuracySec=5s
 [Install]
 WantedBy=timers.target
 `,
+	// The timer asks for a repair with a file that only root can write. The unit reaches Docker, so it is root in
+	// effect; it has no network and no way to the files of XrayKeeper.
+	repairPath: `[Unit]
+Description=Wait for a service of XrayKeeper that hangs
+
+[Path]
+PathExists=` + monitor.RequestFile + `
+
+[Install]
+WantedBy=multi-user.target
+`,
+	repairService: `[Unit]
+Description=Restart a service of XrayKeeper that hangs
+
+[Service]
+Type=oneshot
+ExecStart=` + monitorProgram + ` repair
+TimeoutStartSec=3min
+Group=` + monitorUser + `
+StateDirectory=` + filepath.Base(monitor.LogsDir) + `
+StateDirectoryMode=0700
+ReadWritePaths=` + monitor.FactsDir + ` /run/lock
+InaccessiblePaths=-` + RemoteDir + ` -` + RemoteBackupDir + `
+CapabilityBoundingSet=
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+MemoryMax=64M
+` + monitorSandbox,
 	monitorService: `[Unit]
 Description=XrayKeeper monitor
 After=network.target
@@ -107,12 +140,13 @@ RuntimeDirectoryPreserve=yes
 InaccessiblePaths=-` + RemoteDir + ` -` + RemoteBackupDir + ` -/run/docker.sock -/run/containerd
 CapabilityBoundingSet=
 RestrictAddressFamilies=AF_INET AF_INET6
-# It only calls out. On a port of its own it could play the agent for the timer.
-SocketBindDeny=1-65535
 MemoryMax=32M
 Environment=GOMEMLIMIT=24MiB
 TasksMax=32
-` + monitorSandbox + `
+` + monitorSandbox + `# It only calls out. On a port of its own it could play the agent for the timer. SocketBindDeny is not enough:
+# systemd of Debian 12 and Ubuntu 24.04 is built without BPF and ignores it.
+SystemCallFilter=~listen
+
 [Install]
 WantedBy=multi-user.target
 `,
@@ -128,8 +162,9 @@ type MonitorPackage struct {
 // Remove deletes the archive from this computer.
 func (p MonitorPackage) Remove() { _ = os.Remove(p.Archive) }
 
-// PackMonitor makes the archive from the program for the server and its configuration.
-func PackMonitor(program string, config monitor.Config) (MonitorPackage, error) {
+// PackMonitor makes the archive from the program for the server, its configuration and the token of the bot.
+// Without a token the server only looks.
+func PackMonitor(program string, config monitor.Config, token string) (MonitorPackage, error) {
 	// A limit of a newer version would stop the program after it replaced the one that works.
 	if _, err := monitor.NewLimits(config.Set); err != nil {
 		return MonitorPackage{}, err
@@ -148,8 +183,13 @@ func PackMonitor(program string, config monitor.Config) (MonitorPackage, error) 
 		return MonitorPackage{}, err
 	}
 	files := map[string]string{"xraykeeper-monitor": string(binary), "config.json": string(settings)}
+	if token != "" {
+		files["token"] = token + "\n"
+	}
 	for name, text := range monitorUnits {
-		files[name] = text
+		if !config.NoRepair || !slices.Contains(repairUnits, name) {
+			files[name] = text
+		}
 	}
 	mark := monitorFingerprint(files)
 	files["installed"] = mark + "\n"
@@ -191,10 +231,25 @@ install -d -m 0750 -o root -g ` + monitorUser + ` ` + monitor.ConfigDir + `
 rm -f ` + monitorMark + `
 mv -f ` + monitorProgram + `.new ` + monitorProgram + `
 install -m 0640 -o root -g ` + monitorUser + ` "$tmp/config.json" ` + monitor.ConfigFile + `
+if [ -e "$tmp/token" ]; then
+  install -m 0640 -o root -g ` + monitorUser + ` "$tmp/token" ` + monitor.TokenFile + `
+else
+  rm -f ` + monitor.TokenFile + `
+fi
 for unit in ` + factsService + ` ` + factsTimer + ` ` + monitorService + `; do
   install -m 0644 -o root -g root "$tmp/$unit" ` + unitDir + `/$unit
 done
+if [ -e "$tmp/` + repairPath + `" ]; then
+  install -m 0644 -o root -g root "$tmp/` + repairService + `" "$tmp/` + repairPath + `" ` + unitDir + `
+else
+  systemctl disable --now --quiet ` + repairPath + ` 2>/dev/null || true
+  rm -f ` + unitDir + `/` + repairPath + ` ` + unitDir + `/` + repairService + ` ` + monitor.RequestFile + `
+fi
 systemctl daemon-reload
+if [ -e "$tmp/` + repairPath + `" ]; then
+  systemctl enable --quiet ` + repairPath + `
+  systemctl restart ` + repairPath + `
+fi
 systemctl start ` + factsService + `
 systemctl enable --quiet ` + factsTimer + ` ` + monitorService + `
 systemctl restart ` + factsTimer + `
@@ -225,18 +280,21 @@ func InstallMonitor(ctx context.Context, runner Runner, cfg ssh.Config, pkg Moni
 	return nil
 }
 
+// monitorUnitNames lists all units in the order in which they stop: first what starts others.
+const monitorUnitNames = factsTimer + " " + factsService + " " + repairPath + " " + repairService + " " + monitorService
+
 // removeMonitorScript runs as root and leaves nothing of the monitor. It can run again.
 const removeMonitorScript = `PATH="$PATH:/usr/sbin:/sbin"; export PATH
 if [ -d /run/systemd/system ]; then
-  for unit in ` + factsTimer + ` ` + factsService + ` ` + monitorService + `; do
+  for unit in ` + monitorUnitNames + `; do
     if [ -e ` + unitDir + `/$unit ]; then systemctl disable --quiet $unit || true; fi
     systemctl stop $unit 2>/dev/null || true
   done
 fi
-rm -f ` + unitDir + `/` + factsTimer + ` ` + unitDir + `/` + factsService + ` ` + unitDir + `/` + monitorService + `
+for unit in ` + monitorUnitNames + `; do rm -f ` + unitDir + `/$unit; done
 if [ -d /run/systemd/system ]; then
   systemctl daemon-reload || true
-  systemctl reset-failed ` + factsTimer + ` ` + factsService + ` ` + monitorService + ` 2>/dev/null || true
+  systemctl reset-failed ` + monitorUnitNames + ` 2>/dev/null || true
 fi
 rm -rf ` + monitorDir + ` ` + monitor.ConfigDir + ` ` + monitor.FactsDir + ` ` + monitor.StateCopyDir + ` ` + monitor.StateDir + `
 if getent passwd ` + monitorUser + ` >/dev/null; then userdel ` + monitorUser + `; fi
@@ -258,7 +316,7 @@ func RemoveMonitor(ctx context.Context, runner Runner, cfg ssh.Config) error {
 // LookAtMonitorCommand prints what is on the server; see ParseMonitorLook. It changes nothing. The state is a
 // file of the service, so it is read with the rights of the service and cannot add lines to the answer.
 func LookAtMonitorCommand() string {
-	script := `if [ -d /run/systemd/system ]; then echo SYSTEMD=1; echo "SERVICE=$(systemctl is-active ` + monitorService + `)"; echo "TIMER=$(systemctl is-active ` + factsTimer + `)"; fi
+	script := `if [ -d /run/systemd/system ]; then echo SYSTEMD=1; echo "SERVICE=$(systemctl is-active ` + monitorService + `)"; echo "TIMER=$(systemctl is-active ` + factsTimer + `)"; echo "REPAIR=$(systemctl is-active ` + repairPath + `)"; fi
 if [ -d ` + RemoteDir + ` ]; then echo DEPLOYED=1; fi
 echo "INSTALLED=$(cat ` + monitorMark + ` 2>/dev/null)"
 echo "OLD=$(docker ps -a --format "{{.Names}}" 2>/dev/null | grep -Ex "` + monitorServices + `" | tr "\n" " ")"
@@ -269,11 +327,25 @@ echo END=1`
 	return "sudo -n sh -c " + shellQuote(script)
 }
 
+// TestMonitorCommand sends a message from the server with the rights of the service.
+const TestMonitorCommand = "sudo -n runuser -u " + monitorUser + " -- " + monitorProgram + " test"
+
+// MuteMonitorCommand keeps the messages back for a time by the clock of the server; 0 ends the silence.
+func MuteMonitorCommand(long time.Duration) string {
+	file := monitor.MuteFile
+	script := "rm -f " + file
+	if long > 0 {
+		script = fmt.Sprintf("umask 022; date -d '+%d seconds' +%%s > %s.new && mv -f %s.new %s", int(long.Seconds()), file, file, file)
+	}
+	return "sudo -n sh -c " + shellQuote("test -d "+monitor.ConfigDir+" && { "+script+"; }")
+}
+
 // MonitorLook is the monitor of a server as LookAtMonitorCommand found it.
 type MonitorLook struct {
 	Systemd  bool
 	Deployed bool // XrayKeeper is on the server
 	Runs     bool // the service and its timer
+	Repairs  bool // it restarts a service that hangs
 	Mark     string
 	// OldStack are the containers of `server monitor up`.
 	OldStack []string
@@ -297,6 +369,7 @@ func ParseMonitorLook(output string) (MonitorLook, error) {
 		return MonitorLook{}, errors.New("the server did not say how its monitoring is")
 	}
 	look := MonitorLook{Systemd: values["SYSTEMD"] == "1", Deployed: values["DEPLOYED"] == "1", Mark: values["INSTALLED"],
+		Repairs:  values["REPAIR"] == "active",
 		Runs:     values["SERVICE"] == "active" && values["TIMER"] == "active",
 		OldStack: strings.Fields(values["OLD"]), Now: time.Unix(seconds, 0).UTC()}
 	var state monitor.State

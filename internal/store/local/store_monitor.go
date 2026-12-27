@@ -17,6 +17,22 @@ type MonitorSettings struct {
 	On bool `json:"on,omitempty"`
 	// Limits are the thresholds and times that differ from the defaults.
 	Limits map[string]string `json:"limits,omitempty"`
+	// NoRepair leaves a service that hangs as it is.
+	NoRepair bool `json:"no_repair,omitempty"`
+	// Bot sends the messages. In a row of a server it is the bot of only this server.
+	Bot *MonitorBot `json:"bot,omitempty"`
+	// Heartbeat is the address that gets the signs of life of the server.
+	Heartbeat string `json:"heartbeat,omitempty"`
+}
+
+// AllServers is the row with the bot for all servers.
+const AllServers int64 = 0
+
+// MonitorBot is a Telegram bot and the chat that it writes to.
+type MonitorBot struct {
+	Token  string `json:"token"`
+	ChatID string `json:"chat_id"`
+	Name   string `json:"name"`
 }
 
 // MonitorSettings reads the row of a server. A server without one has no monitoring.

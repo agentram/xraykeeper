@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"xraykeeper/internal/monitor"
+	"xraykeeper/internal/ssh"
 )
 
 func TestPackMonitor(t *testing.T) {
@@ -21,14 +22,14 @@ func TestPackMonitor(t *testing.T) {
 	}
 	pack := func(config monitor.Config) MonitorPackage {
 		t.Helper()
-		pkg, err := PackMonitor(program, config)
+		pkg, err := PackMonitor(program, config, "")
 		if err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(pkg.Remove)
 		return pkg
 	}
-	if _, err := PackMonitor(program, monitor.Config{Set: map[string]string{"from-a-newer-version": "1"}}); err == nil {
+	if _, err := PackMonitor(program, monitor.Config{Set: map[string]string{"from-a-newer-version": "1"}}, ""); err == nil {
 		t.Fatal("a limit that the program does not know was packed")
 	}
 	first, same := pack(monitor.Config{Label: "main"}), pack(monitor.Config{Label: "main"})
@@ -39,7 +40,32 @@ func TestPackMonitor(t *testing.T) {
 	if info, err := os.Stat(first.Archive); err != nil || info.Mode().Perm() != 0o600 {
 		t.Fatalf("archive %v, %v", info, err)
 	}
-	file, err := os.Open(other.Archive)
+	if raw := unpack(t, pack(monitor.Config{NoRepair: true}).Archive); raw[repairPath] != "" || raw[repairService] != "" {
+		t.Fatal("the units of the repair came along although it is off")
+	}
+	with, err := PackMonitor(program, monitor.Config{Label: "main", ChatID: "42"}, "token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(with.Remove)
+	if unpack(t, with.Archive)["token"] != "token\n" || unpack(t, first.Archive)["token"] != "" {
+		t.Fatal("the token of the bot is missing, or it is there without a bot")
+	}
+	files := unpack(t, other.Archive)
+	// Everything that the installation script takes out of the archive.
+	for _, name := range []string{"xraykeeper-monitor", "config.json", "installed", factsService, factsTimer, monitorService, repairService, repairPath} {
+		if files[name] == "" {
+			t.Errorf("%s is missing", name)
+		}
+	}
+	if files["config.json"] != `{"label":"main","set":{"disk":"20"}}` || files["installed"] != other.Mark+"\n" {
+		t.Fatalf("%q %q", files["config.json"], files["installed"])
+	}
+}
+
+func unpack(t *testing.T, archive string) map[string]string {
+	t.Helper()
+	file, err := os.Open(archive)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,28 +86,28 @@ func TestPackMonitor(t *testing.T) {
 		raw, _ := io.ReadAll(r)
 		files[filepath.Base(header.Name)] = string(raw)
 	}
-	// Everything that the installation script takes out of the archive.
-	for _, name := range []string{"xraykeeper-monitor", "config.json", "installed", factsService, factsTimer, monitorService} {
-		if files[name] == "" {
-			t.Errorf("%s is missing", name)
-		}
-	}
-	if files["config.json"] != `{"label":"main","set":{"disk":"20"}}` || files["installed"] != other.Mark+"\n" {
-		t.Fatalf("%q %q", files["config.json"], files["installed"])
-	}
+	return files
 }
 
 // The service has no rights, and the timer reads only this computer.
 func TestMonitorUnitsStayClosed(t *testing.T) {
 	for unit, lines := range map[string][]string{
-		monitorService: {"User=xraykeeper-monitor", "CapabilityBoundingSet=\n", "NoNewPrivileges=yes", "ProtectSystem=strict", "-/opt/xraykeeper ", "-/run/docker.sock", "SocketBindDeny=1-65535"},
+		monitorService: {"User=xraykeeper-monitor", "CapabilityBoundingSet=\n", "NoNewPrivileges=yes", "ProtectSystem=strict", "-/opt/xraykeeper ", "-/run/docker.sock", "SystemCallFilter=~listen\n"},
 		factsService:   {"IPAddressDeny=any", "IPAddressAllow=localhost", "ProtectSystem=strict", "TimeoutStartSec=30"},
+		repairService:  {"CapabilityBoundingSet=\n", "PrivateNetwork=yes", "RestrictAddressFamilies=AF_UNIX\n", "-/opt/xraykeeper ", "ProtectSystem=strict", "ReadWritePaths=/run/xraykeeper-monitor /run/lock\n"},
 	} {
 		for _, line := range lines {
 			if !strings.Contains(monitorUnits[unit], line) {
 				t.Errorf("%s has no %q", unit, line)
 			}
 		}
+	}
+}
+
+// A repair must stand back while a command changes the server.
+func TestRepairKnowsTheLockOfTheCommands(t *testing.T) {
+	if monitor.LockFile != ssh.LockFile {
+		t.Fatalf("%s is not %s", monitor.LockFile, ssh.LockFile)
 	}
 }
 

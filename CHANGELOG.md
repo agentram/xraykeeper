@@ -14,6 +14,17 @@ Monitoring without Prometheus:
 - `monitor status` shows the open problems of one server or all, also as JSON, and `doctor` warns about them (#208).
 - A problem has to last before it counts, and one cause gives one problem. `--set` changes every limit (#208).
 - `setup` turns the monitoring on for a new server. On a present server nothing changes until `monitor on` (#208).
+- The server restarts Xray, the agent, HAProxy, the web page or the delivery of subscriptions when it runs but does not
+  answer for 3 minutes, and starts Docker when it failed. At most 3 times in 6 hours, never during a deploy or a return to
+  a backup, and never what a person stopped. The server never restarts itself. `monitor on --no-repair` turns it off (#214).
+- It also reports a busy processor, names that cannot be resolved, one of several servers behind an entry that is down, an
+  agent that cannot change users in Xray, a restart that is due for a week, and security updates that do not work (#214).
+- One Telegram bot sends the problems of all servers. `monitor on` asks for its token, shows a link that connects your
+  chat, and every server sends a test message; `setup` asks the same once. Without a token the servers only look. One
+  message for one cause, one reminder a day, no names or addresses. New: `monitor test`, `monitor mute` for 7 days at most,
+  `monitor token` (#209).
+- `monitor on --heartbeat <address>` sends a sign of life every 5 minutes while Xray answers, so a service outside can
+  tell when a server is off. After a restart the server says how long it was away (#210).
 - A server has either this monitoring or the one with Prometheus and Grafana, not both (#208).
 
 Ansible:

@@ -56,11 +56,11 @@ func secretField(name string) bool {
 // terminalOnly reports commands that are not operations of the Desk. A copy of the workspace needs a
 // password, which must not get into a plan, and an import replaces the workspace under the worker. An
 // adopted server is reviewed before it is saved, and a plan has no place for what the server answered.
-// `monitor on` and `monitor off` lock one server after another themselves, and the first one is where a
-// token of a bot is typed, which must not get into a plan either. `user extend` and `user quota-period` start the operations for several people themselves.
+// The commands of `monitor` but `status` lock one server after another themselves, and the token of a bot that is
+// typed there must not get into a plan either. `user extend` and `user quota-period` start the operations for several people themselves.
 func terminalOnly(cmd *cobra.Command) bool {
 	return cmd.Name() == "machine" || cmd.Name() == "adopt" || cmd.Name() == "setup" || cmd.Name() == "links" || cmd.Name() == "extend" || cmd.Name() == "quota-period" && cmd.Parent().Name() == "user" || cmd.HasParent() && cmd.Parent().Name() == "workspace" ||
-		(actionID(cmd) == "monitor.on" || actionID(cmd) == "monitor.off")
+		cmd.HasParent() && cmd.Parent().Name() == "monitor" && cmd.Parent().Parent() == cmd.Root() && cmd.Name() != "status"
 }
 
 // commandCatalog is also checked against the complete Cobra command tree.

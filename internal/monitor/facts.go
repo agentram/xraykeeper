@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -17,6 +18,9 @@ import (
 const (
 	ConfigDir  = "/etc/xraykeeper-monitor"
 	ConfigFile = ConfigDir + "/config.json"
+	// TokenFile is the token of the bot, and MuteFile the end of a silence in seconds since 1970.
+	TokenFile = ConfigDir + "/token"
+	MuteFile  = ConfigDir + "/mute"
 	// FactsFile is in memory, and only root writes there.
 	FactsDir  = "/run/xraykeeper-monitor"
 	FactsFile = FactsDir + "/facts.json"
@@ -25,6 +29,14 @@ const (
 	StateFile    = StateDir + "/state.json"
 	StateCopyDir = "/run/xraykeeper-monitor-state"
 	StateCopy    = StateCopyDir + "/state.json"
+	// RequestFile asks the unit that repairs for its work, and RepairsFile says what it did. Only root
+	// writes both.
+	RequestFile = FactsDir + "/repair.json"
+	RepairsFile = FactsDir + "/repairs.json"
+	// LogsDir keeps the last log lines of containers from before they were restarted or replaced.
+	LogsDir = "/var/lib/xraykeeper-logs"
+	// LockFile is the lock that every command which changes the server holds; the same as ssh.LockFile.
+	LockFile = "/var/lock/xraykeeper-control.lock"
 )
 
 // Every is the time between two rounds of the timer and of the service. It is a guess: the shortest
@@ -47,20 +59,56 @@ type Facts struct {
 	Backends    *Backends    `json:"backends,omitempty"`
 	Connections *Connections `json:"connections,omitempty"`
 	Certificate *Certificate `json:"certificate,omitempty"`
+	People      *People      `json:"people,omitempty"`
 	// Target is the site that REALITY shows to strangers, as host:port.
 	Target string `json:"target,omitempty"`
+	// Answers says which services answer; one that is missing is not known.
+	Answers map[string]bool `json:"answers,omitempty"`
+	// Hangs are the services that run and do not answer. The next round of the timer goes on from them.
+	Hangs []Hang `json:"hangs,omitempty"`
 }
 
 // Container is one service of XrayKeeper. An empty problem is a container that runs.
 type Container struct {
 	Service string `json:"service"`
 	Problem string `json:"problem,omitempty"`
+
+	started time.Time
 }
 
 // Agent is what xraykeeper-agent says about itself and about Xray.
 type Agent struct {
 	Answers     bool `json:"answers"`
 	XrayAnswers bool `json:"xray_answers"`
+	// ChangeErrors counts what failed when the agent changed users in Xray, since the agent started.
+	ChangeErrors *float64 `json:"change_errors,omitempty"`
+}
+
+// People are numbers for a message, never names.
+type People struct {
+	Blocked int `json:"blocked"` // by their traffic limit
+	Ending  int `json:"ending"`  // their access ends within two days
+}
+
+// String writes the numbers that are not zero.
+func (p *People) String() string {
+	if p == nil {
+		return ""
+	}
+	count := func(n int) string {
+		if n == 1 {
+			return "1 person"
+		}
+		return fmt.Sprintf("%d people", n)
+	}
+	var parts []string
+	if p.Blocked > 0 {
+		parts = append(parts, count(p.Blocked)+" blocked by the traffic limit")
+	}
+	if p.Ending > 0 {
+		parts = append(parts, count(p.Ending)+" with an access that ends within 2 days")
+	}
+	return strings.Join(parts, ", ")
 }
 
 // Traffic is the traffic of all users in the month of the allowance.
@@ -85,6 +133,8 @@ type Connections struct {
 type Certificate struct {
 	NotBefore time.Time `json:"not_before"`
 	NotAfter  time.Time `json:"not_after"`
+
+	domain string
 }
 
 // Config is what `xraykeeper monitor on` tells the server.
@@ -93,6 +143,31 @@ type Config struct {
 	Label string `json:"label"`
 	// Set are the limits that differ from the defaults.
 	Set map[string]string `json:"set,omitempty"`
+	// NoRepair leaves a service that hangs as it is.
+	NoRepair bool `json:"no_repair,omitempty"`
+	// ChatID is the chat for the messages; the token of the bot is in TokenFile.
+	ChatID string `json:"chat_id,omitempty"`
+	// Heartbeat is the address that gets a sign of life while Xray answers.
+	Heartbeat string `json:"heartbeat,omitempty"`
+}
+
+// ReadSender reads who gets the messages. No token means that nobody does.
+func ReadSender(config Config, tokenPath, mutePath string) (Sender, error) {
+	client := OutsideClient()
+	sender := Sender{ChatID: config.ChatID, Label: config.Label, Heartbeat: config.Heartbeat, HTTP: client, MutePath: mutePath}
+	raw, err := os.ReadFile(tokenPath) // #nosec G304 -- a fixed path.
+	if errors.Is(err, os.ErrNotExist) {
+		return sender, nil
+	}
+	if err != nil {
+		return sender, err
+	}
+	token := strings.TrimSpace(string(raw))
+	if err := CheckToken(token); err != nil {
+		return sender, err
+	}
+	sender.Telegram = &Telegram{Token: token, Base: "https://" + TelegramHost, HTTP: client}
+	return sender, nil
 }
 
 // ReadConfig reads the configuration. A missing file gives the defaults.
@@ -142,6 +217,13 @@ func writeJSON(path string, value any, mode os.FileMode) error {
 		_ = os.Remove(tmp.Name())
 	}
 	return err
+}
+
+// ReadFacts reads the facts of the round before.
+func ReadFacts(path string) (Facts, error) {
+	var facts Facts
+	err := readJSON(path, &facts)
+	return facts, err
 }
 
 // WriteFacts publishes the facts for the service.

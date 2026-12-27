@@ -20,6 +20,9 @@ type Problem struct {
 	Started time.Time `json:"started"`
 	// Hidden says that another problem or missing facts hide whether it is still there.
 	Hidden bool `json:"hidden,omitempty"`
+	// Told is when people last got a message about it, and ToldLevel how bad it was then.
+	Told      time.Time `json:"told,omitzero"`
+	ToldLevel Level     `json:"told_level,omitempty"`
 }
 
 // State is what the service remembers, and what `monitor status` and `doctor` read.
@@ -31,6 +34,18 @@ type State struct {
 	// Kills is the counter of the kernel at the last round, and KilledAt when it grew.
 	Kills    *uint64   `json:"kills,omitempty"`
 	KilledAt time.Time `json:"killed_at,omitzero"`
+	// RestartDue is since when the system has waited for a restart. Its file gets newer with every update.
+	RestartDue time.Time `json:"restart_due,omitzero"`
+	// People are the numbers of the last facts.
+	People *People `json:"people,omitempty"`
+	// Repairs are what root did in the last day.
+	Repairs []Repair `json:"repairs,omitempty"`
+	// Outbox are messages that wait, and Messages is how they get out; nil without a bot.
+	Outbox     []Note    `json:"outbox,omitempty"`
+	Messages   *Delivery `json:"messages,omitempty"`
+	PeopleTold time.Time `json:"people_told,omitzero"`
+	// Signs are the signs of life; nil without an address for them.
+	Signs *Signs `json:"signs,omitempty"`
 }
 
 // LoadState returns the newer one of the two copies. A copy that is missing or damaged does not count: at
@@ -65,6 +80,8 @@ const (
 	Started EventKind = "started"
 	Worse   EventKind = "worse"
 	Ended   EventKind = "ended"
+	// RepairDone is something that root did about a problem; see Event.Repair.
+	RepairDone EventKind = "repair"
 )
 
 // Event is a change that a person wants to know about.
@@ -72,6 +89,7 @@ type Event struct {
 	Kind    EventKind
 	Problem Problem
 	At      time.Time
+	Repair  *Repair
 }
 
 // track is what the engine knows about one check between the rounds.
@@ -159,7 +177,7 @@ func (e *Engine) judge(now time.Time, r Result) *Event {
 		problem := Problem{ID: r.ID, Level: reached, Text: r.Text, Next: r.Next, Started: t.first.UTC()}
 		e.State.Problems = append(e.State.Problems, problem)
 		t.good = 0
-		return &Event{Started, problem, now}
+		return &Event{Kind: Started, Problem: problem, At: now}
 	}
 	p := &e.State.Problems[at]
 	p.Hidden = false
@@ -168,7 +186,7 @@ func (e *Engine) judge(now time.Time, r Result) *Event {
 	}
 	if reached > p.Level {
 		p.Level, t.good = reached, 0
-		return &Event{Worse, *p, now}
+		return &Event{Kind: Worse, Problem: *p, At: now}
 	}
 	if r.Level >= p.Level {
 		t.good = 0
@@ -184,7 +202,25 @@ func (e *Engine) judge(now time.Time, r Result) *Event {
 	}
 	ended := *p
 	e.State.Problems = slices.Delete(e.State.Problems, at, at+1)
-	return &Event{Ended, ended, now}
+	return &Event{Kind: Ended, Problem: ended, At: now}
+}
+
+// Repairs takes what root wrote and returns what is new in it.
+func (e *Engine) Repairs(now time.Time, repairs []Repair) []Event {
+	var events []Event
+	for _, repair := range repairs {
+		known := slices.ContainsFunc(e.State.Repairs, func(r Repair) bool {
+			// Being left alone is written again and again; its reason is the news.
+			return r.Service == repair.Service && r.Result == repair.Result &&
+				(r.At.Equal(repair.At) || r.Result == LeftAlone && r.Reason == repair.Reason)
+		})
+		if !known {
+			events = append(events, Event{Kind: RepairDone, At: now, Repair: &repair, Problem: Problem{ID: repair.Service, Level: Critical, Started: repair.At,
+				Text: repair.Text(RepairsLately(repairs, repair.Service, repair.At)), Next: repair.next()}})
+		}
+	}
+	e.State.Repairs = repairs
+	return events
 }
 
 // ForServer returns the command that helps, for the name of a server.

@@ -43,11 +43,16 @@ func monitorFixture(t *testing.T) (*updateFixture, *string) {
 
 func monitorState(t *testing.T, saved time.Time, problems ...monitor.Problem) string {
 	t.Helper()
-	raw, err := json.Marshal(monitor.State{Saved: saved, Problems: problems})
+	return monitorStateOf(t, monitor.State{Saved: saved, Problems: problems})
+}
+
+func monitorStateOf(t *testing.T, state monitor.State) string {
+	t.Helper()
+	raw, err := json.Marshal(state)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return "SYSTEMD=1\nDEPLOYED=1\nSERVICE=active\nTIMER=active\nINSTALLED=older\nOLD=\nSTATE=" + base64.StdEncoding.EncodeToString(raw) + "\n"
+	return "SYSTEMD=1\nDEPLOYED=1\nSERVICE=active\nTIMER=active\nREPAIR=active\nINSTALLED=older\nOLD=\nSTATE=" + base64.StdEncoding.EncodeToString(raw) + "\n"
 }
 
 func TestMonitorOnKeepsItsLimitsAndOffForgetsThem(t *testing.T) {
@@ -106,7 +111,7 @@ func TestMonitorStatusAndDoctor(t *testing.T) {
 	started := time.Now().Add(-time.Hour).UTC()
 	*look = monitorState(t, time.Now(), monitor.Problem{ID: "disk", Level: monitor.Critical, Text: "disk almost full,\x1b[2J 4% free on /", Next: "xraykeeper server free-space <server>", Started: started})
 	out, err := f.run(t, "monitor", "status", "main")
-	want := "main: open problems: 1\n  critical since " + started.Format("2006-01-02 15:04 UTC") + ": disk almost full,[2J 4% free on /\n    Next: xraykeeper server free-space main\n"
+	want := "main: open problems: 1\n  critical since " + started.Format("2006-01-02 15:04 UTC") + ": disk almost full,[2J 4% free on /\n    Next: xraykeeper server free-space main\n  No messages; connect a Telegram bot with `xraykeeper monitor token --all`.\n"
 	if err != nil || out != want {
 		t.Fatalf("%q, %v", out, err)
 	}
@@ -151,6 +156,44 @@ func TestDeployRenewsTheMonitorOnlyWhereItIsOn(t *testing.T) {
 	f.failOnce(t, monitorInstallCommand)
 	if out, err := f.run(t, "deploy", "main"); err != nil || !strings.Contains(out, "the monitoring was not renewed") {
 		t.Fatalf("%s, %v", out, err)
+	}
+}
+
+func TestMonitorKeepsNoRepairAndShowsRepairs(t *testing.T) {
+	f, look := monitorFixture(t)
+	noRepair := func() bool {
+		t.Helper()
+		settings, err := f.app.store.MonitorSettings(t.Context(), f.main.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return settings.NoRepair
+	}
+	for _, step := range []struct {
+		flag string
+		want bool
+	}{{"--no-repair", true}, {"--set=disk=20", true}, {"--repair", false}, {"--set=disk=default", false}} {
+		if _, err := f.run(t, "monitor", "on", "main", step.flag); err != nil || noRepair() != step.want {
+			t.Fatalf("%s: %v, %v", step.flag, noRepair(), err)
+		}
+	}
+	if _, err := f.run(t, "monitor", "on", "main", "--repair", "--no-repair"); err == nil {
+		t.Fatal("both flags at once")
+	}
+
+	now := time.Now().UTC().Truncate(time.Second)
+	raw, err := json.Marshal(monitor.State{Saved: now, People: &monitor.People{Blocked: 1, Ending: 2}, Repairs: []monitor.Repair{{At: now, Service: "xray", Result: monitor.Repaired}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	*look = "SYSTEMD=1\nDEPLOYED=1\nSERVICE=active\nTIMER=active\nREPAIR=inactive\nINSTALLED=older\nOLD=\nSTATE=" + base64.StdEncoding.EncodeToString(raw) + "\n"
+	out, err := f.run(t, "monitor", "status", "main")
+	want := "main: no problems\n  repair at " + now.Format("2006-01-02 15:04 UTC") + ": Xray did not answer, so the server restarted it\n" +
+		"  A service that hangs is not restarted; `xraykeeper monitor on main --repair` changes that.\n" +
+		"  No messages; connect a Telegram bot with `xraykeeper monitor token --all`.\n" +
+		"  1 person blocked by the traffic limit, 2 people with an access that ends within 2 days\n    Next: xraykeeper user list --server main\n"
+	if err != nil || out != want {
+		t.Fatalf("%q, %v", out, err)
 	}
 }
 

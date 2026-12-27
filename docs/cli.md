@@ -654,7 +654,13 @@ The service that finds problems by itself ([guide](monitoring.md#problems-found-
 ```bash
 ./xraykeeper monitor on <server>
 ./xraykeeper monitor on --all --set disk=20
+./xraykeeper monitor on <server> --no-repair     # do not restart a service that hangs; --repair: do it again
+./xraykeeper monitor on <server> --heartbeat https://<address>    # signs of life; none turns them off
+./xraykeeper monitor on --all --token-file <file> --chat-id <number>    # without questions
 ./xraykeeper monitor status
+./xraykeeper monitor test <server>
+./xraykeeper monitor mute <server> --for 2h      # or 3d; --end ends it
+./xraykeeper monitor token --all                 # another Telegram bot; <server>: only for this one
 ./xraykeeper monitor off <server>
 ```
 

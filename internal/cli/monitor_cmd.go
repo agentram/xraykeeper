@@ -41,35 +41,76 @@ func (a *App) monitorCmd() *cobra.Command {
 		Long: `Let servers find problems by themselves.
 
 A small service on the server looks every minute whether Xray answers, the containers run, and the memory,
-the disk, the certificate and the monthly traffic are fine. It needs no container and opens no port.`,
+the disk, the certificate and the monthly traffic are fine. It needs no container and opens no port. With a
+Telegram bot it sends a message when a problem begins and when it is over.`,
 	}
-	cmd.AddCommand(a.monitorOnCmd(), a.monitorOffCmd(), a.monitorStatusCmd())
+	cmd.AddCommand(a.monitorOnCmd(), a.monitorOffCmd(), a.monitorStatusCmd(), a.monitorTestCmd(), a.monitorMuteCmd(), a.monitorTokenCmd())
 	return cmd
 }
 
 func (a *App) monitorOnCmd() *cobra.Command {
-	var all bool
+	var all, repair, noRepair bool
 	var set []string
+	var heartbeat string
+	var bot botOptions
 	cmd := &cobra.Command{
 		Use:   "on <server> [server...]",
 		Short: "Install the monitoring on servers, or change its limits",
 		Long: `Install the monitoring on servers, or change its limits.
 
-Running it again repairs the monitoring and keeps the limits. --set changes a limit, for example --set disk=20
+The first time it asks for the token of a Telegram bot from @BotFather and shows a link that connects your chat;
+without a token the server only looks. The bot is for all servers.
+
+The server also restarts a service of XrayKeeper that runs but does not answer, three times in six hours at
+most. It never restarts itself. --no-repair turns that off, --repair turns it on again.
+
+Running it again repairs the monitoring and keeps its settings. --set changes a limit, for example --set disk=20
 or --set xray-for=5m; --set disk=default takes the change back. The limits are:
 
 ` + limitList(),
-		Example: "  xraykeeper monitor on main\n  xraykeeper monitor on --all --set disk=20",
+		Example: "  xraykeeper monitor on main\n  xraykeeper monitor on --all --set disk=20\n  xraykeeper monitor on main --heartbeat https://hc-ping.com/<id>",
 		Args:    serversOrAll(&all),
-		RunE: func(_ *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, args []string) error {
 			changes, err := parseLimits(set)
 			if err != nil {
 				return usageError{err}
 			}
-			return a.eachMonitored(args, all, func(srv model.Server) error { return a.monitorOn(srv, changes) })
+			if err := bot.check(); err != nil {
+				return err
+			}
+			beat := cmd.Flags().Changed("heartbeat")
+			if heartbeat == "none" {
+				heartbeat = ""
+			} else if beat {
+				if err := monitor.CheckHeartbeat(heartbeat); err != nil {
+					return usageError{err}
+				}
+			}
+			servers, err := a.monitorTargets(args, all)
+			if err != nil {
+				return err
+			}
+			if beat && heartbeat != "" && len(servers) > 1 {
+				return usagef("every server needs an address of its own for the signs of life; turn them on one after another")
+			}
+			plain := len(set) == 0 && !repair && !noRepair && !beat
+			return a.monitorOnServers(servers, bot, plain, func(settings *local.MonitorSettings) {
+				changeLimits(settings, changes)
+				if repair || noRepair {
+					settings.NoRepair = noRepair
+				}
+				if beat {
+					settings.Heartbeat = heartbeat
+				}
+			})
 		},
 	}
 	cmd.Flags().BoolVar(&all, "all", false, "Every server in use")
+	cmd.Flags().BoolVar(&noRepair, "no-repair", false, "Only report a service that hangs, do not restart it")
+	cmd.Flags().BoolVar(&repair, "repair", false, "Restart a service that hangs (the default), after --no-repair")
+	cmd.MarkFlagsMutuallyExclusive("repair", "no-repair")
+	cmd.Flags().StringVar(&heartbeat, "heartbeat", "", "Address (https) that gets a sign of life every 5 minutes while Xray answers; none turns it off")
+	bot.register(cmd)
 	cmd.Flags().StringArrayVar(&set, "set", nil, "Change a limit: <limit>=<value>; can be repeated")
 	return cmd
 }
@@ -79,9 +120,13 @@ func (a *App) monitorOffCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "off <server> [server...]",
 		Short: "Remove the monitoring from servers",
+		Long:  "Remove the monitoring from servers. With --all this computer also forgets the token of the Telegram bot.",
 		Args:  serversOrAll(&all),
 		RunE: func(_ *cobra.Command, args []string) error {
-			return a.eachMonitored(args, all, a.monitorOff)
+			if err := a.eachMonitored(args, all, a.monitorOff); err != nil || !all || a.dryRun {
+				return err
+			}
+			return a.forgetBot()
 		},
 	}
 	cmd.Flags().BoolVar(&all, "all", false, "Every server in use")
@@ -201,6 +246,10 @@ func (a *App) eachMonitored(names []string, all bool, change func(model.Server) 
 	if err != nil {
 		return err
 	}
+	return a.eachServer(servers, change)
+}
+
+func (a *App) eachServer(servers []model.Server, change func(model.Server) error) error {
 	var failed []error
 	for _, srv := range servers {
 		if err := change(srv); err != nil {
@@ -213,19 +262,15 @@ func (a *App) eachMonitored(names []string, all bool, change func(model.Server) 
 	if len(failed) == 0 {
 		return nil
 	}
-	err = &detailedError{code: errtext.Code(failed[0]), detail: errors.Join(failed...)}
+	err := &detailedError{code: errtext.Code(failed[0]), detail: errors.Join(failed...)}
 	if len(failed) < len(servers) {
 		return partialError{err}
 	}
 	return err
 }
 
-func (a *App) monitorOn(srv model.Server, changes map[string]string) error {
-	settings, err := a.store.MonitorSettings(a.ctx, srv.ID)
-	if err != nil {
-		return err
-	}
-	settings.On = true
+// changeLimits puts the values of --set into the settings.
+func changeLimits(settings *local.MonitorSettings, changes map[string]string) {
 	settings.Limits = maps.Clone(settings.Limits)
 	for name, value := range changes {
 		if value == "" {
@@ -237,6 +282,135 @@ func (a *App) monitorOn(srv model.Server, changes map[string]string) error {
 		}
 		settings.Limits[name] = value
 	}
+}
+
+// monitorOnServers asks for the bot when there is none, and installs the monitoring. Without a way to Telegram the
+// servers still look and repair, and the command fails.
+func (a *App) monitorOnServers(servers []model.Server, options botOptions, plain bool, change func(*local.MonitorSettings)) error {
+	shared, err := a.store.MonitorSettings(a.ctx, local.AllServers)
+	if err != nil {
+		return err
+	}
+	if options.tokenFile != "" && shared.Bot != nil {
+		return usagef("there is a bot already; `xraykeeper monitor token --all` changes it, and `xraykeeper monitor token <server>` gives one server its own")
+	}
+	if options.tokenFile == "" && options.chat != "" {
+		return usagef("--chat-id needs --token-file")
+	}
+	wanted, first := options.tokenFile != "", map[int64]bool{}
+	for _, srv := range servers {
+		settings, err := a.store.MonitorSettings(a.ctx, srv.ID)
+		if err != nil {
+			return err
+		}
+		first[srv.ID] = !settings.On
+		wanted = wanted || shared.Bot == nil && settings.Bot == nil && (first[srv.ID] || plain) && canAsk()
+	}
+	connected, noMessages := false, error(nil)
+	if wanted && !a.dryRun {
+		// A server that cannot have the monitoring must not cost the operator the questions first.
+		var able []model.Server
+		for _, srv := range servers {
+			if look, err := a.lookAtMonitor(srv); err == nil && monitorRefuses(srv, look) == nil {
+				able = append(able, srv)
+			}
+		}
+		if len(able) > 0 {
+			bot, err := a.connectBot(able, options, "A Telegram bot can write to you when something breaks and when it is over. Make one with @BotFather.\nToken of the bot (not shown; Enter: no messages): ")
+			switch {
+			case errtext.Code(err) == codeMonitorNoTelegram, errtext.Code(err) == codeMonitorNoChat:
+				noMessages = err
+			case err != nil:
+				return err
+			case bot != nil:
+				if err := a.saveSharedBot(bot); err != nil {
+					return err
+				}
+				connected = true
+			}
+			if connected && len(servers) == 1 && options.tokenFile == "" {
+				if address := a.askHeartbeat(); address != "" {
+					given := change
+					change = func(settings *local.MonitorSettings) { given(settings); settings.Heartbeat = address }
+				}
+			}
+		}
+	}
+	err = a.eachServer(servers, func(srv model.Server) error {
+		if err := a.monitorOn(srv, change); err != nil || a.dryRun || !first[srv.ID] && !connected {
+			return err
+		}
+		if a.needMonitor(srv, true) != nil {
+			return nil // no bot
+		}
+		if err := a.testMonitor(srv); err != nil {
+			return partialError{err}
+		}
+		return nil
+	})
+	if err == nil && noMessages != nil {
+		return partialError{&detailedError{code: errtext.Code(noMessages), detail: fmt.Errorf("the monitoring is on, but without messages: %w; try `xraykeeper monitor token --all` later", noMessages)}}
+	}
+	return err
+}
+
+// askHeartbeat asks once for the address of the signs of life.
+func (a *App) askHeartbeat() string {
+	for {
+		address := ask(a.output(), "A server that is off cannot write. A service like healthchecks.io can: it misses the signs of life. It learns the\naddress of the server and when it works.\nAddress for the signs of life (Enter: none): ")
+		if address == "" {
+			return ""
+		}
+		err := monitor.CheckHeartbeat(address)
+		if err == nil {
+			return address
+		}
+		fmt.Fprintln(a.output(), err)
+	}
+}
+
+// forgetBot deletes the token here when no server uses it any more.
+func (a *App) forgetBot() error {
+	servers, err := a.store.ListServers(a.ctx)
+	if err != nil {
+		return err
+	}
+	for _, srv := range servers {
+		if settings, err := a.store.MonitorSettings(a.ctx, srv.ID); err != nil || settings.On {
+			return err
+		}
+	}
+	shared, err := a.store.MonitorSettings(a.ctx, local.AllServers)
+	if err != nil || shared.Bot == nil {
+		return err
+	}
+	if err := a.saveSharedBot(nil); err != nil {
+		return err
+	}
+	fmt.Fprintf(a.output(), "This computer forgot the token of @%s. You can delete the bot with @BotFather.\n", shared.Bot.Name)
+	return nil
+}
+
+// monitorRefuses says why a server cannot have the monitoring.
+func monitorRefuses(srv model.Server, look deploy.MonitorLook) error {
+	switch {
+	case !look.Systemd:
+		return &detailedError{code: codeMonitorNoSystemd, detail: fmt.Errorf("%s does not use systemd, which the monitoring needs", srv.Name)}
+	case !look.Deployed:
+		return &detailedError{code: codeMonitorNotDeployed, detail: fmt.Errorf("XrayKeeper is not installed on %s; run `xraykeeper server init %s` first", srv.Name, srv.Name)}
+	case len(look.OldStack) > 0:
+		return &detailedError{code: codeMonitorOldStack, detail: fmt.Errorf("%s still has the monitoring with Prometheus and Grafana, and both together are too much for a small server; run `xraykeeper server monitor down %s` first", srv.Name, srv.Name)}
+	}
+	return nil
+}
+
+func (a *App) monitorOn(srv model.Server, change func(*local.MonitorSettings)) error {
+	settings, err := a.store.MonitorSettings(a.ctx, srv.ID)
+	if err != nil {
+		return err
+	}
+	settings.On = true
+	change(&settings)
 	if _, err := monitor.NewLimits(settings.Limits); err != nil {
 		return usageError{err}
 	}
@@ -254,13 +428,8 @@ func (a *App) monitorOn(srv model.Server, changes map[string]string) error {
 	if err != nil {
 		return err
 	}
-	switch {
-	case !look.Systemd:
-		return &detailedError{code: codeMonitorNoSystemd, detail: fmt.Errorf("%s does not use systemd, which the monitoring needs", srv.Name)}
-	case !look.Deployed:
-		return &detailedError{code: codeMonitorNotDeployed, detail: fmt.Errorf("XrayKeeper is not installed on %s; run `xraykeeper server init %s` first", srv.Name, srv.Name)}
-	case len(look.OldStack) > 0:
-		return &detailedError{code: codeMonitorOldStack, detail: fmt.Errorf("%s still has the monitoring with Prometheus and Grafana, and both together are too much for a small server; run `xraykeeper server monitor down %s` first", srv.Name, srv.Name)}
+	if err := monitorRefuses(srv, look); err != nil {
+		return err
 	}
 	if err := a.installMonitor(srv, settings, look); err != nil {
 		return err
@@ -308,12 +477,20 @@ func (a *App) installMonitor(srv model.Server, settings local.MonitorSettings, l
 	if err != nil {
 		return err
 	}
-	pkg, err := deploy.PackMonitor(program, monitor.Config{Label: monitorLabel(srv), Set: settings.Limits})
+	config, token := monitor.Config{Label: monitorLabel(srv), Set: settings.Limits, NoRepair: settings.NoRepair, Heartbeat: settings.Heartbeat}, ""
+	bot, err := a.monitorBot(settings)
+	if err != nil {
+		return err
+	}
+	if bot != nil {
+		config.ChatID, token = bot.ChatID, bot.Token
+	}
+	pkg, err := deploy.PackMonitor(program, config, token)
 	if err != nil {
 		return err
 	}
 	defer pkg.Remove()
-	if look.Runs && look.Mark == pkg.Mark {
+	if look.Runs && look.Repairs != settings.NoRepair && look.Mark == pkg.Mark {
 		return nil
 	}
 	return deploy.InstallMonitor(a.ctx, a.newRunner("monitor.on"), sshFromServer(srv), pkg)
@@ -363,7 +540,40 @@ type monitorStatus struct {
 	LastSeen *time.Time        `json:"last_seen,omitempty"`
 	Limits   map[string]string `json:"changed_limits,omitempty"`
 	Problems []monitorProblem  `json:"problems"`
-	Error    string            `json:"error,omitempty"`
+	// Repairs says whether the server restarts a service that hangs, and Repaired what it did in the last day.
+	Repairs  bool            `json:"repairs"`
+	Repaired []monitorRepair `json:"repaired,omitempty"`
+	// People are numbers: blocked by the traffic limit, and with an access that ends within two days.
+	People   *monitor.People `json:"people,omitempty"`
+	Messages monitorMessages `json:"messages"`
+	Signs    *monitorSigns   `json:"heartbeat,omitempty"`
+	Error    string          `json:"error,omitempty"`
+}
+
+// monitorMessages is how the messages of a server get out.
+type monitorMessages struct {
+	// State is off, works, failing or muted.
+	State string `json:"state"`
+	// Bot is the name of the bot, and OwnBot says that only this server uses it.
+	Bot          string     `json:"bot,omitempty"`
+	OwnBot       bool       `json:"own_bot,omitempty"`
+	LastSent     *time.Time `json:"last_sent,omitempty"`
+	FailingSince *time.Time `json:"failing_since,omitempty"`
+	Reason       string     `json:"reason,omitempty"`
+	MutedUntil   *time.Time `json:"muted_until,omitempty"`
+}
+
+// monitorSigns are the signs of life, without their address.
+type monitorSigns struct {
+	Last         *time.Time `json:"last,omitempty"`
+	FailingSince *time.Time `json:"failing_since,omitempty"`
+}
+
+func timeOrNil(t time.Time) *time.Time {
+	if t.IsZero() {
+		return nil
+	}
+	return &t
 }
 
 type monitorProblem struct {
@@ -376,12 +586,20 @@ type monitorProblem struct {
 	Next   string `json:"next,omitempty"`
 }
 
+type monitorRepair struct {
+	monitor.Repair
+	Text string `json:"text"`
+}
+
 func (a *App) monitorStatusOf(srv model.Server) monitorStatus {
-	row := monitorStatus{Server: srv.Name, State: "unknown", Problems: []monitorProblem{}}
+	row := monitorStatus{Server: srv.Name, State: "unknown", Problems: []monitorProblem{}, Messages: monitorMessages{State: "off"}}
 	settings, err := a.store.MonitorSettings(a.ctx, srv.ID)
 	if err != nil {
 		row.Error = err.Error()
 		return row
+	}
+	if bot, err := a.monitorBot(settings); err == nil && bot != nil && settings.On {
+		row.Messages.Bot, row.Messages.OwnBot = bot.Name, settings.Bot != nil
 	}
 	row.Limits = settings.Limits
 	look, err := a.lookAtMonitor(srv)
@@ -403,8 +621,27 @@ func (row *monitorStatus) fill(name string, look deploy.MonitorLook, on bool) {
 	default:
 		row.State = "works"
 	}
+	row.Repairs = look.Repairs
 	if look.State == nil {
 		return
+	}
+	row.People = look.State.People
+	if d := look.State.Messages; d != nil {
+		m := &row.Messages
+		m.State, m.LastSent, m.FailingSince, m.MutedUntil, m.Reason = "works", timeOrNil(d.LastSent), timeOrNil(d.FailingSince), timeOrNil(d.MutedUntil), printableLine(d.Reason)
+		switch {
+		case m.FailingSince != nil:
+			m.State = "failing"
+		case m.MutedUntil != nil:
+			m.State = "muted"
+		}
+	}
+	if signs := look.State.Signs; signs != nil {
+		row.Signs = &monitorSigns{Last: timeOrNil(signs.Last), FailingSince: timeOrNil(signs.FailingSince)}
+	}
+	for _, repair := range look.State.Repairs {
+		text := repair.Text(monitor.RepairsLately(look.State.Repairs, repair.Service, repair.At))
+		row.Repaired = append(row.Repaired, monitorRepair{repair, printableLine(text)})
 	}
 	seen := look.State.Saved
 	row.LastSeen = &seen
@@ -453,6 +690,27 @@ func (row monitorStatus) text() string {
 			fmt.Fprintf(&b, "    Next: %s\n", p.Next)
 		}
 	}
+	for _, r := range row.Repaired {
+		fmt.Fprintf(&b, "  repair at %s: %s\n", r.At.Format("2006-01-02 15:04 UTC"), r.Text)
+	}
+	if !row.Repairs {
+		fmt.Fprintf(&b, "  A service that hangs is not restarted; `xraykeeper monitor on %s --repair` changes that.\n", row.Server)
+	}
+	const minute = "2006-01-02 15:04 UTC"
+	switch m := row.Messages; {
+	case m.State == "off" && m.Bot == "":
+		fmt.Fprintf(&b, "  No messages; connect a Telegram bot with `xraykeeper monitor token --all`.\n")
+	case m.State == "failing":
+		fmt.Fprintf(&b, "  No message gets out since %s: %s\n    Next: xraykeeper monitor test %s\n", m.FailingSince.Format(minute), monitor.SendReasonText(m.Reason), row.Server)
+	case m.State == "muted":
+		fmt.Fprintf(&b, "  No messages until %s; `xraykeeper monitor mute %s --end` ends that.\n", m.MutedUntil.Format(minute), row.Server)
+	}
+	if s := row.Signs; s != nil && s.FailingSince != nil {
+		fmt.Fprintf(&b, "  The signs of life do not arrive since %s.\n", s.FailingSince.Format(minute))
+	}
+	if text := row.People.String(); text != "" {
+		fmt.Fprintf(&b, "  %s\n    Next: xraykeeper user list --server %s\n", text, row.Server)
+	}
 	return b.String()
 }
 
@@ -490,6 +748,14 @@ func (a *App) checkMonitor(runner *ssh.Runner, cfg ssh.Config, srv model.Server)
 		}
 		check.Status, check.Message = doctor.StatusWarn, strings.Join(texts, "; ")
 		check.Hint = fmt.Sprintf("Run `%s`. A problem that is over leaves the list after two minutes.", row.Problems[0].Next)
+	}
+	if m := row.Messages; m.State == "failing" && row.State == "works" {
+		text := fmt.Sprintf("no message gets out since %s: %s", m.FailingSince.Format("2006-01-02 15:04 UTC"), monitor.SendReasonText(m.Reason))
+		if check.Status == doctor.StatusPass {
+			check.Status, check.Message, check.Hint = doctor.StatusWarn, text, fmt.Sprintf("Run `xraykeeper monitor test %s`.", srv.Name)
+		} else {
+			check.Details = append(check.Details, text)
+		}
 	}
 	return []doctor.Check{check}
 }

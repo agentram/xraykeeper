@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/tls"
+	"errors"
 	"log/slog"
 	"net"
 	"os"
@@ -27,10 +28,19 @@ type Watcher struct {
 	Disks     []string
 	Now       func() time.Time // with the monotonic clock, so a corrected clock starts no problem
 	Dial      func(ctx context.Context, target string) error
+	// Lookup finds the address of a name.
+	Lookup      func(ctx context.Context, host string) error
+	RepairsPath string
+	Root        string // the file system of the server; "/" but in tests
+	Sender      Sender
 
+	started   bool
 	facts     *Facts
 	factsSeen time.Time // when the newest facts came, by the clock of this process
 	target    *Try
+	names     *Try
+	cpu       cpuTimes
+	errors    []counted
 	unsaved   string
 }
 
@@ -48,16 +58,42 @@ func (w *Watcher) Run(ctx context.Context) {
 	}
 }
 
-// Round looks at everything once and saves the state. The messages for people start from its events.
+// Round looks at everything once, saves the state and sends the messages.
 func (w *Watcher) Round(ctx context.Context) []Event {
 	now := w.Now()
+	state := &w.Engine.State
+	if !w.started {
+		w.started = true
+		w.Sender.away(state, now, w.booted())
+		if state.Messages != nil {
+			state.Messages.NextTry, state.Messages.Wait = time.Time{}, 0 // perhaps with another token
+		}
+	}
 	w.readFacts(now)
-	inputs := Inputs{Now: now, Facts: w.facts, FactsAge: now.Sub(w.factsSeen), Host: w.host(now), Target: w.tryTarget(ctx, now)}
+	inputs := Inputs{Now: now, Facts: w.facts, FactsAge: now.Sub(w.factsSeen), Host: w.host(now)}
+	inputs.Target, inputs.Names = w.tryTarget(ctx, now)
+	inputs.Online, inputs.ClockOff = w.Sender.outside(now)
 	events := w.Engine.Round(now, Evaluate(inputs, w.Engine.Limits, w.Engine.Open()))
+	if repairs, err := ReadRepairs(w.RepairsPath); err == nil {
+		events = append(events, w.Engine.Repairs(now, repairs)...)
+	}
+	if w.facts != nil {
+		state.People = w.facts.People
+	}
 	for _, event := range events {
 		w.Logger.Info("problem "+string(event.Kind), "check", event.Problem.ID, "level", event.Problem.Level.String(), "text", event.Problem.Text, "since", event.Problem.Started.Format(time.RFC3339))
 	}
-	w.Engine.State.Saved = now.UTC()
+	w.Sender.collect(state, events, now)
+	state.Saved = now.UTC()
+	w.save() // before the network, which can take a while
+	alive := w.facts != nil && inputs.FactsAge < w.Engine.Limits.Time("facts") && w.facts.DockerWorks && w.facts.Agent != nil && w.facts.Agent.XrayAnswers
+	w.Sender.beat(ctx, state, now, alive)
+	w.Sender.send(ctx, state, now)
+	w.save()
+	return events
+}
+
+func (w *Watcher) save() {
 	text := ""
 	if err := w.Engine.State.Save(w.StatePath...); err != nil {
 		text = err.Error()
@@ -66,7 +102,12 @@ func (w *Watcher) Round(ctx context.Context) []Event {
 		w.Logger.Warn("state on the disk", "works", text == "", "error", text)
 	}
 	w.unsaved = text
-	return events
+}
+
+// booted is when the system started.
+func (w *Watcher) booted() time.Time {
+	seconds, _ := w.procNumber("stat", "btime")
+	return time.Unix(int64(seconds), 0) // #nosec G115 -- a time of the kernel.
 }
 
 func (w *Watcher) readFacts(now time.Time) {
@@ -89,17 +130,34 @@ func (w *Watcher) readFacts(now time.Time) {
 	}
 }
 
-// tryTarget opens a TLS connection to the REALITY target now and then.
-func (w *Watcher) tryTarget(ctx context.Context, now time.Time) *Try {
+// tryTarget asks for the address of the REALITY target and opens a TLS connection to it now and then.
+func (w *Watcher) tryTarget(ctx context.Context, now time.Time) (target, names *Try) {
 	if w.facts == nil || w.facts.Target == "" {
-		w.target = nil
-		return nil
+		w.target, w.names = nil, nil
+		return nil, nil
 	}
 	// Half a round of tolerance: rounds are not exactly a minute apart.
-	if w.target == nil || now.Sub(w.target.At) >= w.Engine.Limits.Time("target-every")-Every/2 {
-		w.target = &Try{At: now, Good: w.Dial(ctx, w.facts.Target) == nil}
+	if w.target != nil && now.Sub(w.target.At) < w.Engine.Limits.Time("target-every")-Every/2 {
+		return w.target, w.names
 	}
-	return w.target
+	w.names = nil
+	if host, _, err := net.SplitHostPort(w.facts.Target); err == nil && net.ParseIP(host) == nil {
+		w.names = &Try{At: now, Good: w.Lookup(ctx, host) == nil}
+	}
+	w.target = &Try{At: now, Good: (w.names == nil || w.names.Good) && w.Dial(ctx, w.facts.Target) == nil}
+	return w.target, w.names
+}
+
+// LookupName asks the resolver of the system. That a name does not exist is an answer too.
+func LookupName(ctx context.Context, host string) error {
+	ctx, cancel := context.WithTimeout(ctx, targetAnswer)
+	defer cancel()
+	_, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+	var answer *net.DNSError
+	if errors.As(err, &answer) && answer.IsNotFound {
+		return nil
+	}
+	return err
 }
 
 // DialTarget asks for a TLS answer. Whose certificate it is does not matter here: `server reality check`
@@ -137,6 +195,17 @@ func (w *Watcher) host(now time.Time) Host {
 		if disk, err := readDisk(path); err == nil {
 			host.Disks = append(host.Disks, disk)
 		}
+	}
+	if cpu, known := readCPU(w.Proc); known {
+		host.CPU, w.cpu = cpu.since(w.cpu), cpu
+	}
+	state.RestartDue = restartDue(w.Root, state.RestartDue, now)
+	if !state.RestartDue.IsZero() {
+		host.RestartDue = now.Sub(state.RestartDue)
+	}
+	host.UpdatesAge = updatesAge(w.Root, now)
+	if w.facts != nil && w.facts.Agent != nil && w.facts.Agent.ChangeErrors != nil {
+		w.errors, host.ChangeErrors = grown(w.errors, now, *w.facts.Agent.ChangeErrors)
 	}
 	return host
 }

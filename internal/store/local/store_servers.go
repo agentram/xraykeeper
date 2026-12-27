@@ -118,8 +118,10 @@ func (s *Store) UpdateServer(ctx context.Context, srv *model.Server) error {
 	if err := s.encryptDeploySettings(ctx, srv.ID); err != nil {
 		return err
 	}
-	if err := s.encryptMonitorSettings(ctx, srv.ID); err != nil {
-		return err
+	for _, id := range []int64{AllServers, srv.ID} {
+		if err := s.encryptMonitorSettings(ctx, id); err != nil {
+			return err
+		}
 	}
 	return s.encryptSubscriptionTokens(ctx)
 }

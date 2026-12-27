@@ -157,8 +157,8 @@ Something does not work? See [troubleshooting](docs/troubleshooting.md).
 | Give one link or code that keeps profiles up to date | `xraykeeper user subscription create` | [Subscriptions](docs/subscriptions.md) |
 | Add a second way to connect for difficult networks | `xraykeeper server profile enable` | [Connection profiles](docs/transports.md) |
 | Put one entry address in front of several servers | `xraykeeper server backend attach` | [High availability](docs/ha.md) |
-| Let a server find problems by itself | `xraykeeper monitor on` | [Monitoring](docs/monitoring.md#problems-found-by-the-server) |
-| See graphs and get Telegram alerts | `xraykeeper server monitor up` | [Monitoring](docs/monitoring.md) |
+| Let servers find problems and write to Telegram | `xraykeeper monitor on` | [Monitoring](docs/monitoring.md#problems-found-by-the-server) |
+| See graphs | `xraykeeper server monitor up` | [Monitoring](docs/monitoring.md) |
 | Find out why a person cannot connect | `xraykeeper user diagnose` | [Troubleshooting](docs/troubleshooting.md) |
 | Update servers | `xraykeeper update` | [Update your servers](docs/upgrades.md#update-your-servers) |
 | Back up, restore or remove a server | `xraykeeper server backup` | [Upgrades and recovery](docs/upgrades.md) |

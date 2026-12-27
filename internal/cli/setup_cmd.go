@@ -328,13 +328,12 @@ func (s *setup) protectServer(name string) {
 	}
 }
 
-// watchServer turns the monitoring on for a new server. The VPN works without it.
+// watchServer turns the monitoring on for a new server; the first time it asks for the bot. The VPN works without
+// both.
 func (s *setup) watchServer(name string) {
-	if err := s.quiet("monitor", "on", name); err != nil {
-		s.say("  The monitoring was not installed: %s\n  You can do it later: xraykeeper monitor on %s", errtext.Message(err), name)
-		return
+	if err := s.command(s.output(), "monitor", "on", name); err != nil {
+		s.say("  Not everything of the monitoring works: %s\n  You can go on with it later: xraykeeper monitor on %s", errtext.Message(err), name)
 	}
-	s.say("  The server now looks for problems by itself: xraykeeper monitor status %s", name)
 }
 
 // nobodyYet reports whether this is the only server and nobody has a link, so its settings may still

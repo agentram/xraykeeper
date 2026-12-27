@@ -47,6 +47,9 @@ func (s *server) rounds(n int) []string {
 		s.now = s.now.Add(Every)
 		s.in.Now, s.in.Facts.At = s.now, s.now
 		s.in.Target = &Try{At: s.now, Good: s.in.Target == nil || s.in.Target.Good}
+		if s.in.Names != nil {
+			s.in.Names.At = s.now
+		}
 		for _, event := range s.engine.Round(s.now, Evaluate(s.in, s.engine.Limits, s.engine.Open())) {
 			seen = append(seen, strings.Join([]string{s.now.Sub(start).String(), string(event.Kind), event.Problem.ID, event.Problem.Level.String()}, " "))
 		}
@@ -209,7 +212,7 @@ func TestLimits(t *testing.T) {
 	}
 	// Every time that a check asks for must exist, or the problem would count at once.
 	limits, _ := NewLimits(nil)
-	for _, id := range []string{"xray", "agent", "docker", "container", "container:xray", "memory", "disk", "inodes", "connections", "certificate", "target", "backends", "clock", "removed"} {
+	for _, id := range []string{"xray", "agent", "docker", "container", "container:xray", "memory", "disk", "inodes", "connections", "certificate", "target", "backends", "clock", "removed", "cpu", "names", "updates", "haproxy", "web", "delivery"} {
 		if limits.lasts(id, Critical) == 0 {
 			t.Errorf("%s has no time", id)
 		}
@@ -252,7 +255,8 @@ func TestWatcherReadsTheSystem(t *testing.T) {
 	now, tries := start, 0
 	w := Watcher{Engine: Engine{Limits: limits}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Proc: proc, FactsPath: filepath.Join(run, "facts.json"),
 		StatePath: []string{filepath.Join(run, "state.json")}, Disks: []string{run}, Now: func() time.Time { return now },
-		Dial: func(context.Context, string) error { tries++; return errors.New("no answer") }}
+		Dial:   func(context.Context, string) error { tries++; return errors.New("no answer") },
+		Lookup: func(context.Context, string) error { return nil }}
 	round := func() (seen []string) {
 		now = now.Add(Every)
 		for _, event := range w.Round(context.Background()) {
@@ -314,8 +318,13 @@ func TestBackendsEndWithoutHAProxy(t *testing.T) {
 	s.want(3, "3m0s started backends critical")
 	s.in.Facts.Backends = nil // the agent did not say
 	s.want(3)
-	s.in.Facts.Containers = s.in.Facts.Containers[:2]
-	s.want(2, "8m0s ended backends critical")
+	s.in.Facts.Backends = &Backends{All: 2, Usable: 1}
+	s.want(2) // better, but not over
+	if p := s.engine.State.Problems[0]; p.Level != Warning || p.Text != "only 1 of the 2 servers behind this entry work" {
+		t.Fatalf("problem %+v", p)
+	}
+	s.in.Facts.Containers, s.in.Facts.Backends = s.in.Facts.Containers[:2], nil
+	s.want(2, "10m0s ended backends warning")
 }
 
 func TestCollect(t *testing.T) {
@@ -326,7 +335,9 @@ func TestCollect(t *testing.T) {
 		case "/health":
 			_, _ = io.WriteString(w, `{"ok":true,"xray_api_reachable":true}`)
 		case "/metrics":
-			_, _ = io.WriteString(w, "xraykeeper_agent_user_quota_percent{email=\"anna@example.com\"} 5\nxraykeeper_agent_traffic_allowance_bytes 1e+12\nxraykeeper_agent_traffic_allowance_used_bytes 5e+11\n")
+			_, _ = io.WriteString(w, "xraykeeper_agent_user_quota_percent{email=\"anna@example.com\"} 5\nxraykeeper_agent_traffic_allowance_bytes 1e+12\nxraykeeper_agent_traffic_allowance_used_bytes 5e+11\n"+
+				"xraykeeper_agent_runtime_operations_total{operation=\"add\",result=\"error\"} 2\nxraykeeper_agent_runtime_operations_total{operation=\"add\",result=\"success\"} 9\n"+
+				"xraykeeper_agent_quota_blocked_users 3\nxraykeeper_agent_users_expiring_2d 1\n")
 		case "/ha/status":
 			if r.Header.Get("Authorization") != "Bearer "+token {
 				w.WriteHeader(http.StatusUnauthorized)
@@ -380,24 +391,25 @@ func TestCollect(t *testing.T) {
 		}
 	}
 	collector := Collector{Dir: dir, DockerSocket: socket, Proc: proc, Answer: time.Second, Now: func() time.Time { return start }}
-	raw, err := json.Marshal(collector.Collect(context.Background()))
+	raw, err := json.Marshal(collector.Collect(context.Background(), Facts{}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := `{"at":"2027-01-10T12:00:00Z","installed":true,"docker_works":true,` +
 		`"containers":[{"service":"haproxy"},{"service":"xray","problem":"keeps restarting"},{"service":"xraykeeper-agent"},{"service":"xraykeeper-web","problem":"is missing"}],` +
-		`"agent":{"answers":true,"xray_answers":true},"traffic":{"allowance_bytes":1000000000000,"used_bytes":500000000000},` +
-		`"backends":{"usable":1,"all":3},"connections":{"count":7,"limit":100},"target":"example.com:443"}`
+		`"agent":{"answers":true,"xray_answers":true,"change_errors":2},"traffic":{"allowance_bytes":1000000000000,"used_bytes":500000000000},` +
+		`"backends":{"usable":1,"all":3},"connections":{"count":7,"limit":100},"people":{"blocked":3,"ending":1},"target":"example.com:443",` +
+		`"answers":{"docker":true,"haproxy":true,"xray":true,"xraykeeper-agent":true}}`
 	if string(raw) != want {
 		t.Fatalf("facts\n%s\nwant\n%s", raw, want)
 	}
 	// While the agent is stopped, another program could listen on its port and must not get the token.
 	agentRuns = "exited"
-	if facts := collector.Collect(context.Background()); facts.Agent == nil || facts.Agent.Answers || facts.Traffic != nil || facts.Backends != nil {
+	if facts := collector.Collect(context.Background(), Facts{}); facts.Agent == nil || facts.Agent.Answers || facts.Traffic != nil || facts.Backends != nil {
 		t.Fatalf("a program on the port of a stopped agent was asked: %+v", facts)
 	}
 	collector.Dir = filepath.Join(dir, "gone")
-	if facts := collector.Collect(context.Background()); facts.Installed || facts.Agent != nil {
+	if facts := collector.Collect(context.Background(), Facts{}); facts.Installed || facts.Agent != nil {
 		t.Fatalf("facts without XrayKeeper: %+v", facts)
 	}
 }

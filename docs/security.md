@@ -241,7 +241,7 @@ XrayKeeper keeps its state on the computer that runs it, in `~/.xraykeeper` or t
 
 | Path | What it holds |
 |---|---|
-| `xraykeeper.db` | servers, their private keys, users with their IDs, quotas, deploy history, [settings](upgrades.md#settings-of-a-server) with the tokens of the Telegram bot |
+| `xraykeeper.db` | servers, their private keys, users with their IDs, quotas, deploy history, [settings](upgrades.md#settings-of-a-server) with the tokens of the Telegram bots |
 | `backups/` | archives of this folder, as sensitive as the folder itself |
 | `operations/` | the encrypted journal of changes and its key |
 | `delivery/` | subscription bundles, setup codes, device activations, and the support contact and announcement |
