@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -420,7 +421,7 @@ func TestFirstGroupInAWorkspaceOf230(t *testing.T) {
 	dir := beforeGroupsWorkspace(t)
 	f := &fleet{t: t, dir: dir}
 	clearRenderEnv(t)
-	outputs := func() (out any) {
+	outputs := func() (out map[string]any) {
 		raw, err := json.Marshal(workspaceOutputs(t, dir))
 		if err != nil {
 			t.Fatal(err)
@@ -430,7 +431,13 @@ func TestFirstGroupInAWorkspaceOf230(t *testing.T) {
 	}
 	before := outputs()
 	f.mustRun("group", "create", "empty")
-	if diff := jsonDiffPaths("", before, outputs()); len(diff) > 0 {
+	after := outputs()
+	// With groups this command also names who gets the server.
+	const enable = "dry run: server enable old"
+	wantText(t, fmt.Sprint(after[enable]), "get access:")
+	delete(before, enable)
+	delete(after, enable)
+	if diff := jsonDiffPaths("", any(before), any(after)); len(diff) > 0 {
 		t.Fatalf("an empty group changed %v", diff)
 	}
 	if _, number := tablesOf(t, dir); number != 4 {

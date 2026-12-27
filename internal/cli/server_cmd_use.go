@@ -80,6 +80,9 @@ func (a *App) newServerEnableCmd() *cobra.Command {
 			default:
 				return usagef("--extra-users must be %s or %s", extraUsersKeep, extraUsersRemove)
 			}
+			if a.dryRun {
+				a.sayAccess(a.deployedAccess(*srv, true).preview())
+			}
 			removed, outside, err := a.takeServerIntoUse(*srv)
 			if err != nil {
 				return err

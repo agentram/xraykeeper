@@ -32,6 +32,36 @@ func (a *App) planServerAccess(change func(*roster.State)) (changePlan, error) {
 	return plan, err
 }
 
+// deployedAccess says who gets and who loses a server when it is taken into use or deployed, because its
+// list of people follows the groups then. It is empty without groups.
+func (a *App) deployedAccess(srv model.Server, enable bool) changePlan {
+	var plan changePlan
+	if groups, err := a.store.ListGroups(a.ctx); err != nil || len(groups) == 0 {
+		return plan
+	}
+	wanted, err := a.canonicalUsersOnServer(srv)
+	if err != nil {
+		return plan // the operation stops for the same reason and explains it
+	}
+	srv.Enabled = srv.Enabled || enable
+	names := func(users []string) []serverPeople {
+		if len(users) == 0 {
+			return nil
+		}
+		slices.Sort(users)
+		return []serverPeople{{srv, users}}
+	}
+	var gains, losses []string
+	for _, u := range wanted.changes.Add {
+		gains = append(gains, u.Username)
+	}
+	for _, u := range wanted.changes.Delete {
+		losses = append(losses, u.Username)
+	}
+	plan.gains, plan.losses = names(gains), names(losses)
+	return plan
+}
+
 // serverActionAccess is planServerAccess for a planned operation.
 func (a *App) serverActionAccess(request operations.Request) (changePlan, error) {
 	name := func(i int) string {
@@ -42,6 +72,13 @@ func (a *App) serverActionAccess(request operations.Request) (changePlan, error)
 	}
 	var change func(*roster.State)
 	switch request.Action {
+	case "server.enable", "server.init", "deploy":
+		srv, err := a.store.GetServerByName(a.ctx, name(0))
+		if err != nil {
+			return changePlan{}, err
+		}
+		a.extraUsers = request.Values["extra-users"]
+		return a.deployedAccess(*srv, request.Action == "server.enable"), nil
 	case "server.disable", "server.remove", "server.cleanup":
 		srv, err := a.store.GetServerByName(a.ctx, name(0))
 		if err != nil {

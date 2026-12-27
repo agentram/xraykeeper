@@ -85,6 +85,39 @@ func TestPeopleWithoutAServerAreNamed(t *testing.T) {
 	}
 }
 
+// These commands bring the list of people of a server up to date, so they say it before.
+func TestEnableInitAndDeployNameWhoGetsTheServer(t *testing.T) {
+	f := newFleet(t)
+	if plan := f.mustPlan("deploy", nil, "second"); plan.Access != nil {
+		t.Fatalf("without groups: %+v", plan.Access)
+	}
+	f.mustRun("server", "disable", "second")
+	f.mustRun("user", "add", "carl", "dora")
+	f.mustRun("group", "create", "family", "--servers", "main,second", "--users", "carl")
+	f.mustRun("group", "create", "office", "--servers", "main", "--users", "alice,dora")
+	st := f.open()
+	third := addGlobalUsersTestServer(t, st, "third")
+	third.Host, third.Enabled = "192.0.2.3", true
+	if err := st.UpdateServer(t.Context(), third); err != nil {
+		t.Fatal(err)
+	}
+	_ = st.Close()
+
+	for _, tt := range []struct{ action, server, gains string }{
+		{"server.enable", "second", "carl"},
+		{"server.init", "third", "bob"},
+		{"deploy", "third", "bob"},
+	} {
+		plan := f.mustPlan(tt.action, nil, tt.server)
+		if plan.Access == nil || len(plan.Access.Gains) != 1 || plan.Access.Gains[0].Server != tt.server || len(plan.Access.Losses) != 0 {
+			t.Fatalf("%s: %+v", tt.action, plan.Access)
+		}
+		wantNames(t, tt.action, plan.Access.Gains[0].People, tt.gains)
+	}
+	wantText(t, f.mustRun("server", "enable", "second", "--dry-run"), "get access:\n  second: carl")
+	wantText(t, f.mustRun("server", "enable", "second"), "get access:\n  second: carl")
+}
+
 func TestProblemsNameTheLineOfTheInput(t *testing.T) {
 	f := newFleet(t)
 	for name, tt := range map[string]struct {

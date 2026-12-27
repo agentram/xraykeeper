@@ -33,6 +33,9 @@ func returnsToBackup(action string) bool {
 // server returns it to the backup of the same operation. Without such a backup there is nothing to
 // return to: a preview and the first installation.
 func (a *App) initOrDeployServer(srv model.Server, bootstrap bool) error {
+	if a.dryRun {
+		a.sayAccess(a.deployedAccess(srv, false).preview())
+	}
 	if err := a.checkedDeploy(srv, bootstrap); err != nil {
 		return err
 	}
