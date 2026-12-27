@@ -3,6 +3,7 @@ package deploy
 import (
 	"archive/tar"
 	"compress/gzip"
+	"encoding/base64"
 	"errors"
 	"io"
 	"os"
@@ -26,6 +27,9 @@ func TestPackMonitor(t *testing.T) {
 		}
 		t.Cleanup(pkg.Remove)
 		return pkg
+	}
+	if _, err := PackMonitor(program, monitor.Config{Set: map[string]string{"from-a-newer-version": "1"}}); err == nil {
+		t.Fatal("a limit that the program does not know was packed")
 	}
 	first, same := pack(monitor.Config{Label: "main"}), pack(monitor.Config{Label: "main"})
 	other := pack(monitor.Config{Label: "main", Set: map[string]string{"disk": "20"}})
@@ -70,7 +74,7 @@ func TestPackMonitor(t *testing.T) {
 // The service has no rights, and the timer reads only this computer.
 func TestMonitorUnitsStayClosed(t *testing.T) {
 	for unit, lines := range map[string][]string{
-		monitorService: {"User=xraykeeper-monitor", "CapabilityBoundingSet=\n", "NoNewPrivileges=yes", "ProtectSystem=strict", "-/opt/xraykeeper ", "-/run/docker.sock"},
+		monitorService: {"User=xraykeeper-monitor", "CapabilityBoundingSet=\n", "NoNewPrivileges=yes", "ProtectSystem=strict", "-/opt/xraykeeper ", "-/run/docker.sock", "SocketBindDeny=1-65535"},
 		factsService:   {"IPAddressDeny=any", "IPAddressAllow=localhost", "ProtectSystem=strict", "TimeoutStartSec=30"},
 	} {
 		for _, line := range lines {
@@ -82,7 +86,8 @@ func TestMonitorUnitsStayClosed(t *testing.T) {
 }
 
 func TestParseMonitorLook(t *testing.T) {
-	look, err := ParseMonitorLook("SYSTEMD=1\nSERVICE=active\nTIMER=active\nDEPLOYED=1\nINSTALLED=abc\nOLD=xraykeeper-grafana \nNOW=1800000000\nSTATE={\"problems\":[{\"id\":\"disk\",\"level\":\"critical\",\"text\":\"a=b\"}]}\nEND=1\n")
+	look, err := ParseMonitorLook("SYSTEMD=1\nSERVICE=active\nTIMER=active\nDEPLOYED=1\nINSTALLED=abc\nOLD=xraykeeper-grafana \nNOW=1800000000\nSTATE=" +
+		base64.StdEncoding.EncodeToString([]byte(`{"problems":[{"id":"disk","level":"critical","text":"a=b"}]}`)) + "\nEND=1\n")
 	if err != nil || !look.Systemd || !look.Deployed || !look.Runs || look.Mark != "abc" || len(look.OldStack) != 1 || look.State == nil || look.State.Problems[0].Text != "a=b" || look.State.Problems[0].Level != monitor.Critical {
 		t.Fatalf("%+v, %v", look, err)
 	}

@@ -37,6 +37,17 @@ Ansible:
 - The playbooks are gone; `server init` and `server protect` prepare a server. Nothing changes on servers that were
   prepared with them. A new page says what stays there, what to change, and where the last playbooks are (#205).
 
+Settings of the system:
+
+- `server protect` has one more part, `system`, for a server that runs for months: 65,536 places in the table of
+  connections, at most 200 MB for the journal on a small disk, a restart after a crash of the kernel, containers that go
+  on while Docker restarts, and the time synchronization. What somebody set stays, and `--skip system` leaves all of it
+  out (#216).
+- Where logins with a password stay on and SSH does not slow down guessing itself, it installs `fail2ban`, which never
+  blocks the address of the operator (#216).
+- `doctor` names the settings that are missing. On a server prepared with the playbooks that is only the restart after a
+  crash (#216).
+
 Links that got into other hands:
 
 - `user new-link` gives a person a new ID, and the old link stops on every server. The name, the limit, the end date, the

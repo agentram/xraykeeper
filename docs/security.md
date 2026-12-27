@@ -132,6 +132,7 @@ The generated client link contains an `encryption` value. The matching server `d
 - Keep SSH on `22` in the recommended flow.
 - Prefer key-only auth. `setup` can log in with a password once, only to the server whose fingerprint you confirmed. It keeps the password in memory until the key is installed, and never writes, logs or passes it to another program. Password logins go off with [`server protect`](first-server.md#protect-the-server), which `setup` offers.
 - `server protect` changes the logins and the firewall only after it proved a login with the key alone. The server takes the change back by itself unless a new connection confirms it, and tries again when a step of that fails. The saved files are in `/var/lib/xraykeeper-protect`, only for `root`, and only until then.
+- Where logins with a password stay on, `server protect` installs `fail2ban`, unless `sshd` slows down guessing itself (OpenSSH 9.8 and later).
 - Security updates install themselves after `server protect`. The server does not restart by itself: `doctor` says when it should.
 - Recommended host is clean xraykeeper-only.
 - The Xray config is `root:<xray-gid> 0640`, so the Xray container can read it without making the REALITY private key and client UUIDs world-readable.

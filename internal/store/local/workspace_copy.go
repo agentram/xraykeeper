@@ -83,7 +83,37 @@ func (s *Store) CheckSecrets(ctx context.Context, secretKey string) error {
 			}
 		}
 	}
-	return rows.Err()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	return s.checkAddressSecrets(ctx, secretKey)
+}
+
+// checkAddressSecrets does the same for the saved addresses of subscriptions.
+func (s *Store) checkAddressSecrets(ctx context.Context, secretKey string) error {
+	if exists, err := s.tableExists(ctx, "subscription_addresses"); err != nil || !exists {
+		return err
+	}
+	var sealed string
+	// All of them are encrypted with one key, so one is enough.
+	err := s.db.QueryRowContext(ctx, `SELECT token FROM subscription_addresses WHERE token LIKE ? LIMIT 1`, encryptedFieldPrefix+"%").Scan(&sealed)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if secretKey == "" {
+		return errors.New("the addresses of subscriptions are encrypted, and there is no secret key")
+	}
+	key, err := parseSecretKey(secretKey)
+	if err != nil {
+		return err
+	}
+	if _, err := openField(key, sealed); err != nil {
+		return errors.New("the secret key does not open the addresses of subscriptions")
+	}
+	return nil
 }
 
 // CheckIntegrity reads the whole database and reports damage.

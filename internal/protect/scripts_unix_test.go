@@ -31,7 +31,14 @@ exec perl -e 'open(my $f, ">&=", 9) or exit 2; flock($f, $ARGV[0]) or exit 1' "$
 	"systemctl": `case "$*" in
 "is-active --quiet ssh.service") ;;
 "is-active --quiet ` + undoUnit + `.timer") [ -e "$R/timer" ] ;;
+"is-active --quiet docker.service") [ -e "$R/proc/77/cmdline" ] ;;
+"is-active --quiet systemd-journald.service") ;;
+"is-active --quiet systemd-timesyncd") [ -e "$R/clock" ] ;;
 is-active*) exit 1 ;;
+"restart systemd-journald.service") echo "$(cat "$R"/etc/systemd/journald.conf.d/* 2>/dev/null)" >"$R/journald"; if [ -e "$R/cut" ]; then kill "$PPID"; fi; fails journald ;;
+"reload docker.service") for is in true false; do if grep -Eqs "^  \"live-restore\": *$is" "$R/etc/docker/daemon.json"; then echo $is >"$R/live"; fi; done; echo reload >>"$R/reloads"; fails docker ;;
+"show docker.service -p MainPID") echo MainPID=77 ;;
+"show docker.service -p StateChangeTimestamp") echo StateChangeTimestamp=then ;;
 "reload ssh.service") fails reload; sshd -T >"$R/loaded" ;;
 "stop ` + undoUnit + `.timer") rm -f "$R/timer" ;;
 "show ssh.service -p StateChangeTimestamp") echo StateChangeTimestamp=then ;;
@@ -59,7 +66,33 @@ reload) fails ufw-reload ;;
 esac`,
 	"iptables":  `[ "$1" != -w ] || shift 2; case "$1" in -S) echo "-P FORWARD $(cat "$R/forward")" ;; -P) fails forward; echo "$3" >"$R/forward" ;; esac`,
 	"ip6tables": `:`,
+
+	"df":                  `echo header; echo "x $(cat "$R/disk" 2>/dev/null || echo 20000000) 1 9000000 1% /"`,
+	"systemd-detect-virt": `exit 1`,
+	"systemd-analyze": `case "$3" in
+sysctl.d) set -- "$R"/etc/sysctl.d/*.conf ;;
+*) set -- "$R/etc/systemd/journald.conf" "$R"/etc/systemd/journald.conf.d/*.conf ;;
+esac
+for file in "$@"; do if [ -e "$file" ]; then echo "# ${file#"$R"}"; cat "$file"; echo; fi; done`,
+	"modprobe": `[ "$1" = -n ] || { mkdir -p "$R/proc/sys/net/netfilter"; cd "$R/proc/sys/net/netfilter" && echo "$(cat "$R/module")" >nf_conntrack_max && echo 432000 >nf_conntrack_tcp_timeout_established && echo 1 >nf_conntrack_count; }`,
+	"docker":   `case "$*" in *Swarm*) echo "$(cat "$R/live") inactive" ;; *) if [ -e "$R/fail-deaf" ]; then echo false; else cat "$R/live"; fi ;; esac`,
+	"dockerd":  `case "$1" in --help) echo "      --validate" ;; --validate) fails validate; [ -e "${2#*=}" ] ;; esac`,
+	"timedatectl": `case "$*" in
+show*) if [ -e "$R/ntp" ]; then echo NTP=yes; else echo NTP=no; fi; if [ -e "$R/timesyncd" ]; then echo CanNTP=yes; else echo CanNTP=no; fi; echo NTPSynchronized=no ;;
+"set-ntp true") : >"$R/ntp"; if [ ! -e "$R/fail-clock" ]; then : >"$R/clock"; fi ;;
+"set-ntp false") rm -f "$R/ntp" "$R/clock" ;;
+esac`,
+	"apt-get": `shift 2; echo "$*" >>"$R/apt"
+case "$1" in
+install) fails install; case "$*" in *timesyncd*) : >"$R/timesyncd" ;; *fail2ban*) mv "$R/no-fail2ban" "$R/bin/fail2ban-client" ;; esac ;;
+purge) mv "$R/bin/fail2ban-client" "$R/no-fail2ban" ;;
+esac`,
 }
+
+// fail2ban is a program that an installation brings.
+const fail2ban = `#!/bin/sh
+case "$1" in status) [ ! -e "$R/fail-jail" ] ;; get) [ ! -e "$R/fail-jail" ] && sed -n 's/^ignoreip = //p' "$R"/etc/fail2ban/jail.d/*.local | tr ' ' '\n' | sed 's/^/|- /' ;; esac
+`
 
 func newStubServer(t *testing.T, files map[string]string) stubServer {
 	t.Helper()
@@ -113,7 +146,7 @@ func (s stubServer) read(name string) string {
 // run returns what the script prints for the program and whether it succeeded.
 func (s stubServer) run(script string) (string, bool) {
 	s.t.Helper()
-	script = strings.NewReplacer("/etc/", s.root+"/etc/", "/var/lib/", s.root+"/var/lib/", "/run/", s.root+"/run/").Replace(script)
+	script = strings.NewReplacer("/etc/", s.root+"/etc/", "/var/lib/", s.root+"/var/lib/", "/run/", s.root+"/run/", "/proc/", s.root+"/proc/", "/sys/module/", s.root+"/sys/module/", "/var/log/", s.root+"/var/log/").Replace(script)
 	cmd := exec.Command("/bin/sh", "-c", script)
 	cmd.Env = append(os.Environ(), "R="+s.root, "PATH="+s.root+"/bin"+string(os.PathListSeparator)+os.Getenv("PATH"))
 	var stderr strings.Builder

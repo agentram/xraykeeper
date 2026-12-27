@@ -42,4 +42,9 @@ func TestASecretKeyEncryptsTheSavedAddresses(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("with a key", true)
+	for key, opens := range map[string]bool{strings.Repeat("ab", 32): true, strings.Repeat("cd", 32): false, "": false} {
+		if err := s.CheckSecrets(ctx, key); (err == nil) != opens {
+			t.Fatalf("key %q: %v", key, err)
+		}
+	}
 }

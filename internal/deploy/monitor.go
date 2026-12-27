@@ -3,6 +3,7 @@ package deploy
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -106,6 +107,8 @@ RuntimeDirectoryPreserve=yes
 InaccessiblePaths=-` + RemoteDir + ` -` + RemoteBackupDir + ` -/run/docker.sock -/run/containerd
 CapabilityBoundingSet=
 RestrictAddressFamilies=AF_INET AF_INET6
+# It only calls out. On a port of its own it could play the agent for the timer.
+SocketBindDeny=1-65535
 MemoryMax=32M
 Environment=GOMEMLIMIT=24MiB
 TasksMax=32
@@ -127,6 +130,10 @@ func (p MonitorPackage) Remove() { _ = os.Remove(p.Archive) }
 
 // PackMonitor makes the archive from the program for the server and its configuration.
 func PackMonitor(program string, config monitor.Config) (MonitorPackage, error) {
+	// A limit of a newer version would stop the program after it replaced the one that works.
+	if _, err := monitor.NewLimits(config.Set); err != nil {
+		return MonitorPackage{}, err
+	}
 	dir, err := os.MkdirTemp("", "xraykeeper-monitor-")
 	if err != nil {
 		return MonitorPackage{}, err
@@ -172,8 +179,9 @@ PATH="$PATH:/usr/sbin:/sbin"; export PATH
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 tar --no-same-owner -xzf "$1" -C "$tmp"
+if ! getent group ` + monitorUser + ` >/dev/null; then groupadd --system ` + monitorUser + `; fi
 if ! getent passwd ` + monitorUser + ` >/dev/null; then
-  useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin ` + monitorUser + `
+  useradd --system --gid ` + monitorUser + ` --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin ` + monitorUser + `
 fi
 install -d -m 0755 -o root -g root ` + monitorDir + `
 trap 'rm -rf "$tmp" ` + monitorProgram + `.new' EXIT
@@ -221,7 +229,8 @@ func InstallMonitor(ctx context.Context, runner Runner, cfg ssh.Config, pkg Moni
 const removeMonitorScript = `PATH="$PATH:/usr/sbin:/sbin"; export PATH
 if [ -d /run/systemd/system ]; then
   for unit in ` + factsTimer + ` ` + factsService + ` ` + monitorService + `; do
-    if [ -e ` + unitDir + `/$unit ]; then systemctl disable --now --quiet $unit || true; systemctl stop $unit || true; fi
+    if [ -e ` + unitDir + `/$unit ]; then systemctl disable --quiet $unit || true; fi
+    systemctl stop $unit 2>/dev/null || true
   done
 fi
 rm -f ` + unitDir + `/` + factsTimer + ` ` + unitDir + `/` + factsService + ` ` + unitDir + `/` + monitorService + `
@@ -246,14 +255,16 @@ func RemoveMonitor(ctx context.Context, runner Runner, cfg ssh.Config) error {
 	return nil
 }
 
-// LookAtMonitorCommand prints what is on the server; see ParseMonitorLook. It changes nothing.
+// LookAtMonitorCommand prints what is on the server; see ParseMonitorLook. It changes nothing. The state is a
+// file of the service, so it is read with the rights of the service and cannot add lines to the answer.
 func LookAtMonitorCommand() string {
 	script := `if [ -d /run/systemd/system ]; then echo SYSTEMD=1; echo "SERVICE=$(systemctl is-active ` + monitorService + `)"; echo "TIMER=$(systemctl is-active ` + factsTimer + `)"; fi
 if [ -d ` + RemoteDir + ` ]; then echo DEPLOYED=1; fi
 echo "INSTALLED=$(cat ` + monitorMark + ` 2>/dev/null)"
 echo "OLD=$(docker ps -a --format "{{.Names}}" 2>/dev/null | grep -Ex "` + monitorServices + `" | tr "\n" " ")"
 echo "NOW=$(date +%s)"
-echo "STATE=$(head -c 1000000 ` + monitor.StateCopy + ` 2>/dev/null || head -c 1000000 ` + monitor.StateFile + ` 2>/dev/null)"
+read_state() { timeout 5 runuser -u ` + monitorUser + ` -- head -c 1000000 "$1" 2>/dev/null; }
+echo "STATE=$({ read_state ` + monitor.StateCopy + ` || read_state ` + monitor.StateFile + `; } | base64 -w 0)"
 echo END=1`
 	return "sudo -n sh -c " + shellQuote(script)
 }
@@ -290,7 +301,7 @@ func ParseMonitorLook(output string) (MonitorLook, error) {
 		OldStack: strings.Fields(values["OLD"]), Now: time.Unix(seconds, 0).UTC()}
 	var state monitor.State
 	// The service writes the file, so nothing of a damaged one is repeated here.
-	if err := json.Unmarshal([]byte(values["STATE"]), &state); err == nil {
+	if text, err := base64.StdEncoding.DecodeString(values["STATE"]); err == nil && json.Unmarshal(text, &state) == nil {
 		look.State = &state
 	}
 	return look, nil

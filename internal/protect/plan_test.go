@@ -12,7 +12,7 @@ import (
 // A new server with systemd, a free disk and all facts known.
 func fresh(t *testing.T, changes ...string) Facts {
 	t.Helper()
-	return parse(t, strings.Replace(bare, "ROOT=1", "ROOT=1\nSYSTEMD=1\nDISK_FREE=9000000", 1), changes...)
+	return parse(t, strings.Replace(bare, "ROOT=1", "ROOT=1\nDISK_FREE=9000000", 1), changes...)
 }
 
 func states(plan Plan) string {
@@ -37,43 +37,43 @@ func TestPlan(t *testing.T) {
 	for name, test := range map[string]struct {
 		facts   Facts
 		options Options
-		want    string // SSH, firewall, updates, swap
+		want    string // SSH, firewall, updates, swap, system
 		rules   string
 	}{
-		"new server":                      {fresh(t), vpn, "planned planned planned planned", "22/tcp, 443/tcp, 443/udp"},
-		"prepared by the role":            {parse(t, prepared), with(func(o *Options) { o.Ports = o.Ports[:1] }), "ready ready ready ready", ""},
-		"left out":                        {fresh(t), with(func(o *Options) { o.Skip = []string{PartSSH, PartSwap} }), "skipped planned planned skipped", "22/tcp, 443/tcp, 443/udp"},
-		"settings of sshd never loaded":   {fresh(t, "SSH_LOADED_READ=1", "SSH_LOADED_READ=1\nSSH_NEWER=/etc/ssh/sshd_config"), vpn, "kept planned planned planned", "22/tcp, 443/tcp, 443/udp"},
-		"passwords off, but never loaded": {fresh(t, "SSH_LOADED_READ=1", "SSH_LOADED_READ=1\nSSH_NEWER=/etc/ssh/sshd_config", "passwordauthentication yes", "passwordauthentication no"), vpn, "kept planned planned planned", "22/tcp, 443/tcp, 443/udp"},
-		"nobody knows what sshd loaded":   {fresh(t, "SSH_LOADED_READ=1\n", ""), vpn, "kept planned planned planned", "22/tcp, 443/tcp, 443/udp"},
-		"a port of sshd without listener": {fresh(t, "0.0.0.0:22", "0.0.0.0:2222"), vpn, "kept planned planned planned", "22/tcp, 2222/tcp, 443/tcp, 443/udp"},
-		"sshd is not a service":           {fresh(t, "SSH_UNIT=ssh.service", "SSH_UNIT="), vpn, "kept planned planned planned", "22/tcp, 443/tcp, 443/udp"},
-		"a socket starts sshd":            {fresh(t, "SSH_UNIT=ssh.service\nSSH_LOADED_READ=1", "SSH_UNIT=ssh.socket"), vpn, "planned planned planned planned", "22/tcp, 443/tcp, 443/udp"},
-		"no rights":                       {fresh(t, "ROOT=1", "ROOT=0"), vpn, "kept kept kept kept", ""},
-		"no systemd":                      {fresh(t, "SYSTEMD=1\n", ""), vpn, "kept kept planned planned", ""},
+		"new server":                      {fresh(t), vpn, "planned planned planned planned planned", "22/tcp, 443/tcp, 443/udp"},
+		"prepared by the role":            {parse(t, prepared), with(func(o *Options) { o.Ports = o.Ports[:1] }), "ready ready ready ready planned", ""},
+		"left out":                        {fresh(t), with(func(o *Options) { o.Skip = []string{PartSSH, PartSwap} }), "skipped planned planned skipped planned", "22/tcp, 443/tcp, 443/udp"},
+		"settings of sshd never loaded":   {fresh(t, "SSH_LOADED_READ=1", "SSH_LOADED_READ=1\nSSH_NEWER=/etc/ssh/sshd_config"), vpn, "kept planned planned planned planned", "22/tcp, 443/tcp, 443/udp"},
+		"passwords off, but never loaded": {fresh(t, "SSH_LOADED_READ=1", "SSH_LOADED_READ=1\nSSH_NEWER=/etc/ssh/sshd_config", "passwordauthentication yes", "passwordauthentication no"), vpn, "kept planned planned planned planned", "22/tcp, 443/tcp, 443/udp"},
+		"nobody knows what sshd loaded":   {fresh(t, "SSH_LOADED_READ=1\n", ""), vpn, "kept planned planned planned planned", "22/tcp, 443/tcp, 443/udp"},
+		"a port of sshd without listener": {fresh(t, "0.0.0.0:22", "0.0.0.0:2222"), vpn, "kept planned planned planned planned", "22/tcp, 2222/tcp, 443/tcp, 443/udp"},
+		"sshd is not a service":           {fresh(t, "SSH_UNIT=ssh.service", "SSH_UNIT="), vpn, "kept planned planned planned planned", "22/tcp, 443/tcp, 443/udp"},
+		"a socket starts sshd":            {fresh(t, "SSH_UNIT=ssh.service\nSSH_LOADED_READ=1", "SSH_UNIT=ssh.socket"), vpn, "planned planned planned planned planned", "22/tcp, 443/tcp, 443/udp"},
+		"no rights":                       {fresh(t, "ROOT=1", "ROOT=0"), vpn, "kept kept kept kept kept", ""},
+		"no systemd":                      {fresh(t, "SYSTEMD=1\n", ""), vpn, "kept kept planned planned kept", ""},
 		"the key does not work": {
-			fresh(t), with(func(o *Options) { o.NoKeyLogin = true }), "kept kept planned planned", ""},
-		"nothing known": {parse(t, "ROOT=1\nSYSTEMD=1\nEND=1\n"), vpn, "kept kept kept kept", ""},
+			fresh(t), with(func(o *Options) { o.NoKeyLogin = true }), "kept kept planned planned planned", ""},
+		"nothing known": {parse(t, "ROOT=1\nSYSTEMD=1\nEND=1\n"), vpn, "kept kept kept kept kept", ""},
 
 		"every port of SSH is opened": {
 			fresh(t, "0.0.0.0:22", "0.0.0.0:2222", "LISTEN_READ=1", "LISTEN_READ=1\nLISTEN=tcp LISTEN 0 128 0.0.0.0:2222 0.0.0.0:*", "192.0.2.1 22", "192.0.2.1 2022"),
-			with(func(o *Options) { o.SSHPort = 2200 }), "planned planned planned planned", "22/tcp, 2222/tcp, 2022/tcp, 2200/tcp, 443/tcp, 443/udp"},
-		"port of SSH not known":     {fresh(t, "SSHD_READ=1\n", ""), vpn, "kept kept planned planned", ""},
-		"ports in use not known":    {fresh(t, "LISTEN_READ=1\n", ""), vpn, "kept kept planned planned", ""},
-		"another firewall":          {fresh(t, "UFW=0", "UFW=0\nFIREWALLD=1"), vpn, "planned kept planned planned", ""},
-		"own rules close":           {fresh(t, "-P INPUT ACCEPT", "-P INPUT DROP"), vpn, "planned kept planned planned", ""},
-		"a rule closes SSH":         {fresh(t, "UFW=0", ufwOff+"\nUFW_RULE=ufw deny 22/tcp"), vpn, "planned kept planned planned", ""},
-		"a rule opens SSH for some": {fresh(t, "UFW=0", ufwOff+"\nUFW_RULE=ufw allow from 192.0.2.0/24 to any port 22 proto tcp"), vpn, "planned kept planned planned", ""},
-		"a rule closes a profile":   {fresh(t, "UFW=0", ufwOff+"\nUFW_RULE=ufw deny 443/udp"), vpn, "planned planned planned planned", "22/tcp, 443/tcp"},
+			with(func(o *Options) { o.SSHPort = 2200 }), "planned planned planned planned planned", "22/tcp, 2222/tcp, 2022/tcp, 2200/tcp, 443/tcp, 443/udp"},
+		"port of SSH not known":     {fresh(t, "SSHD_READ=1\n", ""), vpn, "kept kept planned planned planned", ""},
+		"ports in use not known":    {fresh(t, "LISTEN_READ=1\n", ""), vpn, "kept kept planned planned planned", ""},
+		"another firewall":          {fresh(t, "UFW=0", "UFW=0\nFIREWALLD=1"), vpn, "planned kept planned planned planned", ""},
+		"own rules close":           {fresh(t, "-P INPUT ACCEPT", "-P INPUT DROP"), vpn, "planned kept planned planned planned", ""},
+		"a rule closes SSH":         {fresh(t, "UFW=0", ufwOff+"\nUFW_RULE=ufw deny 22/tcp"), vpn, "planned kept planned planned planned", ""},
+		"a rule opens SSH for some": {fresh(t, "UFW=0", ufwOff+"\nUFW_RULE=ufw allow from 192.0.2.0/24 to any port 22 proto tcp"), vpn, "planned kept planned planned planned", ""},
+		"a rule closes a profile":   {fresh(t, "UFW=0", ufwOff+"\nUFW_RULE=ufw deny 443/udp"), vpn, "planned planned planned planned planned", "22/tcp, 443/tcp"},
 		"only a port is missing": {
-			fresh(t, "UFW=0", ufwOn+"\nUFW_RULE=ufw allow 22/tcp\nUFW_RULE=ufw allow 443/tcp"), vpn, "planned planned planned planned", "443/udp"},
+			fresh(t, "UFW=0", ufwOn+"\nUFW_RULE=ufw allow 22/tcp\nUFW_RULE=ufw allow 443/tcp"), vpn, "planned planned planned planned planned", "443/udp"},
 		"one more port": {
-			fresh(t), with(func(o *Options) { o.Allow = []Port{{8443, "tcp"}, {443, "tcp"}} }), "planned planned planned planned", "22/tcp, 443/tcp, 443/udp, 8443/tcp"},
+			fresh(t), with(func(o *Options) { o.Allow = []Port{{8443, "tcp"}, {443, "tcp"}} }), "planned planned planned planned planned", "22/tcp, 443/tcp, 443/udp, 8443/tcp"},
 
-		"timer masked on purpose": {parse(t, prepared, "apt-daily.timer enabled", "apt-daily.timer masked"), with(func(o *Options) { o.Ports = nil }), "ready ready kept ready", ""},
-		"swap file not in use":    {fresh(t, "ROOT=1", "ROOT=1\nSWAPFILE=1"), vpn, "planned planned planned kept", "22/tcp, 443/tcp, 443/udp"},
-		"full disk":               {fresh(t, "DISK_FREE=9000000", "DISK_FREE=2000000"), vpn, "planned planned planned kept", "22/tcp, 443/tcp, 443/udp"},
-		"enough memory":           {fresh(t, "MemTotal=980000", "MemTotal=4000000"), vpn, "planned planned planned ready", "22/tcp, 443/tcp, 443/udp"},
+		"timer masked on purpose": {parse(t, prepared, "apt-daily.timer enabled", "apt-daily.timer masked"), with(func(o *Options) { o.Ports = nil }), "ready ready kept ready planned", ""},
+		"swap file not in use":    {fresh(t, "ROOT=1", "ROOT=1\nSWAPFILE=1"), vpn, "planned planned planned kept planned", "22/tcp, 443/tcp, 443/udp"},
+		"full disk":               {fresh(t, "DISK_FREE=9000000", "DISK_FREE=2000000"), vpn, "planned planned planned kept planned", "22/tcp, 443/tcp, 443/udp"},
+		"enough memory":           {fresh(t, "MemTotal=980000", "MemTotal=4000000"), vpn, "planned planned planned ready planned", "22/tcp, 443/tcp, 443/udp"},
 	} {
 		plan := NewPlan(test.facts, test.options)
 		if got := states(plan); got != test.want {
@@ -203,7 +203,7 @@ func TestGuardedScriptOrder(t *testing.T) {
 	if strings.Index(change, "sshd -t") > strings.LastIndex(change, "reload_ssh") {
 		t.Error("sshd reads the file before it is checked")
 	}
-	for _, all := range []string{script, change, undoScript, ConfirmScript, UndoScript, plan.PackagesScript(), UpdatesScript, SwapScript} {
+	for _, all := range []string{script, change, undoScript, ConfirmScript, UndoScript, plan.PackagesScript(), UpdatesScript, SwapScript, plan.Step(PartSystem).Setting(SettingTime).Script()} {
 		for _, never := range []string{"ufw reset", "ufw limit", "daemon.json", "restart ssh", "restart docker"} {
 			if strings.Contains(all, never) {
 				t.Errorf("a script has %q", never)

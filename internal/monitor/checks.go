@@ -182,7 +182,9 @@ func Evaluate(in Inputs, limits Limits, open []string) []Result {
 	if backends := facts.Backends; backends != nil {
 		add("backends", facts.At, docker && agent.Answers && !broken["haproxy"] && !broken["xray"], when(backends.Usable == 0, Critical), doctorCommand, "none of the %d servers behind this entry works", backends.All)
 	} else {
-		add("backends", facts.At, false, Good, "", "")
+		// Without HAProxy the server is no entry any more, so nothing can be wrong behind it.
+		_, entry := broken["haproxy"]
+		add("backends", facts.At, docker && !entry, Good, "", "")
 	}
 
 	if c := facts.Certificate; c != nil {

@@ -63,12 +63,14 @@ func (a *App) newServerProtectCmd() *cobra.Command {
 	var options protectOptions
 	cmd := &cobra.Command{
 		Use:   "protect <server>",
-		Short: "Protect a server: logins only with a key, firewall, security updates, swap",
+		Short: "Protect a server: logins only with a key, firewall, security updates, swap, settings of the system",
 		Long: `Protect a server: SSH logins only with a key, a firewall (ufw), security updates that install
-themselves, and a swap file on a server with little memory.
+themselves, a swap file on a server with little memory, and settings of the system for a server that runs for months:
+the table of connections, the size of the journal, a restart after a crash of the kernel, containers that go on while
+Docker restarts, the clock, and fail2ban where logins with a password stay on.
 
 It shows a plan and asks once. It changes only what is missing, so it can run again. The port of SSH and the
-rules that the firewall has already stay as they are.
+rules that the firewall has already stay as they are, and so do settings that somebody made.
 
 The server takes a change of the SSH logins and of the firewall back by itself after 5 minutes, unless a new
 connection with your key works before. --dry-run shows the plan and changes nothing.`,
@@ -167,7 +169,7 @@ func (a *App) serverProtect(srv model.Server, options protectOptions) error {
 	if err != nil && len(failures) == 0 {
 		return err
 	}
-	result, err := a.protectionAfter(srv, options, plan, failures)
+	result, err := a.protectionAfter(srv, plan, failures)
 	a.showProtection(srv, result, err != nil)
 	return err
 }
@@ -260,7 +262,10 @@ func (a *App) keyLogin(srv model.Server, script string, output *string) error {
 	return err
 }
 
-// applyProtection makes the planned changes and returns what went wrong, by part.
+// settingKey names a setting of the system among the parts.
+func settingKey(name string) string { return protect.PartSystem + " (" + name + ")" }
+
+// applyProtection makes the planned changes and returns what went wrong, by part or setting.
 func (a *App) applyProtection(srv model.Server, plan protect.Plan) map[string]error {
 	failures := map[string]error{}
 	fail := func(err error, parts ...string) {
@@ -290,6 +295,19 @@ func (a *App) applyProtection(srv model.Server, plan protect.Plan) map[string]er
 	}
 	if plan.Changes(protect.PartSwap) {
 		fail(run(protectChangeTimeout, protect.SwapScript), protect.PartSwap)
+	}
+	for _, setting := range plan.Step(protect.PartSystem).Settings {
+		if setting.State != protect.Planned {
+			continue
+		}
+		timeout := protectChangeTimeout
+		if setting.Installs() {
+			timeout = protectPackagesTimeout
+		}
+		// Each one stands alone: it takes itself back, and the others go on.
+		if err := run(timeout, setting.Script()); err != nil {
+			failures[settingKey(setting.Name)] = err
+		}
 	}
 	if plan.Guarded() && failures[protect.PartFirewall] == nil {
 		fail(a.guardedChange(srv, plan), protect.PartSSH, protect.PartFirewall)
@@ -378,45 +396,63 @@ func (a *App) takeProtectionBack(srv model.Server) (stays bool, err error) {
 }
 
 // protectionAfter reads the server again: only what it says now counts as done.
-func (a *App) protectionAfter(srv model.Server, options protectOptions, before protect.Plan, failures map[string]error) (protect.Plan, error) {
+func (a *App) protectionAfter(srv model.Server, before protect.Plan, failures map[string]error) (protect.Plan, error) {
 	result := before
 	result.Steps = slices.Clone(before.Steps)
 	facts, readErr := a.readProtection(a.newReader(), sshFromServer(srv))
-	allow, _ := protect.ParsePorts(options.allow)
-	skip, _ := protect.ParseParts(options.skip)
-	now := protect.NewPlan(facts, protect.Options{SSHPort: srv.SSHPort, Ports: firewallPorts(srv), Allow: allow, Skip: skip})
+	now := before.Again(facts)
 	done, code := 0, ""
 	var problems []string
 	parts := map[string][]string{} // that share a problem, as the logins and the firewall can
-	for i, step := range result.Steps {
-		if step.State != protect.Planned {
-			continue
-		}
-		err := failures[step.Part]
-		guarded := step.Part == protect.PartSSH || step.Part == protect.PartFirewall
-		switch after := now.Step(step.Part); {
-		case err != nil && readErr == nil && after.State == protect.Ready && (!guarded || facts.Unfinished == ""):
+	// outcome says what became of a planned change, and why it failed.
+	outcome := func(name string, after protect.State, text string, settled bool) (protect.State, string) {
+		err := failures[name]
+		switch {
+		case err != nil && readErr == nil && after == protect.Ready && settled:
 			err = nil // it is in force, and nothing takes it back: only an answer was lost
 		case err != nil:
 		case readErr != nil:
 			err = fmt.Errorf("the result could not be read: %w", readErr)
-		case after.State != protect.Ready:
-			err = fmt.Errorf("the server does not show the change: %s", after.Text)
+		case after != protect.Ready:
+			err = fmt.Errorf("the server does not show the change: %s", text)
 		}
 		if err == nil {
-			result.Steps[i].State = protect.Done
 			done++
-			continue
+			return protect.Done, ""
 		}
-		text := errtext.Message(errorDetail(err))
-		result.Steps[i].State, result.Steps[i].Next = protect.Failed, text
+		problem := errtext.Message(errorDetail(err))
 		if code == "" {
 			code = errtext.Code(err)
 		}
-		if parts[text] == nil {
-			problems = append(problems, text)
+		if parts[problem] == nil {
+			problems = append(problems, problem)
 		}
-		parts[text] = append(parts[text], step.Part)
+		parts[problem] = append(parts[problem], name)
+		return protect.Failed, problem
+	}
+	for i, step := range result.Steps {
+		if step.State != protect.Planned {
+			continue
+		}
+		after := now.Step(step.Part)
+		if step.Part == protect.PartSystem {
+			step.Settings = slices.Clone(step.Settings)
+			for j, setting := range step.Settings {
+				if setting.State != protect.Planned {
+					continue
+				}
+				is := after.Setting(setting.Name)
+				step.Settings[j].State, step.Settings[j].Next = outcome(settingKey(setting.Name), is.State, is.Text, true)
+			}
+			result.Steps[i] = step.Summed()
+			continue
+		}
+		guarded := step.Part == protect.PartSSH || step.Part == protect.PartFirewall
+		state, next := outcome(step.Part, after.State, after.Text, !guarded || facts.Unfinished == "")
+		result.Steps[i].State = state
+		if state == protect.Failed {
+			result.Steps[i].Next = next
+		}
 	}
 	for i, text := range problems {
 		problems[i] = strings.Join(parts[text], " and ") + ": " + text
@@ -475,7 +511,7 @@ func (a *App) showProtection(srv model.Server, plan protect.Plan, failed bool) {
 	printProtection(a.output(), srv.Name, plan)
 }
 
-var protectTitles = map[string]string{protect.PartSSH: "SSH logins", protect.PartFirewall: "Firewall", protect.PartUpdates: "Security updates", protect.PartSwap: "Swap"}
+var protectTitles = map[string]string{protect.PartSSH: "SSH logins", protect.PartFirewall: "Firewall", protect.PartUpdates: "Security updates", protect.PartSwap: "Swap", protect.PartSystem: "System settings"}
 
 var protectStates = map[protect.State]string{
 	protect.Ready: "ok", protect.Planned: "will change", protect.Skipped: "left out", protect.Kept: "stays as it is", protect.Done: "done", protect.Failed: "failed",
@@ -494,6 +530,12 @@ func printProtection(out io.Writer, server string, plan protect.Plan) {
 			fmt.Fprintf(out, "      %s\n", step.Next)
 		}
 		previous = step.Next
+		for _, setting := range step.Settings {
+			fmt.Fprintf(out, "      [%s] %s: %s\n", protectStates[setting.State], setting.Title(), setting.Text)
+			if setting.Next != "" {
+				fmt.Fprintf(out, "          %s\n", setting.Next)
+			}
+		}
 	}
 	if len(plan.Closes) > 0 {
 		title := "These ports are in use, and the firewall closes them for other computers:"
@@ -520,14 +562,16 @@ func printProtection(out io.Writer, server string, plan protect.Plan) {
 	if plan.Guarded() {
 		fmt.Fprintf(out, "The server takes the change of the SSH logins and of the firewall back by itself after %d minutes, unless a new connection with your key works before.\n", int(protectUndoAfter.Minutes()))
 	}
-	acted := slices.ContainsFunc(plan.Steps, func(s protect.Step) bool { return s.State == protect.Done || s.State == protect.Failed })
+	acted := slices.ContainsFunc(plan.Steps, func(s protect.Step) bool {
+		return s.State == protect.Done || s.State == protect.Failed || slices.ContainsFunc(s.Settings, func(s protect.Setting) bool { return s.State == protect.Done })
+	})
 	switch {
 	case !acted && plan.Unfinished():
 		// The note above tells what happens to the earlier change.
 	case !acted && !plan.Changes():
 		text := protectNothing
 		if slices.ContainsFunc(plan.Steps, func(s protect.Step) bool { return s.State == protect.Kept }) {
-			text += "; the parts that stay as they are need you"
+			text += "; look at what stays as it is"
 		}
 		fmt.Fprintln(out, text)
 	case protectionComplete(plan):

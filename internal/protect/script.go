@@ -1,11 +1,11 @@
 // Package protect reads how a server is protected: logins over SSH, the firewall, security updates,
-// swap, the table of tracked connections and the ports in use. The facts come from one shell script
+// swap, the settings of the system and the ports in use. The facts come from one shell script
 // that changes nothing. What could not be read stays "not known" and is never reported as missing.
 package protect
 
 // Script is the POSIX sh script that prints the facts Parse reads. sshd, ufw and the owners of ports
 // need administrator rights; the rest is readable for every user.
-const Script = `LC_ALL=C; export LC_ALL
+var Script = `LC_ALL=C; export LC_ALL
 PATH="$PATH:/usr/local/sbin:/usr/sbin:/sbin"; export PATH
 has() { command -v "$1" >/dev/null 2>&1; }
 limit=""
@@ -28,6 +28,13 @@ prefixed() {
   fi
 }
 active() { has systemctl && systemctl is-active --quiet "$1" 2>/dev/null; }
+# loaded_at UNIT prints when a service last started or read its settings again, in seconds.
+loaded_at() {
+  at=$(TZ=UTC systemctl show "$1" -p StateChangeTimestamp 2>/dev/null)
+  at=${at#*=}
+  if [ -z "$at" ]; then return 1; fi
+  date -u -d "$at" +%s 2>/dev/null
+}
 
 if [ -d /run/systemd/system ] && has systemd-run; then echo SYSTEMD=1; fi
 if active ` + undoUnit + `.timer || active ` + undoUnit + `.service || active ` + bootUnit + `.service || active ` + changeUnit + `.service; then
@@ -47,9 +54,7 @@ for unit in ssh.service sshd.service ssh.socket sshd.socket; do
 done
 echo "SSH_UNIT=$ssh_unit"
 case "$ssh_unit" in *.service)
-  since=$(TZ=UTC systemctl show "$ssh_unit" -p StateChangeTimestamp 2>/dev/null)
-  since=${since#*=}
-  if [ -n "$since" ] && since=$(date -u -d "$since" +%s 2>/dev/null); then
+  if since=$(loaded_at "$ssh_unit"); then
     # Only root can look into the folder on some servers.
     if newer=$(as_root sh -c '
       for file in /etc/ssh/sshd_config /etc/ssh/sshd_config.d /etc/ssh/sshd_config.d/*.conf; do
@@ -123,7 +128,7 @@ for name in count max; do
   # The shell reads byte by byte, which these files do not allow; cat reads them at once.
   echo "CONNTRACK_$name=$(cat "/proc/sys/net/netfilter/nf_conntrack_$name" 2>/dev/null)"
 done
-
+` + systemFacts + `
 echo "IP_FORWARD=$(cat /proc/sys/net/ipv4/ip_forward 2>/dev/null)"
 for link in /sys/class/net/wg* /sys/class/net/tun[0-9]* /sys/class/net/tap* /sys/class/net/ppp* /sys/class/net/tailscale*; do
   if [ -e "$link" ] && [ "$(cat "$link/operstate" 2>/dev/null)" != down ]; then echo "TUNNEL=${link##*/}"; fi

@@ -300,7 +300,7 @@ func (s *setup) run() error {
 func (s *setup) protectServer(name string) {
 	later := fmt.Sprintf("  You can do it later: xraykeeper server protect %s", name)
 	if s.protect == "no" || s.protect == "" && s.answers == nil {
-		s.say("  Left out. It covers the SSH logins, the firewall, security updates and swap.\n%s", later)
+		s.say("  Left out. It covers the SSH logins, the firewall, security updates, swap and settings of the system.\n%s", later)
 		return
 	}
 	var plan bytes.Buffer

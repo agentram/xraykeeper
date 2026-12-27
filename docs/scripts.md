@@ -64,12 +64,12 @@ xraykeeper user add anna boris --json
 | `server backend list` | `proxy`, `backends`: `server`, `priority`, `enabled` |
 | `server backup list` | `workspace` and `server`: `created`, `reason`, `bytes`, `path` |
 | `server free-space` | `server`, `removed`, `images`: `name`, `bytes` |
-| `server protect` | `server`, `steps`: `part` (`ssh`, `firewall`, `updates`, `swap`), `state` (`ready`, `planned`, `skipped`, `kept` for a part that it cannot change safely, `done`, `failed`), `text`, `next`; `closes`: `port`, `network`, `process`; `notes`. Without `--yes` it changes nothing and ends with `PROTECT_CONFIRM_REQUIRED`; add `--dry-run` for the plan |
+| `server protect` | `server`, `steps`: `part` (`ssh`, `firewall`, `updates`, `swap`, `system`), `state` (`ready`, `planned`, `skipped`, `kept` for a part that it cannot change safely, `done`, `failed`), `text`, `next`, and for `system` also `settings`: `name` (`conntrack`, `journal`, `panic`, `live-restore`, `time`, `fail2ban`), `state`, `text`, `next`; `closes`: `port`, `network`, `process`; `notes`. Without `--yes` it changes nothing and ends with `PROTECT_CONFIRM_REQUIRED`; add `--dry-run` for the plan |
 | `server inspect` | A list of host keys: `fingerprint`, `line` |
 | `user list` | `server`, `users`: `username`, `email`, `state` (`ok`, `expiring`, `expired`, `disabled`, `blocked`), `enabled`, `expiry_date`, `renewal`, `quota_day`, `quota_bytes`, `used_bytes`, `source_networks` (networks of the last 24 hours), `many_networks`. The last four are missing when the server does not answer or does not say it. `allowance`: `gb`, `day`, `start`, `used_bytes`, or `null` |
 | `user show` | The record of one user, as without `--json`. It has the UUID, which gives access |
 | `user top`, `stats user` | `server`, `date`, `users`: `username`, `email`, `uplink_bytes`, `downlink_bytes` |
-| `user new-link` | `username`, `address` (`keep`, `new`, `none`), `sendLink`, `waiting` (servers where the old link still works), `message`. The new address or the links are in `content`. Without `--yes` it changes nothing and ends with `CONFIRM_REQUIRED`; a person with a subscription also needs `--keep-address` or `--new-address` |
+| `user new-link` | `username`, `address` (`keep`, `new`, `none`), `sendLink`, `waiting` (servers where the old link still works), `deliveryWaits` (the server that delivers the subscriptions does not have the change yet), `message`. The new address or the links are in `content`. Without `--yes` it changes nothing and ends with `CONFIRM_REQUIRED`; a person with a subscription also needs `--keep-address` or `--new-address` |
 | `user links`, `user add --links` | `folder`, `files`: `username`, `file`; `without_access` |
 | `group list` | `groups`: `name`, `servers`, `people`, `peopleTotal` |
 | `group show` | One group with the same fields |

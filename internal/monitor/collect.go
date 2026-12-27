@@ -55,6 +55,11 @@ func (c Collector) Collect(ctx context.Context) Facts {
 	if containers, err := c.containers(ctx); err == nil {
 		facts.DockerWorks, facts.Containers = true, containers
 	}
+	if stopped := slices.ContainsFunc(facts.Containers, func(one Container) bool { return one.Service == "xraykeeper-agent" && one.Problem != "" }); stopped {
+		// Another program could listen on its port meanwhile, and it must not get the token.
+		facts.Agent = &Agent{}
+		return facts
+	}
 	c.agent(ctx, env, &facts)
 	return facts
 }
