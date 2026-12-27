@@ -122,7 +122,7 @@ See [subscriptions](subscriptions.md) for how delivery works.
 ./xraykeeper user diagnose --server <server> --username <user> --since 24h
 ```
 
-Many source networks for one user often mean a shared link, but one phone that moves between Wi-Fi and mobile data looks similar. To separate people, create a user for each of them, send new links and then disable the shared user.
+Many source networks for one user often mean a shared link, but one phone that moves between Wi-Fi and mobile data looks similar. To separate people, create a user for each of them, send new links and then disable the shared user. When the link got into other hands, [give the user a new one](cli.md#a-new-link).
 
 ## Ask for help
 

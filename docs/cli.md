@@ -299,7 +299,7 @@ Generate the client credential:
 ```
 
 The `vless://` link and QR code are secrets.
-Anyone who has them can use that profile until you disable or remove the user.
+Anyone who has them can use that profile until you disable or remove the user, or [give the user a new link](#a-new-link).
 
 `user export --format xray-checker` writes private JSON client configurations instead of links and QR codes. `user probe` checks HTTPS traffic through the same client parameters from the operator machine. Both require an active user and an enabled profile. See [traffic probes and Xray Checker](probes.md) for commands and monitoring setup.
 
@@ -360,6 +360,24 @@ Top traffic consumers:
 
 When you add a new enabled VPN server, users are materialized from canonical local state during deploy.
 You should not need a separate sync command for normal multi-server operation.
+
+### A new link
+
+When a link got into other hands, or a phone is lost:
+
+```bash
+./xraykeeper --dry-run user new-link alice
+./xraykeeper user new-link alice
+```
+
+The user gets a new ID on every server, and the old link stops. The name, the limit, the end date, the groups, the notes and the traffic stay. A subscription gets the new ID by itself, and the command asks whether its address changes too: `--keep-address` when only a single link got out, `--new-address` when somebody else has the address or the phone. With a new address the old one ends, together with its setup codes and the updates of the phones that were set up with a code. The command prints what to send, with a text for the user in the language of `--lang` (`en`, `ru` or `zh`). In a script add `--yes`.
+
+- A server that does not answer keeps the old ID until it gets the change, and the command names it. Run the same command again to finish; it makes no other ID. `--again` makes one. The next change of users and a deploy finish it too, and so does XrayKeeper Desk while it is open. Until then `doctor` fails for that server.
+- QR codes, files and single links that you made before do not work any more. Subscriptions that you prepared in another folder with `user invite` keep the old ID: make them again.
+- A server that comes back from an older backup or an image of its disk can have the old ID. `server restore` takes it away, and `doctor` finds it.
+- Xray before 26.12.22 can keep a connection that is open at that moment. The command names such servers; update them with `update apply`.
+
+`user list` shows from how many networks each user connected in the last 24 hours and marks more than 10. This is a first guess of a limit: a person who travels has many networks too. Behind a CDN or an HA entry the server does not see the networks of people. After a new link the count has the networks of the old one for up to 24 hours.
 
 ### Several users at once
 
