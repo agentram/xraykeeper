@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"path/filepath"
@@ -354,13 +355,44 @@ func TestHAPoolHasTheSamePeople(t *testing.T) {
 	if f.user("second", "alice") == nil {
 		t.Fatal("a dry run took the access away")
 	}
-	f.mustRun("server", "backend", "detach", "--proxy", "entry", "--backend", "second")
+	// The link and the people are saved together, so a repeat after a failure does all of it.
+	detach := []string{"server", "backend", "detach", "--proxy", "entry", "--backend", "second"}
+	f.refuseSaves(true)
+	f.failRun([]string{"no room"}, detach...)
+	f.refuseSaves(false)
+	f.mustRun(detach...)
 	if f.user("second", "alice") != nil {
 		t.Fatal("the detached backend keeps alice")
 	}
 	wantNames(t, "waiting on second", f.waiting("second"), "alice")
 	f.deploy("second")
 	f.onServer("second", "alice", false)
+
+	attach := []string{"server", "backend", "attach", "--proxy", "entry", "--backend", "second"}
+	f.refuseSaves(true)
+	f.failRun([]string{"no room"}, attach...)
+	f.refuseSaves(false)
+	f.mustRun(attach...)
+	if f.user("second", "alice") == nil {
+		t.Fatal("the attached backend does not have alice")
+	}
+}
+
+// refuseSaves makes the workspace refuse, or accept again, the list of what servers wait for.
+func (f *fleet) refuseSaves(refuse bool) {
+	f.t.Helper()
+	db, err := sql.Open("sqlite", filepath.Join(f.dir, "xraykeeper.db"))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	defer db.Close()
+	statement := "DROP TRIGGER refuse"
+	if refuse {
+		statement = "CREATE TRIGGER refuse BEFORE INSERT ON pending_user_changes BEGIN SELECT RAISE(ABORT, 'no room'); END"
+	}
+	if _, err := db.Exec(statement); err != nil {
+		f.t.Fatal(err)
+	}
 }
 
 func TestServerRemovalKeepsPeopleOfAGroup(t *testing.T) {

@@ -34,6 +34,8 @@ type UserChanges struct {
 	Accepted bool
 	// DisableServer is the ID of a server that is taken out of use with this change.
 	DisableServer int64
+	// Attach is a VPN server that an entry gets with this change, and Detach one that it loses.
+	Attach, Detach *model.ProxyBackend
 	// Groups are all groups after the change. They are saved only when SetGroups is set.
 	Groups    []model.Group
 	SetGroups bool
@@ -45,7 +47,7 @@ type UserChanges struct {
 
 // Empty reports whether there is nothing to save.
 func (c UserChanges) Empty() bool {
-	return len(c.Add)+len(c.Update)+len(c.Delete)+len(c.Pending)+len(c.WithoutServer)+len(c.Forget) == 0 && c.EnableServer == 0 && c.DisableServer == 0 && !c.SetGroups
+	return len(c.Add)+len(c.Update)+len(c.Delete)+len(c.Pending)+len(c.WithoutServer)+len(c.Forget) == 0 && c.EnableServer == 0 && c.DisableServer == 0 && c.Attach == nil && c.Detach == nil && !c.SetGroups
 }
 
 // SaveUserChanges writes the wanted state of users and what the servers still have to apply.
@@ -104,6 +106,16 @@ func (s *Store) SaveUserChanges(ctx context.Context, changes UserChanges) error 
 		}
 		if changes.EnableServer != 0 {
 			if err := enableServer(ctx, tx, changes, stamp); err != nil {
+				return err
+			}
+		}
+		if changes.Attach != nil {
+			if err := upsertProxyBackend(ctx, tx, changes.Attach); err != nil {
+				return err
+			}
+		}
+		if changes.Detach != nil {
+			if err := deleteProxyBackend(ctx, tx, changes.Detach.ProxyServerID, changes.Detach.BackendServerID); err != nil {
 				return err
 			}
 		}

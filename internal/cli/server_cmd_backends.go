@@ -105,14 +105,8 @@ func (a *App) newServerBackendAttachCmd() *cobra.Command {
 					return fmt.Errorf("assign proxy_service_uuid to backend %s: %w", server.Name, err)
 				}
 			}
-			if err := a.store.UpsertProxyBackend(a.ctx, &model.ProxyBackend{
-				ProxyServerID:   proxy.ID,
-				BackendServerID: backend.ID,
-				Enabled:         true,
-				Priority:        priority,
-			}); err != nil {
-				return err
-			}
+			// The link and the people go together: after a half of it, a repeat would find nothing to do.
+			plan.changes.Attach = &model.ProxyBackend{ProxyServerID: proxy.ID, BackendServerID: backend.ID, Enabled: true, Priority: priority}
 			if err := a.store.SaveUserChanges(a.ctx, plan.changes); err != nil {
 				return err
 			}
@@ -161,9 +155,7 @@ func (a *App) newServerBackendDetachCmd() *cobra.Command {
 				a.dryRunSummary()
 				return nil
 			}
-			if err := a.store.DeleteProxyBackend(a.ctx, proxy.ID, backend.ID); err != nil {
-				return err
-			}
+			plan.changes.Detach = &model.ProxyBackend{ProxyServerID: proxy.ID, BackendServerID: backend.ID}
 			if err := a.store.SaveUserChanges(a.ctx, plan.changes); err != nil {
 				return err
 			}
