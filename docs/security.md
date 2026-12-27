@@ -202,25 +202,19 @@ Pending MOTD updates can still appear for normal Ubuntu updates, Docker packages
 
 Ansible does not reboot hosts by default. Reboots remain an explicit operator maintenance action.
 
-## Optional Tor exit-node host profile
+## Blocking of Tor exits with Ansible
 
-Ansible can optionally block Tor exit IPs at host level for `443/tcp` only.
+`xraykeeper_block_tor_exit_nodes: true` does not keep Tor exits away from the VPN. Its rule is in the `INPUT` chain, and Docker redirects the ports that containers publish, such as `443/tcp`, before that chain. It covers only programs that run on the server without Docker. It is off by default.
 
-Defaults:
+To remove it, set `xraykeeper_block_tor_exit_nodes: false` and run the security playbook again, or run this on the server as root:
 
-- `xraykeeper_block_tor_exit_nodes: false`
-- `xraykeeper_tor_exit_block_port: 443`
-- `xraykeeper_tor_exit_list_url: https://check.torproject.org/torbulkexitlist`
-- `xraykeeper_tor_update_schedule: daily`
-
-Implementation behavior:
-
-- daily systemd timer refreshes list
-- atomic update through `ipset` temp set + `swap`
-- fail-open: fetch/parse errors do not wipe existing set/rules
-- scope is limited to INPUT `tcp/443` to avoid collateral impact on other ports/services
-
-Disable path removes timer/service/rule/set.
+```bash
+systemctl disable --now xraykeeper-tor-exit-update.timer
+rm -f /etc/systemd/system/xraykeeper-tor-exit-update.{service,timer} /usr/local/sbin/xraykeeper-tor-exit-update.sh
+systemctl daemon-reload
+iptables -D INPUT -p tcp --dport 443 -m set --match-set xraykeeper_tor_exit src -j DROP
+ipset destroy xraykeeper_tor_exit
+```
 
 ## Loopback conflict policy
 

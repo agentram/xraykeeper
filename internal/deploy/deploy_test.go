@@ -75,6 +75,38 @@ func TestAnsibleCamouflageCertsReadableByXrayRuntimeGroup(t *testing.T) {
 	}
 }
 
+func TestAnsibleNeverLocksOutOrOverwritesAServer(t *testing.T) {
+	t.Parallel()
+
+	read := func(path string) string {
+		t.Helper()
+		raw, err := os.ReadFile("../../ansible/roles/" + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	security := read("security/tasks/main.yml")
+	if first, _, _ := strings.Cut(security, "\n\n"); !strings.Contains(first, "ansible.builtin.include_tasks: ssh-port.yml") {
+		t.Fatalf("the security role must check the SSH port before anything else, first task:\n%s", first)
+	}
+	guard := read("security/tasks/ssh-port.yml")
+	for _, want := range []string{"sshd -T", "check_mode: false", "ansible.builtin.assert", "difference(['22'])"} {
+		if !strings.Contains(guard, want) {
+			t.Fatalf("SSH port check misses %q", want)
+		}
+	}
+	for _, task := range strings.Split(read("xraykeeper_host/tasks/main.yml"), "\n- name: ") {
+		writes := false
+		for _, dest := range []string{`dest: "{{ xraykeeper_deploy_root }}/.env"`, `dest: "{{ xraykeeper_xray_config_path }}"`, `dest: "{{ xraykeeper_deploy_root }}/"`} {
+			writes = writes || strings.Contains(task, dest)
+		}
+		if writes && !strings.Contains(task, "\n    force: false\n") {
+			t.Fatalf("task can overwrite a working server:\n%s", task)
+		}
+	}
+}
+
 type fakeRunner struct {
 	execCmds []string
 	uploads  []string

@@ -4,6 +4,24 @@ All notable changes to this project will be documented in this file.
 
 The format is based on Keep a Changelog and this repository uses plain semantic versions without a `v` prefix.
 
+## 2.5.0
+
+The Ansible playbooks **go away in 2.6.0**. What they set on a server stays and keeps working. A new server does not
+need them.
+
+Ansible, until then:
+
+- The security role stops when SSH of the server listens on a port other than 22. Its firewall opens only that port,
+  so before it locked you out (#200).
+- The playbooks never write over an existing `.env` or `xray/config.json` (#200).
+- The documentation says that the blocking of Tor exits does not cover the ports of the VPN, and how to remove it
+  (#200).
+
+Protection of a server:
+
+- The guide for the first server says that password logins stay on and that there is no firewall, with the steps to
+  change both (#200).
+
 ## 2.4.0
 
 Links, keys, subscriptions in use and settings stay the same. The next deploy recreates the containers, as every

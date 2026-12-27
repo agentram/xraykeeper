@@ -32,6 +32,55 @@ A firewall can be in two places: in the panel of the provider, and on the server
 ssh root@<server-ip> ufw allow 443/tcp
 ```
 
+## Protect the server
+
+`setup` and `server init` do not protect the server itself: **logins with a password stay on, and there is no firewall.** Everybody on the internet can try passwords, and every program on the server can be reached. Do these steps once. They work on Debian and Ubuntu, as root.
+
+1. Check from your computer that your key works without a password. Go on only when this prints `ok`:
+
+   ```bash
+   ssh -i <ssh-private-key> -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no root@<server-ip> echo ok
+   ```
+
+2. Log in, and **keep this window open until step 4 works**. Turn off logins with a password:
+
+   ```bash
+   printf 'PasswordAuthentication no\nKbdInteractiveAuthentication no\n' > /etc/ssh/sshd_config.d/00-xraykeeper.conf
+   sshd -t && systemctl reload ssh
+   sshd -T | grep -E '^(port|passwordauthentication) '
+   ```
+
+   The last command must show `passwordauthentication no`. It also shows the port of SSH for the next step.
+
+3. Turn on the firewall. Open the port of SSH first, or you lock yourself out, then the [ports that you use](#ports):
+
+   ```bash
+   apt-get update && apt-get install -y ufw
+   ufw allow <ssh-port>/tcp
+   ufw allow 443/tcp
+   ufw enable
+   ```
+
+   Docker publishes the ports of the VPN past `ufw`, so closing one of them there does not turn a profile off.
+
+4. Log in from a second window. If that fails, undo the steps in the first one with `ufw disable` and `rm /etc/ssh/sshd_config.d/00-xraykeeper.conf && systemctl reload ssh`.
+
+5. Let security updates install themselves:
+
+   ```bash
+   apt-get install -y unattended-upgrades
+   printf 'APT::Periodic::Update-Package-Lists "1";\nAPT::Periodic::Unattended-Upgrade "1";\n' > /etc/apt/apt.conf.d/20auto-upgrades
+   ```
+
+   They do not restart the server. Restart it yourself when `doctor` asks for it.
+
+6. With 1 GB of memory add swap, so that an update does not run out of memory:
+
+   ```bash
+   fallocate -l 1G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile
+   echo '/swapfile none swap sw 0 0' >> /etc/fstab
+   ```
+
 ## Which profile
 
 A profile is the way in which an app connects. Start with the default and add another one only when somebody's network blocks it.
