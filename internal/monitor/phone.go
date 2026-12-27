@@ -104,8 +104,11 @@ type view struct {
 
 // pause returns how long nothing has to be done.
 func (p *Phone) pause(state *State, now time.Time) time.Duration {
-	if !p.On {
+	if !p.On && state.Phone == nil {
 		return Every
+	}
+	if !p.On { // the rest of the chat has to be cleaned; shorter than a round, because every round starts this again
+		return pollEvery
 	}
 	if state.Phone != nil && state.Phone.Waiting != nil {
 		return time.Second

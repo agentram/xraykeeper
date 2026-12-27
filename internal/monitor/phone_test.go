@@ -11,10 +11,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -573,6 +573,9 @@ func TestTheMessageWithTheState(t *testing.T) {
 	}
 	// Turned off: no buttons are left.
 	s.phone.On = false
+	if pause := s.phone.pause(&s.state, chat.now); pause >= Every {
+		t.Fatalf("a round comes before it every time: %s", pause)
+	}
 	s.service()
 	if m := chat.messages[1]; len(m.keys) != 0 || !strings.Contains(m.text, "turned off") || s.state.Phone != nil {
 		t.Fatalf("%+v", m)
@@ -713,7 +716,7 @@ func TestRootTakesOnlyOrders(t *testing.T) {
 	for name, put := range map[string]func() error{
 		"a link to another file":  func() error { return os.Symlink(secret, place) },
 		"a second name of a file": func() error { return os.Link(secret, place) },
-		"a pipe":                  func() error { return syscall.Mkfifo(place, 0o600) },
+		"a pipe":                  func() error { return exec.CommandContext(t.Context(), "mkfifo", "-m", "600", place).Run() },
 		"a folder":                func() error { return os.MkdirAll(filepath.Join(place, "full"), 0o700) },
 		"a big file": func() error {
 			return os.WriteFile(place, []byte(good(id, OrderRestartVPN)+strings.Repeat(" ", orderAtMost)), 0o600)
