@@ -103,6 +103,7 @@ func TestValidateDeliveryHost(t *testing.T) {
 	for name, srv := range map[string]model.Server{
 		"no 443":    {Name: "b", Domain: "vpn.example.test", PrimaryProfile: model.TransportProfilePlainXHTTP, EnabledProfiles: model.TransportProfilePlainXHTTP},
 		"no port":   {Name: "e", Domain: "vpn.example.test", RealityTarget: "www.example.net", EnabledProfiles: model.TransportProfileRealityTCPVision},
+		"same name": {Name: "f", Domain: "www.example.net", RealityTarget: "www.example.net:443", RealityServerName: "www.Example.net", EnabledProfiles: model.TransportProfileRealityTCPVision},
 		"IP domain": {Name: "c", Domain: "192.0.2.10", EnabledProfiles: model.TransportProfileTLSSelfSNIWeb},
 		"no domain": {Name: "d", EnabledProfiles: model.TransportProfileTLSSelfSNIWeb},
 	} {

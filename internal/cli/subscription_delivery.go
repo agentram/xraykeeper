@@ -139,6 +139,9 @@ func validateDeliveryHost(srv model.Server) error {
 		if !srv.CanShowOwnSite() {
 			return errors.New("subscription delivery needs REALITY or the TLS profile on port 443 of this server")
 		}
+		if err := xraycfg.CheckNames(srv.Domain, srv.RealityServerName); err != nil {
+			return err
+		}
 		if err := xraycfg.CheckTarget(srv.RealityTarget); err != nil {
 			return err
 		}

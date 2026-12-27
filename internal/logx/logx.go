@@ -100,10 +100,13 @@ func Sanitize(value string) string {
 	return diagnosticIP.ReplaceAllString(value, "[address]")
 }
 
-var personValue = regexp.MustCompile(`(?i)\b((?:chat|user|telegram)_?id|user_?name|user)(=|"\s*:\s*)("[^"]*"|[^\s,;}]+)`)
+var personValue = regexp.MustCompile(`(?i)\b((?:[a-z0-9]+_)*(?:chat|user|telegram)_?ids?|(?:[a-z0-9]+_)*(?:user_?name|user|email))("?\s*:\s*|=)("[^"]*"|\[[^\]]*\]|[0-9]+(?:,[0-9]+)*|[^\s,;}"]+)`)
+var headerSecret = regexp.MustCompile(`(?i)\b(authorization|[a-z0-9-]*token|password|secret)(\s*:\s*|=)("[^"]*"|(?:bearer |basic )?[^\s,;"]+)`)
 
-// HidePeople replaces the names and the Telegram IDs of people in lines of a log.
+// HidePeople replaces the names and the Telegram IDs of people in lines of a log, and the secrets in a form that
+// Sanitize leaves: headers, and values in quotes.
 func HidePeople(value string) string {
+	value = headerSecret.ReplaceAllString(value, "${1}${2}[REDACTED]")
 	return personValue.ReplaceAllString(value, "${1}${2}[identity]")
 }
 

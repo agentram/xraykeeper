@@ -77,8 +77,14 @@ func TestOwnSiteAnswersRealityAtEveryStart(t *testing.T) {
 
 				var seen []int
 				for before := 0; len(seen) < starts; {
-					time.Sleep(time.Second)
-					logs := mustCompatibilityDocker(t, "logs", server)
+					// Late is not lost: a busy computer needs more than a moment.
+					var logs string
+					for range 15 {
+						time.Sleep(time.Second)
+						if logs = mustCompatibilityDocker(t, "logs", server); strings.Count(logs, "processing connection from")-before >= questions {
+							break
+						}
+					}
 					if strings.Contains(logs, "Failed to start") {
 						t.Fatal(logs)
 					}

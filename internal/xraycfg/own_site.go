@@ -44,7 +44,21 @@ func checkOwnSite(spec Spec) error {
 	if strings.TrimSpace(spec.Domain) == "" || net.ParseIP(strings.TrimSpace(spec.Domain)) != nil {
 		return errors.New("the own site behind REALITY requires a server domain")
 	}
+	if err := CheckNames(spec.Domain, spec.RealityServerName); err != nil {
+		return err
+	}
 	return CheckTarget(spec.RealityTarget)
+}
+
+// CheckNames keeps the own site away from the name that REALITY shows: visitors who ask for that name, and
+// REALITY itself, have to reach the target.
+func CheckNames(domain, realityServerNames string) error {
+	for _, name := range strings.Split(realityServerNames, ",") {
+		if strings.EqualFold(strings.Trim(domain, " ."), strings.Trim(name, " .")) {
+			return errors.New("the domain of the server is also its REALITY server name; choose another site for REALITY")
+		}
+	}
+	return nil
 }
 
 // CheckTarget reports whether the own site can stand next to a REALITY target.

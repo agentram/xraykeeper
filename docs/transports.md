@@ -306,7 +306,7 @@ The VPN does not depend on the web page: it goes on when the service `xraykeeper
 There were three ways to deliver subscriptions from a server with REALITY:
 
 - **Another port**, such as 8443. Networks that allow only port 443 block it, and it shows the certificate of the domain to everybody who tries the address, so the address and the domain can be linked.
-- **Port 443, behind REALITY.** Only somebody who knows the domain sees that the server has it. This is what XrayKeeper does.
+- **Port 443, behind REALITY.** Only somebody who knows the domain sees that the server has it. Lists of all certificates are public, so choose a domain whose name says nothing. This is what XrayKeeper does.
 - **A file host.** Nothing changes on the server, but setup codes do not work there, because they need a program.
 
 The target must have a port, such as `www.example.net:443`. `server set-domain` refuses a new domain while such a server delivers: turn delivery off first.
