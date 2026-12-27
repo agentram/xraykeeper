@@ -154,7 +154,7 @@ The generated client link contains an `encryption` value. The matching server `d
 
 - Keep SSH on `22` in the recommended flow.
 - Prefer key-only auth. `setup` can log in with a password once, only to the server whose fingerprint you confirmed. It keeps the password in memory until the key is installed, and never writes, logs or passes it to another program. Password logins go off with [`server protect`](first-server.md#protect-the-server), which `setup` offers.
-- `server protect` changes the logins and the firewall only after it proved a login with the key alone. The server takes the change back by itself unless a new connection confirms it. The saved files are in `/var/lib/xraykeeper-protect`, only for `root`, and only until then.
+- `server protect` changes the logins and the firewall only after it proved a login with the key alone. The server takes the change back by itself unless a new connection confirms it, and tries again when a step of that fails. The saved files are in `/var/lib/xraykeeper-protect`, only for `root`, and only until then.
 - Keep root access policy explicit and controlled by inventory.
 - With Ansible, use fail2ban/UFW through its policy, not ad-hoc commands.
 - Recommended host is clean xraykeeper-only; Ansible should not remove unrelated services unless explicitly declared in inventory.

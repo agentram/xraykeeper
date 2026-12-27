@@ -378,7 +378,7 @@
   "A code sets up one phone and expires after 30 minutes unless you choose longer. It works only in XrayKeeper Tunnel. Later changes reach the phone by themselves.": "一个码只设置一部手机，30 分钟后失效，也可以设得更长。仅适用于 XrayKeeper Tunnel。之后的变更会自动同步到手机。",
   "Running it": "日常运维",
   "<1></1>Host protection": "<1></1>主机防护",
-  "One command shows a plan and sets up Debian or Ubuntu: SSH with keys only, a firewall, automatic security updates, swap. The server takes the change back by itself if you could no longer log in. <1>Protect the server</1>": "一条命令先显示计划，再配置 Debian 或 Ubuntu：仅限密钥的 SSH、防火墙、自动安全更新、交换文件。如果无法再登录，服务器会自动恢复原状。<1>保护服务器</1>",
+  "One command shows a plan and sets up Debian or Ubuntu: SSH with keys only, a firewall, automatic security updates, swap. The server takes a change of the logins and of the firewall back by itself unless a new login with your key works. <1>Protect the server</1>": "一条命令先显示计划，再配置 Debian 或 Ubuntu：仅限密钥的 SSH、防火墙、自动安全更新、交换文件。如果用你的密钥重新登录不成功，服务器会自动撤销对登录和防火墙的更改。<1>保护服务器</1>",
   "<1></1>Quotas": "<1></1>配额",
   "300 GB per user and server in any 30 days unless you set another number. The agent blocks a user who is over the limit. An end date closes the access by itself.": "默认每个用户在每台服务器上任意 30 天内 300 GB，可改为其他数值。超限用户会被代理程序阻止。到了到期日，访问会自动关闭。",
   "<1></1>Checks": "<1></1>检查",

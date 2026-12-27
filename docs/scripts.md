@@ -64,7 +64,7 @@ xraykeeper user add anna boris --json
 | `server backend list` | `proxy`, `backends`: `server`, `priority`, `enabled` |
 | `server backup list` | `workspace` and `server`: `created`, `reason`, `bytes`, `path` |
 | `server free-space` | `server`, `removed`, `images`: `name`, `bytes` |
-| `server protect` | `server`, `steps`: `part` (`ssh`, `firewall`, `updates`, `swap`), `state` (`ready`, `planned`, `skipped`, `kept` for a part that it cannot change safely, `done`), `text`, `next`; `closes`: `port`, `network`, `process`; `notes`. Without `--yes` it changes nothing and ends with `PROTECT_CONFIRM_REQUIRED`; add `--dry-run` for the plan |
+| `server protect` | `server`, `steps`: `part` (`ssh`, `firewall`, `updates`, `swap`), `state` (`ready`, `planned`, `skipped`, `kept` for a part that it cannot change safely, `done`, `failed`), `text`, `next`; `closes`: `port`, `network`, `process`; `notes`. Without `--yes` it changes nothing and ends with `PROTECT_CONFIRM_REQUIRED`; add `--dry-run` for the plan |
 | `server inspect` | A list of host keys: `fingerprint`, `line` |
 | `user list` | `server`, `users`: `username`, `email`, `state` (`ok`, `expiring`, `expired`, `disabled`, `blocked`), `enabled`, `expiry_date`, `renewal`, `quota_day`, `quota_bytes`, `used_bytes`. The last two are missing when the server does not answer. `allowance`: `gb`, `day`, `start`, `used_bytes`, or `null` |
 | `user show` | The record of one user, as without `--json`. It has the UUID, which gives access |

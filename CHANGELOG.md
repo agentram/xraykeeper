@@ -22,6 +22,8 @@ Installation:
 - `server init` installs Docker from its signed package source and no longer runs the script from get.docker.com.
   A Docker or a source that is there already stays as it is, and Docker starts with the server (#201).
 - A system that Docker has no packages for gets a clear message before anything changes (#201).
+- The check before an installation accepts a system without packages from Docker when a source is there already (#201).
+- The archive that a deploy makes in the temporary folder of your computer is readable only for you (#206).
 
 Monitoring:
 
@@ -39,8 +41,11 @@ Protection of a server:
 - `server protect <server>` turns off SSH logins with a password, turns on a firewall (`ufw`), lets security updates
   install themselves and adds swap on a server with little memory. It shows a plan, asks once and changes only what is
   missing. `--dry-run`, `--yes`, `--skip` and `--allow <port>/tcp` are there (#203).
-- It cannot lock you out: the server takes the change of the logins and of the firewall back after 5 minutes or at its
-  next start, unless a new connection with your key works before. The port of SSH and existing rules stay (#203).
+- The server takes the change of the logins and of the firewall back after 5 minutes or at its next start, unless a
+  new connection with your key works before. When a step of that fails, it tries again. The port of SSH and existing
+  rules stay (#203).
+- It leaves the logins alone when settings of `sshd` were changed and never loaded, and names `Match` blocks that keep
+  passwords on (#203).
 - `setup` offers it after the VPN works. A failure there does not fail the setup; `--protect yes|no` answers the
   question (#203).
 - `deploy` and `server certificate` open missing ports in a firewall that `server protect` turned on. They never close

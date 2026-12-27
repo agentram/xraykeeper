@@ -40,16 +40,20 @@ It shows a plan and asks once. It changes only what is missing, so you can run i
 
 | Part | What it does |
 | --- | --- |
-| `ssh` | Logins with a password stop working, for every account of the server. Before that it proves that your key alone opens a new connection. The port of SSH stays |
+| `ssh` | Logins with a password stop working. Before that it proves that your key alone opens a new connection. The port of SSH stays |
 | `firewall` | Turns on `ufw` with the ports of SSH and of your profiles. Your own rules stay, and a later `deploy` opens the ports of new profiles |
 | `updates` | Security updates install themselves. They do not restart the server: do it yourself when `doctor` asks for it |
 | `swap` | A swap file of 1 GB, only with little memory and no swap |
 
 - `--dry-run` before `server` shows the plan and changes nothing. `--yes` does not ask, and `--skip swap,updates` leaves parts out.
 - The plan lists the ports in use that the firewall closes. Keep one open with `--allow 8443/tcp`.
-- **You cannot lock yourself out.** The server takes a change of the logins and of the firewall back after 5 minutes, or at its next start, unless a new connection with your key works before. That also covers a lost connection and a computer that went to sleep.
+- **A lost login comes back.** The server itself takes the change of the logins and of the firewall back after 5 minutes, or at its next start, unless a new connection with your key works before. That also covers a lost connection and a computer that went to sleep. When a step of the return fails, the server tries again for a few minutes and at its next start; what it saved is in `/var/lib/xraykeeper-protect`. It cannot help when `sshd` or `systemd` of the server is broken: for that keep the console of your provider at hand.
+- After a return the new rules stay in a `ufw` that was off before, where they do nothing. In a `ufw` that was on, they are deleted again. `ufw show added` lists them with the comment `xraykeeper`.
+- It leaves the logins alone when somebody changed the settings of `sshd` and never loaded them, because loading them could lock you out. Load them yourself first.
+- A `Match` block in the settings of `sshd` can keep passwords on for some accounts. It stays, and the command names it.
 - Another firewall on the server stays as it is. Open the ports there yourself.
-- Docker publishes the ports of the VPN past `ufw`, so closing one of them there does not turn a profile off. Port `80/tcp` does need a rule, and the command adds it for a server with a certificate.
+- Docker publishes the ports of the VPN past `ufw`, so closing one of them there does not turn a profile off. Over IPv6 `ufw` does filter most containers: the plan names the ports that close there. Port `80/tcp` does need a rule, and the command adds it for a server with a certificate.
+- `ufw` stops traffic that the server forwards for another VPN, such as WireGuard. The plan names its interface and the command that lets it through.
 - A firewall in the panel of the provider is a different one, and nobody can see it from the server. The command names a TCP port that does not answer from your computer. It cannot check UDP.
 
 It needs Debian or Ubuntu with `systemd`, and `root` or a user with passwordless `sudo`.
