@@ -230,7 +230,8 @@ func TestSetSettings(t *testing.T) {
 	for args, want := range map[string]string{
 		"main": "name at least one setting", "main NO_SUCH=1": "unknown setting", "main TELEGRAM_ADMIN_TOKEN=abc": "is a secret",
 		"main TELEGRAM_ADMIN_TOKEN": "is not set in this terminal", "main SECURITY_PROFILE=strange": "must be", "main GRAFANA_PORT=x": "port number",
-		"main GRAFANA_ADMIN_USER=$(id)": "cannot be used",
+		"main GRAFANA_ADMIN_USER=$(id)": "cannot be used", "main CONNECTION_DIAGNOSTICS=basic XRAY_ACCESS_LOG=/tmp/access.log": "/var/log/xraykeeper/xray-access.log",
+		"main CONNECTION_DIAGNOSTICS=basic XRAY_ACCESS_LOG=/var/log/xraykeeper/../access.log": "must be a file in", "main CONNECTION_DIAGNOSTICS=basic XRAY_ACCESS_LOG=/var/log/xraykeeper/more/access.log": "must be a file in",
 	} {
 		if out, err := f.run(t, append([]string{"server", "set-settings"}, strings.Fields(args)...)...); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v, want %q\n%s", args, err, want, out)
@@ -620,6 +621,28 @@ func TestASettingThatADeployRefusesDoesNotStopUserChanges(t *testing.T) {
 	// The rule of the deploy, which knows more kinds of space.
 	if _, err := f.run(t, "server", "set-settings", "main", "GRAFANA_ADMIN_USER=a\u00a0b"); err == nil || !strings.Contains(err.Error(), setGrafanaUser) {
 		t.Errorf("a value that the deploy refuses was saved: %v", err)
+	}
+}
+
+// Before 2.4.0 Xray could write its log to any folder of its container.
+func TestLogPathThatXrayCannotWriteStopsTheDeploy(t *testing.T) {
+	clearSettingVariables(t)
+	f := newUpdateFixture(t).installed()
+	f.answers("XRAYKEEPER_XRAY_ACCESS_LOG=/tmp/access.log\n" + strings.Replace(ownSettingsAnswer, "DIAGNOSTICS=off", "DIAGNOSTICS=basic", 1))
+	_, err := f.run(t, "deploy", "main")
+	for _, part := range []string{setAccessLog + " must be a file in /var/log/xraykeeper", "nothing was changed on the server", "`xraykeeper server set-settings main XRAY_ACCESS_LOG=<value>`"} {
+		if err == nil || !strings.Contains(err.Error(), part) {
+			t.Errorf("deploy: %v, want %q", err, part)
+		}
+	}
+	if f.commands(t, f.main, "/opt/xraykeeper/.incoming") != 0 {
+		t.Error("the deploy began")
+	}
+	if out, err := f.run(t, "server", "set-settings", "main", "XRAY_ACCESS_LOG="); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if out, err := f.run(t, "deploy", "main"); err != nil {
+		t.Errorf("%v\n%s", err, out)
 	}
 }
 

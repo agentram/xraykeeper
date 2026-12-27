@@ -913,6 +913,9 @@ func TestDeployRemoteCommandSequence(t *testing.T) {
 	if !strings.Contains(r.execCmds[7], "docker compose ps") {
 		t.Fatalf("expected final status command, got %q", r.execCmds[7])
 	}
+	if !strings.Contains(r.execCmds[4], "docker run --rm --read-only ") {
+		t.Errorf("the test of the configuration can write where the service cannot: %s", r.execCmds[4])
+	}
 	if !strings.Contains(r.execCmds[4], "$XRAY_IMAGE run -test -config /etc/xray/config.json") {
 		t.Fatalf("fourth command should validate xray config with image entrypoint-aware syntax, got %q", r.execCmds[4])
 	}

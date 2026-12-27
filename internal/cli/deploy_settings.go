@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -56,6 +57,7 @@ const (
 	limitBytesPerSec    = "_BYTES_PER_SEC"
 	limitBurstPerSec    = "_BURST_BYTES_PER_SEC"
 	settingsReadTimeout = 25 * time.Second
+	accessLogDir        = "/var/log/xraykeeper"
 )
 
 // deploySetting is one setting of a deploy that is not part of the server record. Its name is also
@@ -73,7 +75,7 @@ var deploySettingList = []deploySetting{
 	{name: setLimitUpload + limitAfterBytes}, {name: setLimitUpload + limitBytesPerSec}, {name: setLimitUpload + limitBurstPerSec},
 	{name: setLimitDownload + limitAfterBytes}, {name: setLimitDownload + limitBytesPerSec}, {name: setLimitDownload + limitBurstPerSec},
 	{name: setDiagnostics, fallback: "basic", remote: setDiagnostics},
-	{name: setAccessLog, fallback: "/var/log/xraykeeper/xray-access.log", remote: setAccessLog},
+	{name: setAccessLog, fallback: accessLogDir + "/xray-access.log", remote: setAccessLog},
 	{name: setAccessLogMax, fallback: "31457280", remote: setAccessLogMax},
 	// The agent gets these with the limits of the users.
 	{name: setAllowance}, {name: setAllowanceDay, fallback: "1"},
@@ -227,6 +229,14 @@ func (s deploySettings) accessLogPath() string {
 	return deploy.AccessLogPath(s.get(setDiagnostics), s.get(setAccessLog))
 }
 
+// checkAccessLog refuses a file that Xray could not open: only this folder of its container can be written.
+func (s deploySettings) checkAccessLog() error {
+	if file := s.accessLogPath(); file != "none" && (path.Clean(file) != file || path.Dir(file) != accessLogDir) {
+		return fmt.Errorf("%s must be a file in %s, because Xray can write nowhere else; without a value it is %s/xray-access.log", setAccessLog, accessLogDir, accessLogDir)
+	}
+	return nil
+}
+
 // check refuses values that a deploy could not use.
 func (s deploySettings) check() error {
 	if _, err := s.securityProfile(); err != nil {
@@ -247,6 +257,9 @@ func (s deploySettings) check() error {
 	if _, err := s.allowance(); err != nil {
 		return err
 	}
+	if err := s.checkAccessLog(); err != nil {
+		return err
+	}
 	for _, name := range []string{setAgentPort, setBotPort, setGrafanaPort} {
 		if port, err := strconv.Atoi(s.get(name)); err != nil || port <= 0 || port > 65535 {
 			return fmt.Errorf("%s must be a port number", name)
@@ -263,7 +276,7 @@ func checkSettingText(name, value string) error {
 	return deploy.CheckEnvValue(name, value)
 }
 
-// checkEnv refuses values that the deploy would not write into the .env of the server. A server of
+// checkEnv refuses values that the deploy would not write into the .env of the server, or that Xray could not use. A server of
 // version 2.1 can have such a value, and this workspace read it there.
 func (s deploySettings) checkEnv(server string) error {
 	for _, setting := range deploySettingList {
@@ -275,6 +288,10 @@ func (s deploySettings) checkEnv(server string) error {
 			value = s.port(setting.name)
 		}
 		err := deploy.CheckEnvValue(setting.name, value)
+		if err == nil && setting.name == setAccessLog {
+			// Versions before 2.4.0 accepted any path.
+			err = s.checkAccessLog()
+		}
 		if err == nil {
 			continue
 		}

@@ -94,6 +94,8 @@ What containers on the server can do:
 - Every container has a read-only file system, only the rights that it needs, and limits for processes and
   memory. Xray has no memory limit, because a limit would disconnect everybody. When a server runs out of
   memory, monitoring stops first ([limits](docs/security.md#what-the-containers-can-do)) (#166).
+- The raw log of Xray must be in `/var/log/xraykeeper`. A deploy refuses another `XRAY_ACCESS_LOG` before it changes the
+  server and names the command that corrects it (#166).
 - VPN users cannot reach private addresses through the server: its containers, the network of the provider and
   the metadata service. The rule no longer depends on the version of Xray (#166).
 - Only the agent reaches the management interface of Xray, in a network of its own. Monitoring, the bot and the

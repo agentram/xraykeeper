@@ -181,8 +181,9 @@ var TestLogMount = fmt.Sprintf("--tmpfs /var/log/xraykeeper:size=1m,uid=%[1]d,gi
 
 // buildDeployXrayTestCommand renders the `xray -test` validation of a staged config inside the target image.
 func buildDeployXrayTestCommand(dir string) string {
-	// Validate config in the target image before compose up to catch incompatible syntax early.
-	return fmt.Sprintf("set -e; cd %[1]s; . ./.env; extra_mounts=''; if [ -f %[1]s/geodata/geosite.dat ]; then extra_mounts=\"$extra_mounts -v %[1]s/geodata/geosite.dat:/usr/local/share/xray/geosite.dat:ro\"; fi; if [ -f %[1]s/geodata/geoip.dat ]; then extra_mounts=\"$extra_mounts -v %[1]s/geodata/geoip.dat:/usr/local/share/xray/geoip.dat:ro\"; fi; tls_selfsni_cert_dir=${XRAYKEEPER_TLS_SELFSNI_CERT_DIR:-/opt/xraykeeper/certs}; if [ -d \"$tls_selfsni_cert_dir\" ]; then extra_mounts=\"$extra_mounts -v $tls_selfsni_cert_dir:/etc/xray/certs:ro\"; fi; eval sudo docker run --rm -v %[1]s/xray/config.json:/etc/xray/config.json:ro %[2]s $extra_mounts $XRAY_IMAGE run -test -config /etc/xray/config.json", dir, TestLogMount)
+	// Validate config in the target image before compose up to catch incompatible syntax early, and with a
+	// read-only root as in the service, so a file that Xray cannot open there stops the deploy here.
+	return fmt.Sprintf("set -e; cd %[1]s; . ./.env; extra_mounts=''; if [ -f %[1]s/geodata/geosite.dat ]; then extra_mounts=\"$extra_mounts -v %[1]s/geodata/geosite.dat:/usr/local/share/xray/geosite.dat:ro\"; fi; if [ -f %[1]s/geodata/geoip.dat ]; then extra_mounts=\"$extra_mounts -v %[1]s/geodata/geoip.dat:/usr/local/share/xray/geoip.dat:ro\"; fi; tls_selfsni_cert_dir=${XRAYKEEPER_TLS_SELFSNI_CERT_DIR:-/opt/xraykeeper/certs}; if [ -d \"$tls_selfsni_cert_dir\" ]; then extra_mounts=\"$extra_mounts -v $tls_selfsni_cert_dir:/etc/xray/certs:ro\"; fi; eval sudo docker run --rm --read-only -v %[1]s/xray/config.json:/etc/xray/config.json:ro %[2]s $extra_mounts $XRAY_IMAGE run -test -config /etc/xray/config.json", dir, TestLogMount)
 }
 
 // isLikelyXrayVersionTagError reports whether likely xray version tag error.
