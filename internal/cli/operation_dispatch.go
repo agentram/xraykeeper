@@ -186,8 +186,9 @@ func attachOperationHandlers(root *cobra.Command, a *App) {
 func failedSteps(job operations.Job, cause func(job, target string) error) error {
 	code, lines, done := "", []string{}, false
 	for _, step := range job.Steps {
-		done = done || step.State == "succeeded"
 		err := cause(job.ID, step.Target.ID)
+		var partial partialError
+		done = done || step.State == "succeeded" || errors.As(err, &partial)
 		if err == nil {
 			continue
 		}

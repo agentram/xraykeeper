@@ -1,0 +1,270 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"strings"
+	"testing"
+	"time"
+
+	"xraykeeper/internal/errtext"
+	"xraykeeper/internal/model"
+	"xraykeeper/internal/operations"
+	"xraykeeper/internal/operations/api"
+	"xraykeeper/internal/protect"
+	"xraykeeper/internal/ssh"
+)
+
+// protectedHost answers like a server whose protection can change.
+type protectedHost struct {
+	passwords, firewall bool // what is on
+	rules               []string
+	unfinished          string
+	keyFails            string // refuse logins with nothing but the key: "always" or "after"
+	changed, confirmed  int
+	undone, allowed     int
+	otherChange         bool
+}
+
+func (h *protectedHost) facts() string {
+	facts := "ROOT=1\nSYSTEMD=1\nDISK_FREE=9000000\nSSHD_READ=1\nSSHD=listenaddress 0.0.0.0:22\nSSHD=kbdinteractiveauthentication no\nIPTABLES_READ=1\nNFT_READ=1\nUFW=1\nUFW_STATUS_READ=1\nUFW_RULE_READ=1\nAPT=1\nUNATTENDED=1\nPERIODIC=Update-Package-Lists 1\nPERIODIC=Unattended-Upgrade 1\nMemTotal=4000000\nSwapTotal=0\nLISTEN_READ=1\nLISTEN=tcp LISTEN 0 5 0.0.0.0:443 0.0.0.0:*\nLISTEN=tcp LISTEN 0 5 0.0.0.0:8081 0.0.0.0:* users:((\"python3\",pid=9,fd=3))\n"
+	if h.passwords {
+		facts += "SSHD=passwordauthentication yes\n"
+	} else {
+		facts += "SSHD=passwordauthentication no\n"
+	}
+	if h.firewall {
+		facts += "UFW_STATUS=Status: active\nUFW_STATUS=Default: deny (incoming), allow (outgoing), deny (routed)\n"
+	} else {
+		facts += "UFW_STATUS=Status: inactive\n"
+	}
+	for _, rule := range h.rules {
+		facts += "UFW_RULE=" + rule + "\n"
+	}
+	if h.unfinished != "" {
+		facts += "UNFINISHED=" + h.unfinished + "\n"
+	}
+	return facts + "END=1\n"
+}
+
+func (h *protectedHost) open(ports ...string) {
+	for _, port := range ports {
+		h.rules = append(h.rules, "ufw allow "+port+" comment 'xraykeeper'")
+	}
+}
+
+// answer reports false for a command that has nothing to do with the protection.
+func (h *protectedHost) answer(cfg ssh.Config, cmd string) (ssh.Result, error, bool) {
+	refused := cfg.KeyOnly && (h.keyFails == "always" || h.keyFails == "after" && h.changed > 0)
+	switch {
+	case refused:
+		return ssh.Result{}, errors.New("permission denied"), true
+	case cfg.KeyOnly && cmd == "true":
+	case cfg.KeyOnly:
+		h.confirmed++
+		return ssh.Result{Stdout: protect.Confirmed + "\n"}, nil, true
+	case strings.Contains(cmd, "UFW_STATUS"):
+		return ssh.Result{Stdout: h.facts()}, nil, true
+	case strings.Contains(cmd, "--on-active="):
+		if h.otherChange {
+			return ssh.Result{Stdout: protect.Busy + "\n"}, errors.New("exit status 1"), true
+		}
+		h.changed++
+		h.passwords, h.firewall = false, true
+		h.open("22/tcp", "443/tcp")
+	case strings.Contains(cmd, protect.TakenBack):
+		h.undone++
+		h.passwords, h.firewall, h.unfinished = true, false, ""
+		return ssh.Result{Stdout: protect.TakenBack + "\n"}, nil, true
+	case strings.Contains(cmd, "ufw allow 13179/tcp"):
+		h.allowed++
+		h.open("13179/tcp")
+	default:
+		return ssh.Result{}, nil, false
+	}
+	return ssh.Result{}, nil, true
+}
+
+func newProtectFixture(t *testing.T, host *protectedHost) *updateFixture {
+	t.Helper()
+	f := newUpdateFixture(t)
+	next := f.app.remoteExecHook
+	f.app.remoteExecHook = func(cfg ssh.Config, timeout time.Duration, cmd string) (ssh.Result, error) {
+		if result, err, ok := host.answer(cfg, cmd); ok {
+			return result, err
+		}
+		return next(cfg, timeout, cmd)
+	}
+	oldDial, oldCan, oldAsk := dialPort, canAskProtect, askProtect
+	t.Cleanup(func() { dialPort, canAskProtect, askProtect = oldDial, oldCan, oldAsk })
+	dialPort = func(context.Context, string) error { return nil }
+	canAskProtect = func() bool { return false }
+	return f
+}
+
+func TestServerProtect(t *testing.T) {
+	host := &protectedHost{passwords: true}
+	f := newProtectFixture(t, host)
+	dialed := []string{}
+	dialPort = func(_ context.Context, address string) error {
+		dialed = append(dialed, address)
+		return errors.New("timeout")
+	}
+
+	out, err := f.run(t, "--dry-run", "server", "protect", "main")
+	if err != nil || host.changed != 0 || !strings.Contains(out, "[will change] SSH logins") || !strings.Contains(out, "8081/tcp (python3)") || !strings.Contains(out, "--allow 8081/tcp") {
+		t.Fatalf("dry run: %v\n%s", err, out)
+	}
+	out, err = f.run(t, "server", "protect", "main")
+	if errtext.Code(err) != protectConfirm || exitStatus(err) != exitUsage || host.changed != 0 || !strings.Contains(out, "[will change] Firewall") {
+		t.Fatalf("without a yes: %v\n%s", err, out)
+	}
+
+	out, err = f.run(t, "server", "protect", "main", "--yes")
+	if err != nil || host.changed != 1 || host.confirmed != 1 || host.undone != 0 || !strings.Contains(out, "[done] SSH logins") || !strings.Contains(out, "[done] Firewall") {
+		t.Fatalf("%v, %+v\n%s", err, host, out)
+	}
+	if len(dialed) != 1 || !strings.HasSuffix(dialed[0], ":443") || !strings.Contains(out, "port 443/tcp does not answer from this computer; allow it in the firewall in the panel of your provider") {
+		t.Fatalf("looked at %v\n%s", dialed, out)
+	}
+	if f.commands(t, f.main, "snapshot /opt/xraykeeper-backups/") != 0 {
+		t.Fatal("the command made a backup of the VPN")
+	}
+
+	out, err = f.run(t, "server", "protect", "main", "--json")
+	var document struct {
+		Data struct {
+			Server string
+			Steps  []protect.Step
+		}
+	}
+	if err != nil || host.changed != 1 || json.Unmarshal([]byte(out), &document) != nil || document.Data.Server != "main" || len(document.Data.Steps) != 4 || document.Data.Steps[0].State != protect.Ready {
+		t.Fatalf("second run: %v\n%s", err, out)
+	}
+}
+
+func TestServerProtectAsksOnce(t *testing.T) {
+	for _, yes := range []bool{true, false} {
+		host := &protectedHost{passwords: true}
+		f := newProtectFixture(t, host)
+		asked := 0
+		canAskProtect = func() bool { return true }
+		askProtect = func(io.Writer) bool { asked++; return yes }
+		out, err := f.run(t, "server", "protect", "main")
+		if asked != 1 || (err == nil) != yes || (host.changed == 1) != yes || !strings.Contains(out, "[will change] SSH logins") {
+			t.Errorf("yes %v: asked %d times, %v, %+v\n%s", yes, asked, err, host, out)
+		}
+		if !yes && errtext.Code(err) != protectConfirm {
+			t.Errorf("a no ends with %v", err)
+		}
+	}
+}
+
+func TestServerProtectNeverLeavesAnUnprovenChange(t *testing.T) {
+	t.Run("the key does not work before", func(t *testing.T) {
+		host := &protectedHost{passwords: true, keyFails: "always"}
+		out, err := newProtectFixture(t, host).run(t, "server", "protect", "main", "--yes")
+		if err != nil || host.changed != 0 || !strings.Contains(out, "[stays as it is] SSH logins") || !strings.Contains(out, "[stays as it is] Firewall") || !strings.Contains(out, "ssh-copy-id") {
+			t.Fatalf("%v, %+v\n%s", err, host, out)
+		}
+	})
+	t.Run("the key does not work after", func(t *testing.T) {
+		host := &protectedHost{passwords: true, keyFails: "after"}
+		out, err := newProtectFixture(t, host).run(t, "server", "protect", "main", "--yes")
+		if errtext.Code(err) != protectReverted || exitStatus(err) != exitFailed || host.changed != 1 || host.undone != 1 || !strings.Contains(out, "[failed] SSH logins") || !strings.Contains(err.Error(), "everything is as before") {
+			t.Fatalf("%v, %+v\n%s", err, host, out)
+		}
+	})
+	t.Run("a change is not confirmed yet", func(t *testing.T) {
+		host := &protectedHost{passwords: true, unfinished: protect.Running}
+		if _, err := newProtectFixture(t, host).run(t, "server", "protect", "main", "--yes"); errtext.Code(err) != protectRunning || exitStatus(err) != exitConflict || host.changed+host.undone != 0 {
+			t.Fatalf("%v, %+v", err, host)
+		}
+	})
+	t.Run("another change starts at the same time", func(t *testing.T) {
+		host := &protectedHost{passwords: true, otherChange: true}
+		if _, err := newProtectFixture(t, host).run(t, "server", "protect", "main", "--yes"); errtext.Code(err) != protectRunning || host.undone != 0 {
+			t.Fatalf("%v, %+v", err, host)
+		}
+	})
+	t.Run("an earlier change was left", func(t *testing.T) {
+		host := &protectedHost{unfinished: protect.Left, firewall: true}
+		f := newProtectFixture(t, host)
+		if out, err := f.run(t, "--dry-run", "server", "protect", "main"); err != nil || host.undone != 0 || !strings.Contains(out, "takes it back first") {
+			t.Fatalf("dry run: %v, %+v\n%s", err, host, out)
+		}
+		if _, err := f.run(t, "server", "protect", "main", "--yes"); errtext.Code(err) != protectReverted || host.undone != 1 || host.changed != 0 {
+			t.Fatalf("%v, %+v", err, host)
+		}
+	})
+}
+
+// Desk sees before the start that the login changes, and gets the plan of a job that nobody confirmed.
+func TestDeskProtectsAServer(t *testing.T) {
+	host := &protectedHost{passwords: true}
+	f := newProtectFixture(t, host)
+	action, found := operations.Action{}, false
+	for _, a := range commandCatalog(NewRootCmd()) {
+		if a.ID == protectAction {
+			action, found = a, true
+		}
+	}
+	if !found || !action.Mutation || !action.Destructive || action.Title != "Protect server" || !remoteMutation(protectAction) {
+		t.Fatalf("catalog: %+v", action)
+	}
+	request := operations.Request{Action: protectAction, Arguments: []string{"main"}}
+	result, err := f.desk(t, request)
+	if errtext.Code(err) != protectConfirm || host.changed != 0 || !strings.Contains(result.Text, "[will change] SSH logins") {
+		t.Fatalf("%v: %q", err, result.Text)
+	}
+	request.Values = map[string]string{"yes": "true"}
+	result, err = f.desk(t, request)
+	if err != nil || host.changed != 1 || !strings.Contains(result.Text, "[done] SSH logins") || len(result.Data) == 0 {
+		t.Fatalf("%v: %+v", err, result)
+	}
+	note := protectionNote()
+	if len(note.NoteDetails) != 1 || note.NoteDetails[0].Code != api.NoteServerLogin {
+		t.Fatalf("%+v", note)
+	}
+}
+
+func TestDeployOpensPortsOfNewProfiles(t *testing.T) {
+	for name, test := range map[string]struct {
+		rule    string
+		on      bool
+		allowed int
+	}{
+		"our firewall":           {"ufw allow 443/tcp comment 'xraykeeper'", true, 1},
+		"our firewall is off":    {"ufw allow 443/tcp comment 'xraykeeper'", false, 0},
+		"a firewall of somebody": {"ufw allow 443/tcp", true, 0},
+	} {
+		host := &protectedHost{firewall: test.on, rules: []string{test.rule}}
+		f := newProtectFixture(t, host)
+		f.app.openPorts(*f.main, []protect.Port{{Number: 443, Network: "tcp"}, {Number: 13179, Network: "tcp"}})
+		if host.allowed != test.allowed {
+			t.Errorf("%s: opened %d times", name, host.allowed)
+		}
+	}
+	// The deploy itself asks for it.
+	host := &protectedHost{firewall: true, rules: []string{"ufw allow 443/tcp comment 'xraykeeper'"}}
+	f := newProtectFixture(t, host).installed()
+	if out, err := f.run(t, "server", "profile", "enable", "main", model.TransportProfilePlainXHTTP); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if out, err := f.run(t, "deploy", "main"); err != nil || host.allowed != 1 || !strings.Contains(out, "opened 13179/tcp in the firewall") {
+		t.Fatalf("%v, %+v\n%s", err, host, out)
+	}
+}
+
+func TestFirewallPorts(t *testing.T) {
+	srv := model.Server{PrimaryProfile: model.TransportProfileHysteria2, EnabledProfiles: model.TransportProfileHysteria2}
+	got := []string{}
+	for _, port := range firewallPorts(srv) {
+		got = append(got, port.String())
+	}
+	if strings.Join(got, " ") != "443/tcp 80/tcp 443/udp" {
+		t.Errorf("%v", got)
+	}
+}

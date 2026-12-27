@@ -33,6 +33,18 @@ func TestBaseArgs(t *testing.T) {
 	}
 }
 
+func TestKeyOnlyUsesNoOtherWayIn(t *testing.T) {
+	joined := strings.Join(sshArgs(Config{KeyOnly: true}), " ")
+	for _, part := range []string{"ControlMaster=no", "ControlPath=none", "PreferredAuthentications=publickey", "PasswordAuthentication=no", "KbdInteractiveAuthentication=no"} {
+		if !strings.Contains(joined, part) {
+			t.Errorf("no %q in %q", part, joined)
+		}
+	}
+	if joined := strings.Join(sshArgs(Config{}), " "); strings.Contains(joined, "ControlPath") {
+		t.Errorf("other connections changed: %q", joined)
+	}
+}
+
 func TestTarget(t *testing.T) {
 	t.Parallel()
 

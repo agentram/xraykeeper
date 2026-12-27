@@ -24,7 +24,21 @@ type Facts struct {
 	// Listeners are the ports in use, sorted by port.
 	Listeners      []Listener
 	ListenersKnown bool
+	// Systemd is set when the server can start a timer that takes a change back.
+	Systemd bool
+	// Unfinished is empty, Running or Left.
+	Unfinished string
+	// SwapFile is set when /swapfile exists, whether it is in use or not.
+	SwapFile bool
+	// DiskFree is the free space of the root file system in KiB, or 0 when it is not known.
+	DiskFree int64
 }
+
+// The states of an earlier protection that did not end.
+const (
+	Running = "running" // the server waits for its end, or takes it back now
+	Left    = "left"    // nothing on the server takes it back any more
+)
 
 // SSH is the configuration that sshd uses, from sshd -T. Match blocks are not part of it.
 type SSH struct {
@@ -79,13 +93,20 @@ type Rule struct {
 	// Everyone is set when the rule is for incoming connections from every address, to every address
 	// and interface of the server. Only such rules count for Opens.
 	Everyone bool
+	// Narrow is set when the rule names a port for incoming connections, but only for some addresses or
+	// interfaces.
+	Narrow bool
+	// Ours is set for the rules that Protect made.
+	Ours bool
 }
 
 // PortRange is a range of ports; a single port has the same First and Last.
 type PortRange struct{ First, Last int }
 
-func (r Rule) fits(port int, network string) bool {
-	if !r.Everyone || r.Network != "" && r.Network != network {
+func (r Rule) fits(port int, network string) bool { return r.Everyone && r.names(port, network) }
+
+func (r Rule) names(port int, network string) bool {
+	if r.Network != "" && r.Network != network {
 		return false
 	}
 	return slices.ContainsFunc(r.Ports, func(p PortRange) bool { return p.First <= port && port <= p.Last })
@@ -96,6 +117,7 @@ type Updates struct {
 	Known     bool
 	Installed bool // the package unattended-upgrades is there
 	Automatic bool // it is there, turned on and started by the timers
+	Masked    bool // somebody made sure that a timer cannot start
 }
 
 // Memory holds sizes in KiB.
@@ -163,7 +185,11 @@ func Parse(output string) (Facts, bool) {
 		Updates:        parseUpdates(one, many),
 		ListenersKnown: one["LISTEN_READ"] == "1",
 		Listeners:      parseListeners(many["LISTEN"]),
+		Systemd:        one["SYSTEMD"] == "1",
+		Unfinished:     one["UNFINISHED"],
+		SwapFile:       one["SWAPFILE"] == "1",
 	}
+	facts.DiskFree, _ = number(one["DISK_FREE"])
 	total, okTotal := number(one["MemTotal"])
 	swap, okSwap := number(one["SwapTotal"])
 	facts.Memory = Memory{Known: okTotal && okSwap, Total: total, Swap: swap}
@@ -311,11 +337,13 @@ func parseRule(line string) (Rule, bool) {
 		return Rule{}, false
 	}
 	rule := Rule{Text: line, Everyone: true}
-	text, _, _ = strings.Cut(text, " comment '")
+	text, comment, _ := strings.Cut(text, " comment '")
+	rule.Ours = comment == ruleComment+"'"
+	incoming := true
 	words := strings.Fields(text)
 	if len(words) > 0 && words[0] == "route" {
 		// Forwarded traffic, not connections to the server.
-		rule.Everyone, words = false, words[1:]
+		rule.Everyone, incoming, words = false, false, words[1:]
 	}
 	if len(words) == 0 || !slices.Contains([]string{"allow", "limit", "deny", "reject"}, words[0]) {
 		return Rule{}, false
@@ -331,7 +359,7 @@ func parseRule(line string) (Rule, bool) {
 		switch words[i] {
 		case "in", "log", "log-all":
 		case "out":
-			rule.Everyone = false
+			rule.Everyone, incoming = false, false
 		case "on":
 			rule.Everyone = false
 			i++
@@ -378,6 +406,7 @@ func parseRule(line string) (Rule, bool) {
 			}
 			rule.Ports = append(rule.Ports, PortRange{from, to})
 		}
+		rule.Narrow = incoming && !rule.Everyone
 	}
 	return rule, true
 }
@@ -393,9 +422,12 @@ func parseUpdates(one map[string]string, many map[string][]string) Updates {
 	u.Automatic = u.Installed && on("Unattended-Upgrade") && on("Update-Package-Lists") && periodic["Enable"] != "0"
 	for _, line := range many["TIMER"] {
 		// Another answer, or none, says nothing about the timer.
-		if _, state, _ := strings.Cut(line, " "); state == "disabled" || strings.HasPrefix(state, "masked") {
+		_, state, _ := strings.Cut(line, " ")
+		masked := strings.HasPrefix(state, "masked")
+		if state == "disabled" || masked {
 			u.Automatic = false
 		}
+		u.Masked = u.Masked || masked
 	}
 	return u
 }

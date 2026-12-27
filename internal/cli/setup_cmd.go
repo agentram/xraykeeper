@@ -35,6 +35,7 @@ type setupOptions struct {
 	sshUser, sshIdentity        string
 	sshPort                     int
 	fingerprint, username       string
+	protect                     string
 }
 
 // setup takes an operator from an empty server to a QR code. It only runs the commands that it
@@ -50,7 +51,7 @@ type setup struct {
 	program string
 }
 
-const setupSteps = 5
+const setupSteps = 6
 
 func (a *App) setupCmd() *cobra.Command {
 	var options setupOptions
@@ -70,6 +71,9 @@ it runs. You can stop it and start it again: it goes on where it was. Every ques
 		if a.dryRun {
 			return usagef("setup has no --dry-run preview; `xraykeeper server test <server>` checks a server without changes")
 		}
+		if !slices.Contains([]string{"", "yes", "no"}, options.protect) {
+			return usagef("--protect is yes or no")
+		}
 		s := &setup{App: a, setupOptions: options, readPassword: readTerminalPassword}
 		if term.IsTerminal(int(os.Stdin.Fd())) {
 			s.answers = bufio.NewReader(os.Stdin)
@@ -86,6 +90,7 @@ it runs. You can stop it and start it again: it goes on where it was. Every ques
 	flags.StringVar(&options.sshIdentity, "ssh-identity", "", "SSH private key (default: your usual keys, then a new one)")
 	flags.StringVar(&options.fingerprint, "trust-fingerprint", "", "SHA256 fingerprint of the server that you compared with the console of the provider")
 	flags.StringVar(&options.username, "username", "", "Name of the first person")
+	flags.StringVar(&options.protect, "protect", "", "Protect the server without a question: yes or no (default: show the plan and ask)")
 	return cmd
 }
 
@@ -269,6 +274,9 @@ func (s *setup) run() error {
 		return err
 	}
 
+	s.begin("Protect the server")
+	s.protectServer(srv.Name)
+
 	s.begin("Connect")
 	if err := s.command(s.output(), "user", "link", "--server", srv.Name, "--username", s.username); err != nil {
 		return err
@@ -278,6 +286,40 @@ func (s *setup) run() error {
 	s.say("Next person: xraykeeper user add --username <name>")
 	s.say("Keep a copy of the keys and users on another drive: xraykeeper workspace export <folder>")
 	return nil
+}
+
+// protectServer shows what is missing and asks once. The VPN works already, so nothing here fails the setup.
+func (s *setup) protectServer(name string) {
+	later := fmt.Sprintf("  You can do it later: xraykeeper server protect %s", name)
+	if s.protect == "no" || s.protect == "" && s.answers == nil {
+		s.say("  Left out. It covers the SSH logins, the firewall, security updates and swap.\n%s", later)
+		return
+	}
+	var plan bytes.Buffer
+	if err := s.command(&plan, "--dry-run", "server", "protect", name); err != nil {
+		s.say("  The check did not work: %s\n%s", errtext.Message(err), later)
+		return
+	}
+	for _, line := range strings.Split(strings.TrimSpace(plan.String()), "\n") {
+		s.say("  %s", line)
+	}
+	if strings.Contains(plan.String(), protectNothing) {
+		return
+	}
+	if s.protect == "" {
+		fmt.Fprint(s.output(), "  Make these changes? [Y/n]: ")
+		line, err := s.answers.ReadString('\n')
+		answer := strings.ToLower(strings.TrimSpace(line))
+		if err != nil && answer == "" || answer != "" && answer != "y" && answer != "yes" {
+			s.say("  Nothing was changed.\n%s", later)
+			return
+		}
+	}
+	if err := s.quiet("server", "protect", name, "--yes"); err != nil {
+		s.say("  Not everything worked: %s\n  The VPN works without it.\n%s", errtext.Message(err), later)
+		return
+	}
+	s.say("  The server is protected.")
 }
 
 // nobodyYet reports whether this is the only server and nobody has a link, so its settings may still

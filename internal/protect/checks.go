@@ -13,6 +13,8 @@ const ConntrackWarnPercent = 70
 
 const guide = "https://github.com/agentram/xraykeeper/blob/main/docs/first-server.md#protect-the-server"
 
+const hint = "Run `xraykeeper server protect <server>`: it shows what it would change and asks first."
+
 // Names of the checks, in the order of Checks.
 var checkNames = []string{"SSH logins", "Firewall", "Security updates", "Swap", "Tracked connections"}
 
@@ -57,8 +59,7 @@ func (f Facts) ssh(check *doctor.Check) {
 	}
 	check.Details = []string{"ports=" + strings.Join(ports, ","), "root_login=" + f.SSH.RootLogin}
 	if f.SSH.PasswordLogin {
-		warn(check, "a password is enough to log in, so anybody can try passwords",
-			"Check that you can log in with your key, then turn off logins with a password: "+guide)
+		warn(check, "a password is enough to log in, so anybody can try passwords", hint)
 		return
 	}
 	pass(check, "a password is not enough to log in")
@@ -73,16 +74,14 @@ func (f Facts) firewall(check *doctor.Check) {
 	case firewall.On():
 		pass(check, "on (ufw); it does not filter the ports of containers")
 	case firewall.UFWActive:
-		warn(check, "ufw is on, but lets in everything that no rule refuses",
-			"Allow the port of SSH, then run `sudo ufw default deny incoming` on the server: "+guide)
+		warn(check, "ufw is on, but lets in everything that no rule refuses", hint)
 	default:
 		warn(check, "there is no firewall on the server",
-			"Allow the port of SSH first, then turn on ufw. A firewall in the panel of your provider also does it; doctor cannot see that one. "+guide)
+			hint+" A firewall in the panel of your provider also does it; doctor cannot see that one.")
 	}
 }
 
 func (f Facts) updates(check *doctor.Check) {
-	const hint = "Install the package `unattended-upgrades` on the server and turn it on: " + guide
 	switch {
 	case !f.Updates.Known:
 	case f.Updates.Automatic:
@@ -102,7 +101,7 @@ func (f Facts) swap(check *doctor.Check) {
 	switch {
 	case f.Memory.NeedsSwap():
 		warn(check, fmt.Sprintf("none, and the server has only %d MiB of memory", f.Memory.Total/1024),
-			"Add a swap file of 1 GB, so that an update does not run out of memory: "+guide)
+			"An update can run out of it. "+hint)
 	case f.Memory.Swap == 0:
 		pass(check, "none; the server has enough memory")
 	default:

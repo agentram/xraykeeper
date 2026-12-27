@@ -32,6 +32,9 @@ type Config struct {
 	ConnectTimeoutS int
 	// OnlyIdentity offers IdentityFile and no other key of the SSH agent.
 	OnlyIdentity bool
+	// KeyOnly logs in with a key over a connection of its own, whatever the ssh configuration of this
+	// computer says: a shared connection may have been opened with a password. Use it under WithoutMux.
+	KeyOnly bool
 }
 
 // Runner executes SSH operations with optional dry-run logging.
@@ -257,6 +260,10 @@ func sshArgs(cfg Config) []string {
 	}
 	// BatchMode prevents hanging on interactive password prompts in automation/CI runs.
 	args = append(args, "-o", "BatchMode=yes")
+	if cfg.KeyOnly {
+		args = append(args, "-o", "ControlMaster=no", "-o", "ControlPath=none", "-o", "PreferredAuthentications=publickey",
+			"-o", "PasswordAuthentication=no", "-o", "KbdInteractiveAuthentication=no")
+	}
 	return args
 }
 

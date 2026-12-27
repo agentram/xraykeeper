@@ -333,7 +333,7 @@ func DeployRemote(ctx context.Context, runner Runner, cfg ssh.Config) error {
 	if res, err := runner.Exec(xrayCtx, cfg, withRemoteTimeout(deployXrayValidateTimeout, xrayTestCmd)); err != nil {
 		err = WithXrayOutput(err, res)
 		if isXraySelfSNICertificatePermissionError(err.Error()) {
-			return fmt.Errorf("validate xray config in container on %s: %w; hint: restore the self-SNI certificate permissions (root:%d, directory 0750, private key 0640) with `xraykeeper server certificate <server> --replace` or, for a certificate from Ansible, with the security playbook and xraykeeper_camouflage_enabled=true, then retry init or deploy", cfg.Host, err, XrayRuntimeGID)
+			return fmt.Errorf("validate xray config in container on %s: %w; hint: restore the self-SNI certificate permissions (root:%d, directory 0750, private key 0640) with `xraykeeper server certificate <server> --replace`, or with the program that got the certificate, then retry init or deploy", cfg.Host, err, XrayRuntimeGID)
 		}
 		if isXrayGeodataPermissionError(err.Error()) {
 			return fmt.Errorf("validate xray config in container on %s: %w; hint: check geodata read permissions for the Xray runtime user", cfg.Host, err)

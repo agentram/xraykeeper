@@ -1,0 +1,525 @@
+package cli
+
+import (
+	"bufio"
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/spf13/cobra"
+	"golang.org/x/term"
+
+	"xraykeeper/internal/errtext"
+	"xraykeeper/internal/model"
+	"xraykeeper/internal/operations"
+	"xraykeeper/internal/operations/api"
+	"xraykeeper/internal/progress"
+	"xraykeeper/internal/protect"
+	"xraykeeper/internal/ssh"
+)
+
+const protectAction = "server.protect"
+
+// Stable codes of `server protect`.
+const (
+	protectConfirm  = "PROTECT_CONFIRM_REQUIRED"
+	protectRunning  = "PROTECT_RUNNING"
+	protectReverted = "PROTECT_REVERTED"
+	protectFailed   = "PROTECT_FAILED"
+)
+
+// protectUndoAfter is when the server takes a change back that no new connection confirmed. Tests shorten it.
+var protectUndoAfter = 5 * time.Minute
+
+const (
+	protectPackagesTimeout = 10 * time.Minute
+	protectChangeTimeout   = 2 * time.Minute
+	protectUndoTimeout     = time.Minute
+	protectConfirmTries    = 5
+	protectConfirmDelay    = 2 * time.Second
+)
+
+// protectNothing ends a plan without changes; setup looks for it.
+const protectNothing = "nothing to change"
+
+type protectOptions struct {
+	skip, allow string
+	yes         bool
+}
+
+func (a *App) newServerProtectCmd() *cobra.Command {
+	var options protectOptions
+	cmd := &cobra.Command{
+		Use:   "protect <server>",
+		Short: "Protect a server: logins only with a key, firewall, security updates, swap",
+		Long: `Protect a server: SSH logins only with a key, a firewall (ufw), security updates that install
+themselves, and a swap file on a server with little memory.
+
+It shows a plan and asks once. It changes only what is missing, so it can run again. The port of SSH and the
+rules that the firewall has already stay as they are.
+
+The server takes a change of the SSH logins and of the firewall back by itself after 5 minutes, unless a new
+connection with your key works before. --dry-run shows the plan and changes nothing.`,
+		Example: "  xraykeeper --dry-run server protect main\n  xraykeeper server protect main --allow 8443/tcp\n  xraykeeper server protect main --skip swap,updates --yes",
+		Args:    cobra.ExactArgs(1),
+	}
+	// The command itself runs as an operation, which cannot ask. Without a yes it says what is missing.
+	cmd.PreRunE = func(cmd *cobra.Command, args []string) error {
+		if a.internal || a.dryRun || options.yes || !canAskProtect() {
+			return nil
+		}
+		srv, err := a.store.GetServerByName(a.ctx, args[0])
+		if err != nil {
+			return nil // the command itself reports it
+		}
+		out := a.output()
+		if asJSON, _ := cmd.Flags().GetBool(jsonFlag); asJSON {
+			out = os.Stderr
+		}
+		plan, facts, err := a.planProtection(*srv, options)
+		if err != nil || facts.Unfinished != "" || !plan.Changes() {
+			return nil
+		}
+		printProtection(out, srv.Name, plan)
+		if !askProtect(out) {
+			a.cleanUp()
+			return protectNotConfirmed(srv.Name)
+		}
+		return cmd.Flags().Set("yes", "true")
+	}
+	cmd.RunE = func(_ *cobra.Command, args []string) error {
+		srv, err := a.store.GetServerByName(a.ctx, args[0])
+		if err != nil {
+			return err
+		}
+		return a.serverProtect(*srv, options)
+	}
+	cmd.Flags().StringVar(&options.skip, "skip", "", "Parts to leave out, separated by commas: "+strings.Join(protect.Parts, ","))
+	cmd.Flags().StringVar(&options.allow, "allow", "", "More ports to open in the firewall, for example 8443/tcp,51820/udp")
+	cmd.Flags().BoolVar(&options.yes, "yes", false, "Make the changes without a question")
+	return cmd
+}
+
+// canAskProtect and askProtect ask the operator once. Tests replace them.
+var (
+	canAskProtect = func() bool { return term.IsTerminal(int(os.Stdin.Fd())) }
+	askProtect    = func(out io.Writer) bool {
+		fmt.Fprint(out, "Make these changes? [yes/no]: ")
+		line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+		return slices.Contains([]string{"y", "yes"}, strings.ToLower(strings.TrimSpace(line)))
+	}
+)
+
+func protectNotConfirmed(server string) error {
+	return &detailedError{code: protectConfirm, detail: fmt.Errorf("nothing was changed on %s, because the plan was not confirmed", server)}
+}
+
+// protectionResult is the data of --json.
+type protectionResult struct {
+	Server string `json:"server"`
+	protect.Plan
+}
+
+func (a *App) serverProtect(srv model.Server, options protectOptions) error {
+	plan, facts, err := a.planProtection(srv, options)
+	if err != nil {
+		return err
+	}
+	if facts.Unfinished == protect.Left && !a.dryRun {
+		if err := a.takeProtectionBack(srv); err != nil {
+			return &detailedError{code: protectRunning, detail: fmt.Errorf("an earlier change of %s did not end, and it could not be taken back: %w", srv.Name, err)}
+		}
+		return &detailedError{code: protectReverted, detail: fmt.Errorf("an earlier change of %s did not end, because the server could not take it back; it is taken back now", srv.Name)}
+	}
+	if a.dryRun || !plan.Changes() {
+		a.showProtection(srv, plan, false)
+		return nil
+	}
+	if !options.yes {
+		a.showProtection(srv, plan, true)
+		return protectNotConfirmed(srv.Name)
+	}
+	var failures map[string]error
+	err = progress.Step(a.ctx, srv.Name, "protect", func() error {
+		failures = a.applyProtection(srv, plan)
+		return a.ctx.Err()
+	})
+	if err != nil && len(failures) == 0 {
+		return err
+	}
+	result, err := a.protectionAfter(srv, options, plan, failures)
+	a.showProtection(srv, result, err != nil)
+	return err
+}
+
+// planProtection reads the server and decides what has to be done. It changes nothing.
+func (a *App) planProtection(srv model.Server, options protectOptions) (protect.Plan, protect.Facts, error) {
+	var plan protect.Plan
+	var facts protect.Facts
+	skip, err := protect.ParseParts(options.skip)
+	if err != nil {
+		return plan, facts, &detailedError{code: "INVALID_PARAMS", detail: fmt.Errorf("--skip: %w", err)}
+	}
+	allow, err := protect.ParsePorts(options.allow)
+	if err != nil {
+		return plan, facts, &detailedError{code: "INVALID_PARAMS", detail: fmt.Errorf("--allow: %w", err)}
+	}
+	facts, err = a.readProtection(a.newReader(), sshFromServer(srv))
+	if err != nil {
+		return plan, facts, fmt.Errorf("read the protection of %s: %w", srv.Name, err)
+	}
+	if facts.Unfinished == protect.Running {
+		return plan, facts, &detailedError{code: protectRunning, detail: fmt.Errorf("a change of the protection of %s is not confirmed yet; the server takes it back within %d minutes", srv.Name, int(protectUndoAfter.Minutes()))}
+	}
+	wanted := protect.Options{SSHPort: srv.SSHPort, Ports: firewallPorts(srv), Allow: allow, Skip: skip}
+	plan = protect.NewPlan(facts, wanted)
+	if plan.Guarded() {
+		if err := a.keyLogin(srv, "true", nil); err != nil {
+			a.log().Debug("log in with nothing but the key", "server", srv.Name, "error", err)
+			wanted.NoKeyLogin = true
+			plan = protect.NewPlan(facts, wanted)
+		}
+	}
+	if facts.Unfinished == protect.Left {
+		plan.Notes = append(plan.Notes, "an earlier change did not end; without --dry-run the command takes it back first")
+	}
+	return plan, facts, nil
+}
+
+func (a *App) readProtection(runner *ssh.Runner, cfg ssh.Config) (protect.Facts, error) {
+	res, err := a.execRemote(runner, cfg, 40*time.Second, withRemoteTimeout(30, protect.Script))
+	if err != nil {
+		return protect.Facts{}, err
+	}
+	facts, ok := protect.Parse(res.Stdout)
+	if !ok {
+		return facts, errors.New("the server answered, but the check did not finish")
+	}
+	return facts, nil
+}
+
+// firewallPorts are the ports that the profiles of a server need, also those of an entry and of the
+// servers of its pool. The certificate service listens on the host itself, so without a rule for port 80
+// no certificate comes.
+func firewallPorts(srv model.Server) []protect.Port {
+	var ports []protect.Port
+	add := func(port protect.Port) {
+		if !slices.Contains(ports, port) {
+			ports = append(ports, port)
+		}
+	}
+	// The compose files publish it with every profile.
+	add(protect.Port{Number: 443, Network: "tcp"})
+	if srv.UsesCertificate() {
+		add(certificatePort)
+	}
+	for _, name := range srv.NormalizedEnabledProfiles() {
+		profile, _ := model.LookupTransportProfile(name)
+		add(protect.Port{Number: srv.TransportProfilePort(name), Network: profile.Network()})
+	}
+	return ports
+}
+
+var certificatePort = protect.Port{Number: 80, Network: "tcp"}
+
+// keyLogin runs a script over a new connection that uses nothing but the key. A connection that is open
+// already says nothing about the next login.
+func (a *App) keyLogin(srv model.Server, script string, output *string) error {
+	defer a.useContext(ssh.WithoutMux(a.ctx))()
+	cfg := sshFromServer(srv)
+	cfg.KeyOnly = true
+	runner := a.newRunner("server.protect")
+	runner.DryRun = a.offlineSSH
+	res, err := a.execRemote(runner, cfg, 30*time.Second, script)
+	if output != nil {
+		*output = res.Stdout
+	}
+	return err
+}
+
+// applyProtection makes the planned changes and returns what went wrong, by part.
+func (a *App) applyProtection(srv model.Server, plan protect.Plan) map[string]error {
+	failures := map[string]error{}
+	fail := func(err error, parts ...string) {
+		for _, part := range parts {
+			if err != nil && plan.Changes(part) && failures[part] == nil {
+				failures[part] = err
+			}
+		}
+	}
+	runner, cfg := a.newRunner("server.protect"), sshFromServer(srv)
+	run := func(timeout time.Duration, script string) error {
+		_, err := a.execRemote(runner, cfg, timeout+10*time.Second, withRemoteTimeout(int(timeout.Seconds()), protect.AsRoot(script)))
+		return err
+	}
+	if script := plan.PackagesScript(); script != "" {
+		// Before the timer starts: a slow download must not use up its time.
+		if err := run(protectPackagesTimeout, script); err != nil {
+			for _, part := range []string{protect.PartFirewall, protect.PartUpdates} {
+				if plan.Installs(part) {
+					fail(fmt.Errorf("install the packages: %w", err), part)
+				}
+			}
+		}
+	}
+	if plan.Changes(protect.PartUpdates) && failures[protect.PartUpdates] == nil {
+		fail(run(protectUndoTimeout, protect.UpdatesScript), protect.PartUpdates)
+	}
+	if plan.Changes(protect.PartSwap) {
+		fail(run(protectChangeTimeout, protect.SwapScript), protect.PartSwap)
+	}
+	if plan.Guarded() && failures[protect.PartFirewall] == nil {
+		fail(a.guardedChange(srv, plan), protect.PartSSH, protect.PartFirewall)
+	} else if plan.Guarded() {
+		fail(errors.New("not changed, because the firewall could not be installed; `--skip firewall` leaves it out"), protect.PartSSH)
+	}
+	return failures
+}
+
+// guardedChange changes the SSH logins and the firewall. The server takes them back by itself when this
+// program or the connection dies; only a login over a new connection keeps them.
+func (a *App) guardedChange(srv model.Server, plan protect.Plan) error {
+	runner, cfg := a.newRunner("server.protect"), sshFromServer(srv)
+	// Without the limit of `timeout`: it would end the wait for the change, but not the change.
+	res, err := a.execRemote(runner, cfg, protectChangeTimeout, protect.AsRoot(plan.GuardedScript(protectUndoAfter)))
+	if err != nil {
+		if strings.Contains(res.Stdout, protect.Busy) {
+			return &detailedError{code: protectRunning, detail: fmt.Errorf("another change of the protection of %s is not confirmed yet", srv.Name)}
+		}
+		return a.protectionFailed(srv, err)
+	}
+	var problem error
+	for attempt := range protectConfirmTries {
+		if attempt > 0 {
+			a.sleep(protectConfirmDelay)
+		}
+		if a.ctx.Err() != nil {
+			problem = errors.New("the command was interrupted or lost the connection")
+			break
+		}
+		var answer string
+		problem = a.keyLogin(srv, protect.AsRoot(protect.ConfirmScript), &answer)
+		switch {
+		case strings.Contains(answer, protect.Confirmed):
+			return nil
+		case strings.Contains(answer, protect.TakenBack):
+			return &detailedError{code: protectReverted, detail: fmt.Errorf("the change of %s was not confirmed in time, so the server took it back", srv.Name)}
+		case problem == nil:
+			problem = errors.New("the server did not confirm the change")
+		}
+	}
+	return a.protectionFailed(srv, fmt.Errorf("a new connection with your key did not work after the change: %w", problem))
+}
+
+// protectionFailed takes the change back now, if the server can still be reached.
+func (a *App) protectionFailed(srv model.Server, cause error) error {
+	state := "everything is as before"
+	if err := a.takeProtectionBack(srv); err != nil {
+		state = fmt.Sprintf("the server does not answer, and takes the change back by itself within %d minutes", int(protectUndoAfter.Minutes()))
+	}
+	return &detailedError{code: protectReverted, detail: fmt.Errorf("%w; %s", cause, state)}
+}
+
+func (a *App) takeProtectionBack(srv model.Server) error {
+	// Also after an interruption.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(a.ctx), protectUndoTimeout)
+	defer cancel()
+	defer a.useContext(ctx)()
+	res, err := a.execRemote(a.newRunner("server.protect"), sshFromServer(srv), protectUndoTimeout, protect.AsRoot(protect.UndoScript))
+	if err == nil && !strings.Contains(res.Stdout, protect.TakenBack) {
+		err = errors.New("the server did not confirm that")
+	}
+	return err
+}
+
+// protectionAfter reads the server again: only what it says now counts as done.
+func (a *App) protectionAfter(srv model.Server, options protectOptions, before protect.Plan, failures map[string]error) (protect.Plan, error) {
+	result := before
+	result.Steps = slices.Clone(before.Steps)
+	facts, readErr := a.readProtection(a.newReader(), sshFromServer(srv))
+	allow, _ := protect.ParsePorts(options.allow)
+	skip, _ := protect.ParseParts(options.skip)
+	now := protect.NewPlan(facts, protect.Options{SSHPort: srv.SSHPort, Ports: firewallPorts(srv), Allow: allow, Skip: skip})
+	done, code := 0, ""
+	var problems []string
+	parts := map[string][]string{} // that share a problem, as the logins and the firewall can
+	for i, step := range result.Steps {
+		if step.State != protect.Planned {
+			continue
+		}
+		err := failures[step.Part]
+		switch after := now.Step(step.Part); {
+		case err != nil:
+		case readErr != nil:
+			err = fmt.Errorf("the result could not be read: %w", readErr)
+		case after.State != protect.Ready:
+			err = fmt.Errorf("the server does not show the change: %s", after.Text)
+		}
+		if err == nil {
+			result.Steps[i].State = protect.Done
+			done++
+			continue
+		}
+		text := errtext.Message(errorDetail(err))
+		result.Steps[i].State, result.Steps[i].Next = protect.Failed, text
+		if code == "" {
+			code = errtext.Code(err)
+		}
+		if parts[text] == nil {
+			problems = append(problems, text)
+		}
+		parts[text] = append(parts[text], step.Part)
+	}
+	for i, text := range problems {
+		problems[i] = strings.Join(parts[text], " and ") + ": " + text
+	}
+	if result.Step(protect.PartFirewall).State == protect.Done {
+		result.Notes = append(result.Notes, a.closedOutside(srv, facts)...)
+	}
+	if len(problems) == 0 {
+		return result, nil
+	}
+	err := error(&detailedError{code: cmp.Or(code, protectFailed), detail: errors.New(strings.Join(problems, "\n"))})
+	if done > 0 {
+		err = partialError{err}
+	}
+	return result, err
+}
+
+// dialPort opens a connection from this computer. Tests replace it.
+var dialPort = func(ctx context.Context, address string) error {
+	conn, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "tcp", address)
+	if err == nil {
+		_ = conn.Close()
+	}
+	return err
+}
+
+// closedOutside names the ports of the VPN that are in use on the server and cannot be reached from here.
+// Nobody can tell that for UDP.
+func (a *App) closedOutside(srv model.Server, facts protect.Facts) []string {
+	var notes []string
+	for _, port := range firewallPorts(srv) {
+		used := slices.ContainsFunc(facts.Listeners, func(l protect.Listener) bool { return l.Port == port.Number && l.Network == port.Network && l.Public() })
+		if port.Network != "tcp" || !used {
+			continue
+		}
+		if err := dialPort(a.ctx, net.JoinHostPort(srv.Host, strconv.Itoa(port.Number))); err != nil {
+			notes = append(notes, fmt.Sprintf("port %s does not answer from this computer; allow it in the firewall in the panel of your provider, if there is one", port))
+		}
+	}
+	return notes
+}
+
+func (a *App) showProtection(srv model.Server, plan protect.Plan, failed bool) {
+	if a.show(protectionResult{srv.Name, plan}) {
+		return
+	}
+	if a.internal && a.live == nil && failed {
+		// A failed job keeps only its warnings, and here they say what happened to each part.
+		var text strings.Builder
+		printProtection(&text, srv.Name, plan)
+		a.warnings = append(a.warnings, strings.TrimSpace(text.String()))
+		return
+	}
+	// A program that reads the result of a job gets the same values.
+	a.sharedData, _ = json.Marshal(protectionResult{srv.Name, plan})
+	printProtection(a.output(), srv.Name, plan)
+}
+
+var protectTitles = map[string]string{protect.PartSSH: "SSH logins", protect.PartFirewall: "Firewall", protect.PartUpdates: "Security updates", protect.PartSwap: "Swap"}
+
+var protectStates = map[protect.State]string{
+	protect.Ready: "ok", protect.Planned: "will change", protect.Skipped: "left out", protect.Kept: "stays as it is", protect.Done: "done", protect.Failed: "failed",
+}
+
+func printProtection(out io.Writer, server string, plan protect.Plan) {
+	fmt.Fprintf(out, "Protection of %s:\n", server)
+	previous := ""
+	for _, step := range plan.Steps {
+		text := ": " + step.Text
+		if step.State == protect.Skipped {
+			text = ""
+		}
+		fmt.Fprintf(out, "  [%s] %s%s\n", protectStates[step.State], protectTitles[step.Part], text)
+		if step.Next != "" && step.Next != previous {
+			fmt.Fprintf(out, "      %s\n", step.Next)
+		}
+		previous = step.Next
+	}
+	if len(plan.Closes) > 0 {
+		title := "These ports are in use, and the firewall closes them for other computers:"
+		if plan.Step(protect.PartFirewall).State == protect.Failed {
+			title = "These ports are in use, and the firewall would close them for other computers:"
+		}
+		fmt.Fprintln(out, title)
+		var keep []string
+		for _, port := range plan.Closes {
+			name := port.Process
+			if name == "" {
+				name = "unknown program"
+			}
+			fmt.Fprintf(out, "  %s (%s)\n", port.Port, name)
+			if !slices.Contains(keep, port.String()) {
+				keep = append(keep, port.String())
+			}
+		}
+		fmt.Fprintf(out, "  To keep one open, name it, for example: --allow %s\n", strings.Join(keep, ","))
+	}
+	for _, note := range plan.Notes {
+		fmt.Fprintf(out, "note: %s\n", note)
+	}
+	if plan.Guarded() {
+		fmt.Fprintf(out, "The server takes the change of the SSH logins and of the firewall back by itself after %d minutes, unless a new connection with your key works before.\n", int(protectUndoAfter.Minutes()))
+	}
+	if !plan.Changes() && !slices.ContainsFunc(plan.Steps, func(s protect.Step) bool { return s.State == protect.Done || s.State == protect.Failed }) {
+		text := protectNothing
+		if slices.ContainsFunc(plan.Steps, func(s protect.Step) bool { return s.State == protect.Kept }) {
+			text += "; the parts that stay as they are need you"
+		}
+		fmt.Fprintln(out, text)
+	}
+}
+
+// openPorts adds ports to a firewall that `server protect` turned on. It never removes one, because another
+// program may use it. The deploy itself worked, so a problem is only named.
+func (a *App) openPorts(srv model.Server, ports []protect.Port) {
+	if a.dryRun || a.offlineSSH {
+		return
+	}
+	runner, cfg := a.newRunner("server.protect"), sshFromServer(srv)
+	facts, err := a.readProtection(runner, cfg)
+	if err != nil {
+		a.log().Debug("read the firewall", "server", srv.Name, "error", err)
+		return
+	}
+	missing := facts.Firewall.MissingPorts(ports)
+	if len(missing) == 0 {
+		return
+	}
+	texts := make([]string, len(missing))
+	for i, port := range missing {
+		texts[i] = port.String()
+	}
+	list := strings.Join(texts, ", ")
+	if _, err := a.execRemote(runner, cfg, time.Minute, withRemoteTimeout(45, protect.AsRoot(protect.AllowScript(missing)))); err != nil {
+		a.warn(srv.Name, "warning: the firewall does not let in %s yet: %v; run `xraykeeper server protect %s`", list, err, srv.Name)
+		return
+	}
+	a.say(srv.Name, "opened %s in the firewall", list)
+}
+
+// protectionNote tells a program that shows a plan what the operator has to know before.
+func protectionNote() *operations.AccessPreview {
+	text := fmt.Sprintf("This changes who can log in to the server itself: passwords stop working for SSH, and a firewall closes the ports that no rule opens. Keys keep working. The server takes this back by itself after %d minutes when a new connection with the key fails.", int(protectUndoAfter.Minutes()))
+	return changePlan{notes: []operations.AccessNote{{Code: api.NoteServerLogin, Text: text}}}.preview()
+}

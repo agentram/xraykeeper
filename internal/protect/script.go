@@ -29,6 +29,14 @@ prefixed() {
 }
 active() { has systemctl && systemctl is-active --quiet "$1" 2>/dev/null; }
 
+if [ -d /run/systemd/system ] && has systemd-run; then echo SYSTEMD=1; fi
+if active ` + undoUnit + `.timer || active ` + undoUnit + `.service || active ` + bootUnit + `.service || active ` + changeUnit + `.service; then
+  echo UNFINISHED=running
+elif [ -e ` + stateDir + ` ]; then
+  echo UNFINISHED=left
+fi
+if [ -e ` + swapFile + ` ]; then echo SWAPFILE=1; fi
+echo "DISK_FREE=$(df -Pk / 2>/dev/null | awk 'NR==2 { print $4 }')"
 echo "SSH_CONNECTION=${SSH_CONNECTION-}"
 if has sshd; then prefixed SSHD sshd -T; fi
 for unit in ssh.socket sshd.socket; do

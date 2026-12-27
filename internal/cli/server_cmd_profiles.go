@@ -264,9 +264,9 @@ func (a *App) printFirewallNote(srv model.Server, port profilePort) {
 	case "allowed", "inactive", "unmanaged":
 		fmt.Fprintf(a.output(), "port %s is open on the server; open it also in the panel of the provider if there is a firewall\n", public)
 	case "blocked":
-		fmt.Fprintf(a.output(), "port %s is closed on the server: run `ufw allow %s` there, or add it to xraykeeper_firewall_extra_%s_ports with Ansible. Open it also in the panel of the provider\n", public, public, port.network)
+		fmt.Fprintf(a.output(), "port %s is closed on the server: `xraykeeper server protect %s` opens it. Open it also in the panel of the provider\n", public, srv.Name)
 	default:
-		fmt.Fprintf(a.output(), "open %s in the firewall of the server and of its provider; with the Ansible role add it to xraykeeper_firewall_extra_%s_ports\n", public, port.network)
+		fmt.Fprintf(a.output(), "open %s in the firewall of the server and of its provider; the next deploy does it in a firewall that `xraykeeper server protect` turned on\n", public)
 	}
 }
 

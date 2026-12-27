@@ -53,7 +53,7 @@ func (a *App) portState(runner *ssh.Runner, cfg ssh.Config, port profilePort) (m
 
 func (a *App) checkProfilePort(runner *ssh.Runner, cfg ssh.Config, port profilePort) doctor.Check {
 	name, public := port.label+" profile port", fmt.Sprintf("%s/%d", strings.ToUpper(port.network), port.number)
-	variable := "xraykeeper_firewall_extra_" + port.network + "_ports"
+	open := fmt.Sprintf("Run `xraykeeper server protect <server>`: it opens %d/%s in the firewall of the server.", port.number, port.network)
 	kv, err := a.portState(runner, cfg, port)
 	if err != nil {
 		return doctor.Check{
@@ -61,7 +61,7 @@ func (a *App) checkProfilePort(runner *ssh.Runner, cfg ssh.Config, port profileP
 			Status:  doctor.StatusWarn,
 			Message: "could not verify the listener and firewall of the profile",
 			Details: []string{err.Error()},
-			Hint:    fmt.Sprintf("Verify %s manually, add it to `%s`, then run Ansible and `xraykeeper deploy <server>`.", public, variable),
+			Hint:    "Check the SSH access with `xraykeeper server test <server>`, then run `xraykeeper doctor <server>` again.",
 		}
 	}
 
@@ -85,7 +85,7 @@ func (a *App) checkProfilePort(runner *ssh.Runner, cfg ssh.Config, port profileP
 	if ufwState == "blocked" || ufwState == "unknown" {
 		check.Status = doctor.StatusWarn
 		check.Message = public + " is listening but managed UFW does not allow it"
-		check.Hint = fmt.Sprintf("Add %d to `%s`, apply the Ansible security role, then rerun `xraykeeper doctor <server>`.", port.number, variable)
+		check.Hint = open
 	}
 	return check
 }

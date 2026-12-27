@@ -180,7 +180,7 @@ func TestDoctorLooksAtTheUDPPortOfHysteria2(t *testing.T) {
 		return ssh.Result{Stdout: "PORT_LISTEN=1\nPORT_UFW=blocked\n"}, nil
 	}
 	check := app.checkProfilePort(&ssh.Runner{DryRun: true}, ssh.Config{}, ports[0])
-	if check.Status != doctor.StatusWarn || !strings.Contains(check.Message, "UDP/443") || !strings.Contains(check.Hint, "extra_udp_ports") {
+	if check.Status != doctor.StatusWarn || !strings.Contains(check.Message, "UDP/443") || !strings.Contains(check.Hint, "opens 443/udp in the firewall") {
 		t.Errorf("%+v", check)
 	}
 	if !strings.Contains(command, "ss -lnuH") || !strings.Contains(command, "^443(/udp)?") {
@@ -194,7 +194,7 @@ func TestDoctorLooksAtTheUDPPortOfHysteria2(t *testing.T) {
 
 func TestEnableSaysWhetherThePortIsOpen(t *testing.T) {
 	for state, want := range map[string]string{
-		"PORT_UFW=blocked\n":  "ufw allow 443/udp",
+		"PORT_UFW=blocked\n":  "`xraykeeper server protect main` opens it",
 		"PORT_UFW=inactive\n": "port 443/udp is open on the server",
 		"":                    "open 443/udp in the firewall",
 	} {

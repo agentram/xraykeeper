@@ -23,6 +23,8 @@ const (
 	NoteAccessTurnedOn = "ACCESS_TURNED_ON"
 	// NoteServerWaits has the Servers that still wait for a change that is saved already and get it now.
 	NoteServerWaits = "SERVER_WAITS"
+	// NoteServerLogin says that the change decides who can log in to the server itself.
+	NoteServerLogin = "SERVER_LOGIN"
 )
 
 // AccessNote is one note. Only the fields that its code names are set.

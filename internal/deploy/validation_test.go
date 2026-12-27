@@ -95,7 +95,7 @@ func TestDeployRemoteSelfSNICertificatePermissionHint(t *testing.T) {
 			if err == nil {
 				t.Fatal("expected certificate validation failure")
 			}
-			for _, want := range []string{path, "xraykeeper_camouflage_enabled=true", "root:65532", "0750", "0640", "retry init or deploy"} {
+			for _, want := range []string{path, "server certificate <server> --replace", "root:65532", "0750", "0640", "retry init or deploy"} {
 				if !strings.Contains(err.Error(), want) {
 					t.Fatalf("missing recovery detail %q: %v", want, err)
 				}

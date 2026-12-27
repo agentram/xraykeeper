@@ -265,3 +265,37 @@ func TestAccessRequestNeedsTheConfirmedHostKey(t *testing.T) {
 		t.Error("made a key for a server that was not confirmed")
 	}
 }
+
+// The VPN works before this step, so no answer and no failure in it ends the setup.
+func TestSetupProtectsTheServerOnce(t *testing.T) {
+	for name, test := range map[string]struct {
+		answers, flag string
+		host          protectedHost
+		changed       int
+		want          string
+	}{
+		"enter means yes":   {"\n", "", protectedHost{passwords: true}, 1, "The server is protected."},
+		"no":                {"n\n", "", protectedHost{passwords: true}, 0, "xraykeeper server protect main"},
+		"end of the input":  {"x", "", protectedHost{passwords: true}, 0, "Nothing was changed."},
+		"flag":              {"", "yes", protectedHost{passwords: true}, 1, "The server is protected."},
+		"flag no":           {"", "no", protectedHost{passwords: true}, 0, "Left out."},
+		"nobody can answer": {"", "", protectedHost{passwords: true}, 0, "Left out."},
+		"protected already": {"", "yes", protectedHost{firewall: true, rules: []string{"ufw allow 22/tcp", "ufw allow 443/tcp"}}, 0, protectNothing},
+		"the change fails":  {"y\n", "", protectedHost{passwords: true, keyFails: "after"}, 1, "The VPN works without it."},
+		"the check fails":   {"y\n", "", protectedHost{unfinished: "running"}, 0, "The check did not work"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			host := test.host
+			f := newProtectFixture(t, &host)
+			out := &bytes.Buffer{}
+			s := &setup{App: &App{ctx: context.Background(), dataDir: filepath.Join(f.app.dataDir, "data"), writer: out, remoteExecHook: f.app.remoteExecHook}, setupOptions: setupOptions{protect: test.flag}}
+			if test.answers != "" {
+				s.answers = bufio.NewReader(strings.NewReader(test.answers))
+			}
+			s.protectServer("main")
+			if host.changed != test.changed || !strings.Contains(out.String(), test.want) {
+				t.Errorf("changed %d times\n%s", host.changed, out)
+			}
+		})
+	}
+}
