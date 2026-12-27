@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -10,10 +11,12 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"xraykeeper/internal/deploy"
 	"xraykeeper/internal/doctor"
 	"xraykeeper/internal/errtext"
+	"xraykeeper/internal/logx"
 	"xraykeeper/internal/model"
 	"xraykeeper/internal/monitor"
 	"xraykeeper/internal/ssh"
@@ -69,7 +72,7 @@ or --set xray-for=5m; --set disk=default takes the change back. The limits are:
 
 ` + limitList(),
 		Example: "  xraykeeper monitor on main\n  xraykeeper monitor on --all --set disk=20\n  xraykeeper monitor on main --heartbeat https://hc-ping.com/<id>",
-		Args:    serversOrAll(&all),
+		Args:    a.serversOrAll(&all),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			changes, err := parseLimits(set)
 			if err != nil {
@@ -112,6 +115,7 @@ or --set xray-for=5m; --set disk=default takes the change back. The limits are:
 	cmd.Flags().StringVar(&heartbeat, "heartbeat", "", "Address (https) that gets a sign of life every 5 minutes while Xray answers; none turns it off")
 	bot.register(cmd)
 	cmd.Flags().StringArrayVar(&set, "set", nil, "Change a limit: <limit>=<value>; can be repeated")
+	onlyInTerminal(cmd)
 	return cmd
 }
 
@@ -121,7 +125,7 @@ func (a *App) monitorOffCmd() *cobra.Command {
 		Use:   "off <server> [server...]",
 		Short: "Remove the monitoring from servers",
 		Long:  "Remove the monitoring from servers. With --all this computer also forgets the token of the Telegram bot.",
-		Args:  serversOrAll(&all),
+		Args:  a.serversOrAll(&all),
 		RunE: func(_ *cobra.Command, args []string) error {
 			err := a.eachMonitored(args, all, a.monitorOff)
 			if all && errtext.Code(err) == "NO_ENABLED_SERVERS" {
@@ -134,7 +138,13 @@ func (a *App) monitorOffCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&all, "all", false, "Every server in use")
+	onlyInTerminal(cmd)
 	return cmd
+}
+
+// onlyInTerminal keeps the options of a command out of the Desk.
+func onlyInTerminal(cmd *cobra.Command) {
+	cmd.Flags().VisitAll(func(flag *pflag.Flag) { markFlag(cmd, flag.Name, terminalFlag) })
 }
 
 func (a *App) monitorStatusCmd() *cobra.Command {
@@ -159,6 +169,10 @@ func (a *App) monitorStatusCmd() *cobra.Command {
 			if a.show(map[string]any{"servers": rows}) {
 				return nil
 			}
+			if a.internal {
+				a.sharedData, err = json.Marshal(map[string]any{"servers": rows})
+				return err
+			}
 			for _, row := range rows {
 				fmt.Fprint(a.output(), row.text())
 			}
@@ -169,8 +183,11 @@ func (a *App) monitorStatusCmd() *cobra.Command {
 	return cmd
 }
 
-func serversOrAll(all *bool) cobra.PositionalArgs {
+func (a *App) serversOrAll(all *bool) cobra.PositionalArgs {
 	return func(_ *cobra.Command, args []string) error {
+		if a.internal && len(args) != 1 {
+			return usagef("an operation of the Desk is for one server")
+		}
 		if *all == (len(args) > 0) {
 			return usagef("name the servers or pass --all")
 		}
@@ -308,7 +325,7 @@ func (a *App) monitorOnServers(servers []model.Server, options botOptions, plain
 			return err
 		}
 		first[srv.ID] = !settings.On
-		wanted = wanted || shared.Bot == nil && settings.Bot == nil && (first[srv.ID] || plain) && canAsk()
+		wanted = wanted || shared.Bot == nil && settings.Bot == nil && (first[srv.ID] || plain) && !a.internal && canAsk()
 	}
 	connected, noMessages := false, error(nil)
 	if wanted && !a.dryRun {
@@ -556,7 +573,11 @@ type monitorStatus struct {
 	People   *monitor.People `json:"people,omitempty"`
 	Messages monitorMessages `json:"messages"`
 	Signs    *monitorSigns   `json:"heartbeat,omitempty"`
-	Error    string          `json:"error,omitempty"`
+	// OldStack is set when the server has the monitoring with Prometheus and Grafana.
+	OldStack bool `json:"old_monitoring,omitempty"`
+	// Error says why the server could not be asked.
+	Error     string `json:"error,omitempty"`
+	ErrorCode string `json:"error_code,omitempty"`
 }
 
 // monitorMessages is how the messages of a server get out.
@@ -613,7 +634,7 @@ func (a *App) monitorStatusOf(srv model.Server) monitorStatus {
 	row.Limits = settings.Limits
 	look, err := a.lookAtMonitor(srv)
 	if err != nil {
-		row.Error = errtext.Message(err)
+		row.Error, row.ErrorCode = logx.Sanitize(errtext.Message(err)), errtext.Code(err)
 		return row
 	}
 	row.fill(srv.Name, look, settings.On)
@@ -621,6 +642,7 @@ func (a *App) monitorStatusOf(srv model.Server) monitorStatus {
 }
 
 func (row *monitorStatus) fill(name string, look deploy.MonitorLook, on bool) {
+	row.OldStack = len(look.OldStack) > 0
 	switch {
 	case !look.Installed() && !on:
 		row.State = "off"

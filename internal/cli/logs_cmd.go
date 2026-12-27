@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"cmp"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -18,6 +19,7 @@ import (
 	"xraykeeper/internal/deploy"
 	"xraykeeper/internal/errtext"
 	"xraykeeper/internal/logx"
+	"xraykeeper/internal/machine/protocol"
 	"xraykeeper/internal/model"
 )
 
@@ -78,19 +80,22 @@ With --since you also see lines from before the last deploys: a server keeps the
 			if err != nil {
 				return err
 			}
+			clean := func(text string) string {
+				if plain {
+					return text
+				}
+				return logx.HidePeople(logx.HideIPv6(logx.Sanitize(text)))
+			}
 			show := func(line logLine) string {
 				if onlyErrors && !isErrorLine(line.text) {
 					return ""
 				}
-				if !plain {
-					line.text = logx.HidePeople(logx.HideIPv6(logx.Sanitize(line.text)))
-				}
-				return fmt.Sprintf("%s %s %s %s\n", line.server, line.service, shortTime(line.at), line.text)
+				return fmt.Sprintf("%s %s %s %s\n", line.server, line.service, shortTime(line.at), clean(line.text))
 			}
 			if follow {
 				return a.followLogs(servers, query, show)
 			}
-			return a.printLogs(servers, query, show, since != "" || onlyErrors)
+			return a.printLogs(servers, query, show, clean, onlyErrors, since != "" || onlyErrors)
 		},
 	}
 	cmd.Flags().StringSliceVar(&services, "service", nil, "Only these services, for example xray or xraykeeper-agent (default: all)")
@@ -104,23 +109,84 @@ With --since you also see lines from before the last deploys: a server keeps the
 	return cmd
 }
 
-func (a *App) printLogs(servers []model.Server, query deploy.LogQuery, show func(logLine) string, search bool) error {
+// sharedLogs is what Desk gets. A server that does not answer costs the lines of the others nothing.
+type sharedLogs struct {
+	Lines []sharedLogLine `json:"lines"`
+	// Older is set when older lines were left out.
+	Older  bool         `json:"older"`
+	Failed []failedLogs `json:"failed"`
+}
+
+type sharedLogLine struct {
+	Server  string `json:"server"`
+	Service string `json:"service"`
+	At      string `json:"at"`
+	Text    string `json:"text"`
+	Error   bool   `json:"error,omitempty"`
+}
+
+type failedLogs struct {
+	Server string `json:"server"`
+	Code   string `json:"code,omitempty"`
+	Text   string `json:"text"`
+}
+
+// maxSharedLogs is half of what one answer of the worker can have (protocol.MaxMessageBytes).
+const maxSharedLogs = protocol.MaxMessageBytes / 2
+
+// shareLogs keeps the newest lines when there are too many.
+func (a *App) shareLogs(servers []model.Server, all []serverLogs, lines []logLine, clean func(string) string, onlyErrors bool) error {
+	out := sharedLogs{Lines: []sharedLogLine{}, Failed: []failedLogs{}}
+	for i, logs := range all {
+		if logs.err != nil {
+			out.Failed = append(out.Failed, failedLogs{servers[i].Name, errtext.Code(logs.err), logx.Sanitize(errtext.Message(logs.err))})
+		}
+		out.Older = out.Older || len(logs.cut) > 0
+	}
+	size := 0
+	for _, line := range slices.Backward(lines) {
+		isError := isErrorLine(line.text)
+		if onlyErrors && !isError {
+			continue
+		}
+		shared := sharedLogLine{line.server, line.service, shortTime(line.at), clean(line.text), isError}
+		raw, err := json.Marshal(shared)
+		if err != nil {
+			return err
+		}
+		if size += len(raw) + 1; size > maxSharedLogs {
+			out.Older = true
+			break
+		}
+		out.Lines = append(out.Lines, shared)
+	}
+	slices.Reverse(out.Lines)
+	var err error
+	a.sharedData, err = json.Marshal(out)
+	return err
+}
+
+func (a *App) printLogs(servers []model.Server, query deploy.LogQuery, show func(logLine) string, clean func(string) string, onlyErrors, search bool) error {
 	jobs := make([]func() serverLogs, len(servers))
 	for i, srv := range servers {
 		jobs[i] = func() serverLogs { return a.logsOf(srv, query) }
 	}
 	var lines []logLine
 	var failed []error
-	for i, logs := range runReadOnly(a.ctx, jobs) {
+	all := runReadOnly(a.ctx, jobs)
+	for i, logs := range all {
 		if logs.err != nil {
 			failed = append(failed, fmt.Errorf("%s: %w", servers[i].Name, logs.err))
 		}
-		if search && len(logs.cut) > 0 {
+		if search && len(logs.cut) > 0 && !a.internal {
 			fmt.Fprintf(os.Stderr, "%s can have older lines of %s: --tail shows more than %d\n", servers[i].Name, strings.Join(logs.cut, ", "), query.Tail)
 		}
 		lines = append(lines, logs.lines...)
 	}
 	slices.SortStableFunc(lines, func(a, b logLine) int { return strings.Compare(a.at, b.at) })
+	if a.internal {
+		return a.shareLogs(servers, all, lines, clean, onlyErrors)
+	}
 	for _, line := range lines {
 		fmt.Fprint(a.output(), show(line))
 	}
