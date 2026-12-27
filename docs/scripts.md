@@ -69,7 +69,7 @@ xraykeeper user add anna boris --json
 | `user list` | `server`, `users`: `username`, `email`, `state` (`ok`, `expiring`, `expired`, `disabled`, `blocked`), `enabled`, `expiry_date`, `renewal`, `quota_day`, `quota_bytes`, `used_bytes`, `source_networks` (networks of the last 24 hours), `many_networks`. The last four are missing when the server does not answer or does not say it. `allowance`: `gb`, `day`, `start`, `used_bytes`, or `null` |
 | `user show` | The record of one user, as without `--json`. It has the UUID, which gives access |
 | `user top`, `stats user` | `server`, `date`, `users`: `username`, `email`, `uplink_bytes`, `downlink_bytes` |
-| `user new-link` | `username`, `address` (`keep`, `new`, `none`), `sendLink`, `waiting` (servers where the old link still works), `message`. The new address or the links are in `content`. Without `--yes` it changes nothing and ends with `CONFIRM_REQUIRED`; a person with a subscription also needs `--keep-address` or `--new-address` |
+| `user new-link` | `username`, `address` (`keep`, `new`, `none`), `sendLink`, `waiting` (servers where the old link still works), `deliveryWaits` (the server that delivers the subscriptions does not have the change yet), `message`. The new address or the links are in `content`. Without `--yes` it changes nothing and ends with `CONFIRM_REQUIRED`; a person with a subscription also needs `--keep-address` or `--new-address` |
 | `user links`, `user add --links` | `folder`, `files`: `username`, `file`; `without_access` |
 | `group list` | `groups`: `name`, `servers`, `people`, `peopleTotal` |
 | `group show` | One group with the same fields |

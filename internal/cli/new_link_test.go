@@ -553,6 +553,37 @@ func TestNewLinkOfASubscription(t *testing.T) {
 	reads(strings.TrimPrefix(result.Content, subOrigin), last, 2)
 }
 
+// The command must not say that all is done while the delivery still gives the old ID.
+func TestNewLinkSaysThatTheDeliveryWaits(t *testing.T) {
+	f := newFleet(t)
+	f.withDelivery()
+	first, _ := f.issue("--format", "link")
+	f.deliverFrom("second")
+	f.mustRun("subscription", "sync")
+	f.mode("second", "down")
+	result, _, status := f.script("user", "new-link", "alice", "--keep-address", "--yes", "--json")
+	if data := newLinkData(t, result.Data); status != exitPartial || !data.DeliveryWaits || !strings.Contains(result.Output, "subscription sync") {
+		t.Fatalf("%d %+v", status, result)
+	}
+	// A later wish for a new address is answered, not forgotten.
+	plan := f.mustPlan(newLinkAction, map[string]string{"username": "alice", "address": "new"})
+	if note := plan.Access.NoteDetails[0]; note.Code != api.NoteNewLinkWaits || !strings.Contains(note.Text, "--new-address") {
+		t.Fatalf("%+v", note)
+	}
+	// An address that could not be delivered is not the one that is shown later.
+	if _, status := f.issue("--format", "link", "--new-address", "--yes"); status == 0 {
+		t.Fatal("the new address was not delivered, and nobody said so")
+	}
+	f.mode("second", "")
+	result, _, status = f.script("user", "new-link", "alice", "--yes", "--json")
+	if data := newLinkData(t, result.Data); status != 0 || data.DeliveryWaits {
+		t.Fatalf("%d %+v", status, result)
+	}
+	if shown, _ := f.issue("--format", "link"); shown.Content != first.Content {
+		t.Fatal("the address changed")
+	}
+}
+
 func TestSubscriptionFollowsAfterACrash(t *testing.T) {
 	f := newFleet(t)
 	origin := f.withDelivery()

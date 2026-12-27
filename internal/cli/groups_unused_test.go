@@ -230,8 +230,8 @@ func TestWorkspaceWithoutGroupsGivesTheSameAsBefore(t *testing.T) {
 	if diff := jsonDiffPaths("", any(before), any(after)); len(diff) > 0 {
 		t.Fatalf("a workspace without groups gives something else than with 2.3.0:\n%s", strings.Join(diff, "\n"))
 	}
-	// 2.6.0 adds two tables that earlier versions do not read.
-	tables = append(tables, "subscription_addresses", "subscription_moves")
+	// 2.6.0 adds three tables that earlier versions do not read.
+	tables = append(tables, "monitor_channels", "subscription_addresses", "subscription_moves")
 	slices.Sort(tables)
 	nowTables, nowNumber := tablesOf(t, dir)
 	if !slices.Equal(tables, nowTables) || number != nowNumber {

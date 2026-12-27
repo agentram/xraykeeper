@@ -749,9 +749,24 @@ func (a *App) issueManagedSubscription(username, uuid, origin, format string, cr
 	if err != nil {
 		return err
 	}
+	earlier := ""
+	if rotate {
+		if earlier, err = a.store.SubscriptionToken(a.ctx, bundle.ID); err != nil {
+			return err
+		}
+	}
 	id, token, err := store.PublishManaged(bundle.ID, username, bundle.ManagedKey, entries, status, rotate, false)
 	if err != nil {
 		return err
+	}
+	// Saved before anybody gets it: after a crash the address that works can still be shown.
+	saveToken := func(token string) {
+		if err := a.store.SaveSubscriptionToken(a.ctx, id, token); err != nil {
+			a.warn(username, "warning: the address of the subscription was not saved, so it cannot be shown again: %v", err)
+		}
+	}
+	if token != "" {
+		saveToken(token)
 	}
 
 	published, err := publishedSubscription(store, id, offerPlain, info)
@@ -772,12 +787,13 @@ func (a *App) issueManagedSubscription(username, uuid, origin, format string, cr
 				err = errors.Join(err, store.Revoke(id))
 			} else if rollback := store.RestoreManagedRotation(bundle, token); rollback != nil {
 				return errors.Join(err, rollback)
+			} else if earlier != "" {
+				saveToken(earlier)
 			}
 			// Keep delivery hosts in step with the restored local state; a failed copy is retried
 			// by the next `xraykeeper subscription sync`.
 			return errors.Join(err, a.pushSubscriptionDelivery())
 		}
-		present = token
 		if format == "link" {
 			a.sharedContent = link
 		}
@@ -790,11 +806,7 @@ func (a *App) issueManagedSubscription(username, uuid, origin, format string, cr
 			return err
 		}
 		a.sharedContent = link
-	}
-	if present != "" {
-		if err := a.store.SaveSubscriptionToken(a.ctx, id, present); err != nil {
-			a.log().Warn("the address of the subscription was not saved", "error", err)
-		}
+		saveToken(present)
 	}
 	if format == "code" {
 		invites, err := subscription.OpenInvites(a.managedInviteDir())

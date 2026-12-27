@@ -88,7 +88,7 @@ The `state` of a job is `queued`, `running`, `succeeded`, `partial` (some server
 | `again` | `true` makes another ID although a server still waits to lose an older one |
 | `lang` | Language of the text for the person: `en`, `ru`, `zh` |
 
-The result has `content` when the person needs something new: the address of the subscription or the links, one on each line. Its `data` has `username`, `address` (`keep`, `new` or `none` for a person without a subscription), `sendLink`, `waiting` (servers where the old link still works) and `message`, the text for the person. A job in the state `partial` has this result too. While the program runs, it ends old IDs by itself on servers that answer again.
+The result has `content` when the person needs something new: the address of the subscription or the links, one on each line. Its `data` has `username`, `address` (`keep`, `new` or `none` for a person without a subscription), `sendLink`, `waiting` (servers where the old link still works), `deliveryWaits` (true when the server that delivers the subscriptions does not have the change yet) and `message`, the text for the person. A job in the state `partial` has this result too. While the program runs, it ends old IDs by itself on servers that answer again.
 
 `user.subscription.issue` with the `format` `link` returns the present address and changes nothing. When the workspace does not have the address, the plan ends with `LINK_NOT_SAVED`; then send `present-address` with the address that the person has, or `new-address` with `true`. The plan of a new address has the note `ADDRESS_ENDS`; show it before the start.
 

@@ -19,6 +19,7 @@ import (
 	"xraykeeper/internal/model"
 	"xraykeeper/internal/operations"
 	"xraykeeper/internal/operations/api"
+	"xraykeeper/internal/progress"
 	"xraykeeper/internal/store/local"
 	"xraykeeper/internal/subscription"
 )
@@ -378,8 +379,11 @@ func (a *App) userNewLink(opts newLinkOptions) error {
 func (a *App) newLinkNotes(state personLink, opts newLinkOptions) ([]operations.AccessNote, error) {
 	name := state.user.Username
 	if state.user.UUID == opts.uuid {
-		return []operations.AccessNote{{Code: api.NoteNewLinkWaits, Servers: state.unfinished,
-			Text: fmt.Sprintf("%s got a new ID before, and it still waits for %s. This finishes that change and makes no other ID; --again makes one.", name, strings.Join(state.unfinished, ", "))}}, nil
+		text := fmt.Sprintf("%s got a new ID before, and it still waits for %s. This finishes that change and makes no other ID; --again makes one.", name, strings.Join(state.unfinished, ", "))
+		if opts.address == addressNew && state.managed != nil && state.managed.HasAddress() {
+			text += fmt.Sprintf(" The address of the subscription stays as it is now. If it has to end too: `xraykeeper user subscription issue --username %s --format link --new-address`.", name)
+		}
+		return []operations.AccessNote{{Code: api.NoteNewLinkWaits, Servers: state.unfinished, Text: text}}, nil
 	}
 	if opts.unconfirmed {
 		return nil, notConfirmed()
@@ -502,15 +506,19 @@ type newLinkResult struct {
 	SendLink bool `json:"sendLink"`
 	// Waiting are the servers where the old link still works.
 	Waiting []string `json:"waiting"`
+	// DeliveryWaits is set when the servers that deliver subscriptions do not have the change yet.
+	DeliveryWaits bool `json:"deliveryWaits,omitempty"`
 	// Message is the text for the person, in the chosen language.
 	Message string `json:"message"`
 }
 
 // finishNewLink refreshes the subscriptions and says who has to get which link.
 func (a *App) finishNewLink(request operations.Request) (operations.Result, error) {
-	if err := a.refreshSubscriptions(); err != nil {
-		return operations.Result{}, err
-	}
+	var late error // why the servers that deliver subscriptions do not have the change yet
+	_ = progress.Step(a.ctx, "", "subscriptions.refresh", func() error {
+		late = a.syncManagedSubscriptions()
+		return nil
+	})
 	username, language := strings.TrimSpace(request.Values["username"]), request.Values["lang"]
 	state, err := a.personLink(username)
 	if err != nil {
@@ -547,6 +555,7 @@ func (a *App) finishNewLink(request operations.Request) (operations.Result, erro
 			text = fmt.Sprintf("%s has the new ID, but no server can give a profile now, so there is no new address yet. Make it later with %s.", username, manual)
 			break
 		}
+		late = nil // the new address was delivered and checked
 		out.SendLink = true
 		text = fmt.Sprintf("%s has to get the new address of the subscription. Phones that were set up with a code need a new code or this address.", username)
 	case len(state.bundles) > 0:
@@ -562,6 +571,11 @@ func (a *App) finishNewLink(request operations.Request) (operations.Result, erro
 		if len(links) == 0 {
 			text = fmt.Sprintf("%s has to get the new link, but no server has it yet. Then: `xraykeeper user links --dir <folder> %s`.", username, username)
 		}
+	}
+	if late != nil && len(state.bundles) > 0 {
+		out.DeliveryWaits = true
+		a.log().Warn("the subscriptions were not delivered", "error", late)
+		text += "\nThe server that delivers the subscriptions does not have this change yet: until it does, it gives the old ID, also at an address that ended here. Run `xraykeeper subscription sync` when it answers again; XrayKeeper Desk tries it by itself while it is open."
 	}
 	if len(state.unfinished) > 0 {
 		text += fmt.Sprintf("\nThe old link still works on %s until that server gets the change. XrayKeeper Desk tries it again by itself while it is open.", strings.Join(state.unfinished, ", "))
@@ -630,7 +644,7 @@ func (o *addressOptions) register(cmd *cobra.Command) {
 
 // notSaved explains why the present address cannot be shown, and what can be done.
 func (s personLink) notSaved(username string) error {
-	return &codedError{code: linkNotSaved, detail: fmt.Errorf(`the present address of %[1]s's subscription is not saved, so it cannot be shown; nothing was changed. Choose one:
+	return &codedError{code: linkNotSaved, detail: fmt.Errorf(`the present address of %[1]s's subscription is not saved, or the secret key does not open it, so it cannot be shown; nothing was changed. Choose one:
   a setup code for one more device, which changes nothing: xraykeeper user subscription issue --username %[1]s --format code
   the address that the user has, which is then saved: add --present-address <address>
   a new address: add --new-address; %[2]s`, username, s.losses())}
