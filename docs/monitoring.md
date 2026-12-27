@@ -155,7 +155,7 @@ Default alerts cover:
 Prometheus keeps up to `10d` of samples with a `512MB` TSDB size cap and WAL compression enabled.
 Alertmanager starts with `--data.retention=168h` so weekly user-expiry repeats fit within retention.
 
-Conntrack metrics are written every `60s` by a tiny host-side systemd timer into node-exporter's textfile collector. This avoids relying on container namespace conntrack counters and keeps node-exporter inside the private monitoring network.
+Conntrack metrics are written every `60s` by a tiny host-side systemd timer, `xraykeeper-conntrack-metrics.timer`, into node-exporter's textfile collector. `server monitor up` and each deploy with monitoring install it, and `server cleanup` removes it. On a host without systemd the metric stays 0 and no conntrack alert fires. This avoids relying on container namespace conntrack counters and keeps node-exporter inside the private monitoring network.
 
 Proxy nodes add:
 

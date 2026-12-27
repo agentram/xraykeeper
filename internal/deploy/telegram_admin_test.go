@@ -86,7 +86,9 @@ func TestBotGetsDockerOnlyWithAnAdminToken(t *testing.T) {
 		run := func(step string, want bool) {
 			t.Helper()
 			_ = os.Remove(filepath.Join(dir, "calls"))
-			cmd := exec.Command("sh", "-c", strings.ReplaceAll(command, RemoteDir, dir))
+			// The writer of the conntrack metric belongs to the host, not to the folder of this test.
+			script := strings.ReplaceAll(strings.ReplaceAll(command, installConntrackWriter(), ":"), RemoteDir, dir)
+			cmd := exec.Command("sh", "-c", script)
 			cmd.Env = append(os.Environ(), "PATH="+tools+":"+os.Getenv("PATH"))
 			if out, err := cmd.CombinedOutput(); err != nil {
 				t.Fatalf("%s, %s: %v: %s", name, step, err, out)

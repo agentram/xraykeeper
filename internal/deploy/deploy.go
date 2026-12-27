@@ -242,8 +242,8 @@ func buildDeployUpCommand() string {
 	// by running containers on every deploy. Preserve an already-enabled monitoring stack
 	// by including the monitoring compose file only when monitoring containers already exist.
 	return fmt.Sprintf(
-		"set -e; cd %[1]s; %[2]s; %[3]s; if [ -n \"$monitor_files\" ] && [ ! -s monitoring/secrets/telegram_bot_token ]; then eval sudo docker compose --env-file .env -f docker-compose.yml $monitor_files up -d --force-recreate --remove-orphans --scale xraykeeper-telegram-bot=0; else eval sudo docker compose --env-file .env -f docker-compose.yml $monitor_files up -d --force-recreate --remove-orphans; fi; if [ -z \"$logs_mounted\" ]; then sudo rm -rf %[1]s/logs; fi",
-		RemoteDir, monitoringFilesScript, logsFolderScript,
+		"set -e; cd %[1]s; %[2]s; %[3]s; if [ -n \"$monitor_files\" ]; then %[4]s; fi; if [ -n \"$monitor_files\" ] && [ ! -s monitoring/secrets/telegram_bot_token ]; then eval sudo docker compose --env-file .env -f docker-compose.yml $monitor_files up -d --force-recreate --remove-orphans --scale xraykeeper-telegram-bot=0; else eval sudo docker compose --env-file .env -f docker-compose.yml $monitor_files up -d --force-recreate --remove-orphans; fi; if [ -z \"$logs_mounted\" ]; then sudo rm -rf %[1]s/logs; fi",
+		RemoteDir, monitoringFilesScript, logsFolderScript, installConntrackWriter(),
 	)
 }
 
@@ -254,7 +254,7 @@ func buildDeployStatusCommand() string {
 
 // buildMonitoringUpCommand renders the command that starts the monitoring stack, skipping the bot when no token is present.
 func buildMonitoringUpCommand() string {
-	return fmt.Sprintf("set -e; cd %s; "+botDockerScript+"; if [ -s monitoring/secrets/telegram_bot_token ]; then eval sudo docker compose --env-file .env -f docker-compose.yml -f docker-compose.monitoring.yml $bot_docker --profile monitoring up -d --remove-orphans; else echo 'telegram token file is empty: starting monitoring without xraykeeper-telegram-bot' >&2; sudo docker compose --env-file .env -f docker-compose.yml -f docker-compose.monitoring.yml --profile monitoring up -d --remove-orphans --scale xraykeeper-telegram-bot=0; fi", RemoteDir)
+	return fmt.Sprintf("set -e; cd %s; "+botDockerScript+"; %s; if [ -s monitoring/secrets/telegram_bot_token ]; then eval sudo docker compose --env-file .env -f docker-compose.yml -f docker-compose.monitoring.yml $bot_docker --profile monitoring up -d --remove-orphans; else echo 'telegram token file is empty: starting monitoring without xraykeeper-telegram-bot' >&2; sudo docker compose --env-file .env -f docker-compose.yml -f docker-compose.monitoring.yml --profile monitoring up -d --remove-orphans --scale xraykeeper-telegram-bot=0; fi", RemoteDir, installConntrackWriter())
 }
 
 // buildMonitoringDownCommand renders the command that stops and removes the monitoring services.
@@ -269,7 +269,7 @@ func buildMonitoringStatusCommand() string {
 
 // buildCleanupMonitoringCommand renders the command that tears down the monitoring stack during cleanup.
 func buildCleanupMonitoringCommand() string {
-	return fmt.Sprintf("set -e; if [ ! -d %s ]; then exit 0; fi; cd %s; if [ -f docker-compose.yml ] && [ -f docker-compose.monitoring.yml ]; then sudo docker compose --env-file .env -f docker-compose.yml -f docker-compose.monitoring.yml --profile monitoring down --remove-orphans || true; fi", RemoteDir, RemoteDir)
+	return fmt.Sprintf("set -e; %s; if [ ! -d %s ]; then exit 0; fi; cd %s; if [ -f docker-compose.yml ] && [ -f docker-compose.monitoring.yml ]; then sudo docker compose --env-file .env -f docker-compose.yml -f docker-compose.monitoring.yml --profile monitoring down --remove-orphans || true; fi", removeConntrackWriter(), RemoteDir, RemoteDir)
 }
 
 // buildCleanupRuntimeDownCommand renders the command that stops the core runtime stack during cleanup.

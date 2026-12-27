@@ -23,6 +23,12 @@ Installation:
   A Docker or a source that is there already stays as it is, and Docker starts with the server (#201).
 - A system that Docker has no packages for gets a clear message before anything changes (#201).
 
+Monitoring:
+
+- Monitoring brings the writer of the metric of tracked connections, which only the playbooks installed before. The
+  alert `XrayKeeperConntrackMetricsMissing` no longer stays on for servers without Ansible. The next deploy of a
+  server with monitoring installs it, and `server cleanup` removes it (#204).
+
 Protection of a server:
 
 - The guide for the first server says that password logins stay on and that there is no firewall, with the steps to
