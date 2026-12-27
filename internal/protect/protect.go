@@ -26,21 +26,25 @@ type Facts struct {
 	ListenersKnown bool
 	// Systemd is set when the server can start a timer that takes a change back.
 	Systemd bool
-	// Unfinished is empty, Running or Left.
+	// Unfinished is empty, Running, Left or Settled.
 	Unfinished string
 	// SwapFile is set when /swapfile exists, whether it is in use or not.
 	SwapFile bool
 	// DiskFree is the free space of the root file system in KiB, or 0 when it is not known.
 	DiskFree int64
+	// Tunnels are the network interfaces of other VPNs, when the server forwards traffic.
+	Tunnels []string
 }
 
 // The states of an earlier protection that did not end.
 const (
-	Running = "running" // the server waits for its end, or takes it back now
-	Left    = "left"    // nothing on the server takes it back any more
+	Running = "running"   // the server waits for its end, or takes it back now
+	Left    = "left"      // nothing on the server takes it back any more
+	Settled = "confirmed" // it stays, and only its saved files are left
 )
 
-// SSH is the configuration that sshd uses, from sshd -T. Match blocks are not part of it.
+// SSH is the configuration of sshd, from sshd -T. That reads the files as they are now; a running sshd uses
+// what they were at its last start or reload. Match blocks are not part of it.
 type SSH struct {
 	Known bool
 	// Ports are the ports where sshd or its socket unit listens.
@@ -52,6 +56,16 @@ type SSH struct {
 	PasswordLogin bool
 	// RootLogin is the value of PermitRootLogin, for example "without-password".
 	RootLogin string
+	// ConfigPorts are the ports in the settings of sshd, without those of its socket unit.
+	ConfigPorts []int
+	// Unit is the unit of systemd that runs sshd now, or empty.
+	Unit string
+	// LoadedKnown is set when the server told which files changed after sshd read them, which are in NotLoaded.
+	LoadedKnown bool
+	NotLoaded   []string
+	// PasswordMatches are the Match lines of the blocks that turn a login with a password on.
+	MatchesKnown    bool
+	PasswordMatches []string
 }
 
 // Firewall is the firewall of the server itself, not the one of the provider.
@@ -61,6 +75,8 @@ type Firewall struct {
 	UFWActive    bool
 	// DefaultIncoming is what an active UFW does with a port that no rule names: "deny", "reject" or "allow".
 	DefaultIncoming string
+	// Ours is set when Protect turned UFW on.
+	Ours bool
 	// Rules are the rules of UFW in their order, also while UFW is off.
 	Rules []Rule
 	// Other names a firewall other than UFW that closes the server, or is empty.
@@ -180,7 +196,7 @@ func Parse(output string) (Facts, bool) {
 	}
 	facts := Facts{
 		Root:           one["ROOT"] == "1",
-		SSH:            parseSSH(one["SSHD_READ"] == "1", many["SSHD"], many["SSH_SOCKET"], one["SSH_CONNECTION"]),
+		SSH:            parseSSH(one, many),
 		Firewall:       parseFirewall(one, many),
 		Updates:        parseUpdates(one, many),
 		ListenersKnown: one["LISTEN_READ"] == "1",
@@ -190,6 +206,9 @@ func Parse(output string) (Facts, bool) {
 		SwapFile:       one["SWAPFILE"] == "1",
 	}
 	facts.DiskFree, _ = number(one["DISK_FREE"])
+	if one["IP_FORWARD"] == "1" {
+		facts.Tunnels = many["TUNNEL"]
+	}
 	total, okTotal := number(one["MemTotal"])
 	swap, okSwap := number(one["SwapTotal"])
 	facts.Memory = Memory{Known: okTotal && okSwap, Total: total, Swap: swap}
@@ -217,12 +236,18 @@ func number(s string) (int64, bool) {
 // socketPort finds the port in a line like "Listen=0.0.0.0:22 (Stream)".
 var socketPort = regexp.MustCompile(`:(\d+) \(Stream\)`)
 
-func parseSSH(read bool, config, sockets []string, connection string) SSH {
-	var ssh SSH
-	if fields := strings.Fields(connection); len(fields) == 4 {
+func parseSSH(one map[string]string, many map[string][]string) SSH {
+	ssh := SSH{
+		Unit:            one["SSH_UNIT"],
+		LoadedKnown:     one["SSH_LOADED_READ"] == "1",
+		NotLoaded:       many["SSH_NEWER"],
+		MatchesKnown:    one["SSH_MATCH_READ"] == "1",
+		PasswordMatches: slices.DeleteFunc(slices.Clone(many["SSH_MATCH"]), func(line string) bool { return line == "" }),
+	}
+	if fields := strings.Fields(one["SSH_CONNECTION"]); len(fields) == 4 {
 		ssh.SessionPort, _ = strconv.Atoi(fields[3])
 	}
-	if !read {
+	if one["SSHD_READ"] != "1" {
 		return ssh
 	}
 	addPort := func(text string) {
@@ -231,7 +256,7 @@ func parseSSH(read bool, config, sockets []string, connection string) SSH {
 		}
 	}
 	values := map[string]string{}
-	for _, line := range config {
+	for _, line := range many["SSHD"] {
 		key, value, _ := strings.Cut(line, " ")
 		if key == "listenaddress" {
 			// Each address comes with its port; the lines "port" can name one that is not used.
@@ -243,7 +268,8 @@ func parseSSH(read bool, config, sockets []string, connection string) SSH {
 			values[key] = value
 		}
 	}
-	for _, line := range sockets {
+	ssh.ConfigPorts = slices.Clone(ssh.Ports)
+	for _, line := range many["SSH_SOCKET"] {
 		for _, match := range socketPort.FindAllStringSubmatch(line, -1) {
 			addPort(match[1])
 		}
@@ -278,7 +304,7 @@ func passwordIsEnough(sshd map[string]string) bool {
 }
 
 func parseFirewall(one map[string]string, many map[string][]string) Firewall {
-	f := Firewall{UFWInstalled: one["UFW"] == "1"}
+	f := Firewall{UFWInstalled: one["UFW"] == "1", Ours: one["UFW_OURS"] == "1"}
 	ufwRead := !f.UFWInstalled && one["UFW"] == "0"
 	if one["UFW_STATUS_READ"] == "1" {
 		for _, line := range many["UFW_STATUS"] {

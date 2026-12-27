@@ -187,6 +187,30 @@ func TestServerCertificateAsksForTermsFirst(t *testing.T) {
 	}
 }
 
+// The certificate authority connects to port 80, so a firewall that we manage lets it in before the request.
+func TestServerCertificateOpensPort80(t *testing.T) {
+	for name, test := range map[string]struct{ mark, want string }{
+		"our firewall":           {"UFW_OURS=1\n", "opened 80/tcp in the firewall"},
+		"a firewall of somebody": {"", ""},
+	} {
+		s := newCertificateServer(t)
+		next, opened := s.app.remoteExecHook, false
+		s.app.remoteExecHook = func(cfg ssh.Config, timeout time.Duration, command string) (ssh.Result, error) {
+			switch {
+			case strings.Contains(command, "UFW_STATUS"):
+				return ssh.Result{Stdout: test.mark + (&protectedHost{firewall: true}).facts()}, nil
+			case strings.Contains(command, "ufw allow 80/tcp"):
+				opened = s.issued == ""
+				return ssh.Result{}, nil
+			}
+			return next(cfg, timeout, command)
+		}
+		if err := s.run(t, "--accept-terms"); err != nil || s.issued == "" || opened != (test.want != "") || !strings.Contains(s.out.String(), test.want) {
+			t.Errorf("%s: %v, opened before the request: %v\n%s", name, err, opened, s.out.String())
+		}
+	}
+}
+
 func TestServerCertificateNextStepOfAnInstalledServer(t *testing.T) {
 	s := newCertificateServer(t)
 	srv := s.server(t)

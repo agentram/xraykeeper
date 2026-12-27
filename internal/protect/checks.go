@@ -62,7 +62,11 @@ func (f Facts) ssh(check *doctor.Check) {
 		warn(check, "a password is enough to log in, so anybody can try passwords", hint)
 		return
 	}
-	pass(check, "a password is not enough to log in")
+	message := "a password is not enough to log in"
+	if note := f.SSH.matchNote(); note != "" {
+		message += "; but " + note
+	}
+	pass(check, message)
 }
 
 func (f Facts) firewall(check *doctor.Check) {

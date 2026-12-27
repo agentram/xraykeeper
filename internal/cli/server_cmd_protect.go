@@ -51,6 +51,9 @@ const (
 // protectNothing ends a plan without changes; setup looks for it.
 const protectNothing = "nothing to change"
 
+// protectDone ends the result of a run after which every part is in force.
+const protectDone = "The server is protected."
+
 type protectOptions struct {
 	skip, allow string
 	yes         bool
@@ -86,7 +89,7 @@ connection with your key works before. --dry-run shows the plan and changes noth
 			out = os.Stderr
 		}
 		plan, facts, err := a.planProtection(*srv, options)
-		if err != nil || facts.Unfinished != "" || !plan.Changes() {
+		if err != nil || facts.Unfinished == "" && !plan.Changes() {
 			return nil
 		}
 		printProtection(out, srv.Name, plan)
@@ -134,19 +137,27 @@ func (a *App) serverProtect(srv model.Server, options protectOptions) error {
 	if err != nil {
 		return err
 	}
-	if facts.Unfinished == protect.Left && !a.dryRun {
-		if err := a.takeProtectionBack(srv); err != nil {
-			return &detailedError{code: protectRunning, detail: fmt.Errorf("an earlier change of %s did not end, and it could not be taken back: %w", srv.Name, err)}
-		}
-		return &detailedError{code: protectReverted, detail: fmt.Errorf("an earlier change of %s did not end, because the server could not take it back; it is taken back now", srv.Name)}
-	}
-	if a.dryRun || !plan.Changes() {
+	if a.dryRun || facts.Unfinished == "" && !plan.Changes() {
 		a.showProtection(srv, plan, false)
 		return nil
 	}
 	if !options.yes {
 		a.showProtection(srv, plan, true)
 		return protectNotConfirmed(srv.Name)
+	}
+	if facts.Unfinished != "" {
+		stays, err := a.takeProtectionBack(srv)
+		switch {
+		case errors.Is(err, errReturnFailed):
+			return &detailedError{code: protectFailed, detail: fmt.Errorf("an earlier change of %s did not end: %w", srv.Name, err)}
+		case err != nil:
+			return &detailedError{code: protectRunning, detail: fmt.Errorf("an earlier change of %s did not end, and it could not be taken back: %w", srv.Name, err)}
+		case !stays:
+			return &detailedError{code: protectReverted, detail: fmt.Errorf("an earlier change of %s did not end, because the server could not take it back; it is taken back now", srv.Name)}
+		case !plan.Changes():
+			a.showProtection(srv, plan, false)
+			return nil
+		}
 	}
 	var failures map[string]error
 	err = progress.Step(a.ctx, srv.Name, "protect", func() error {
@@ -189,8 +200,11 @@ func (a *App) planProtection(srv model.Server, options protectOptions) (protect.
 			plan = protect.NewPlan(facts, wanted)
 		}
 	}
-	if facts.Unfinished == protect.Left {
-		plan.Notes = append(plan.Notes, "an earlier change did not end; without --dry-run the command takes it back first")
+	switch facts.Unfinished {
+	case protect.Left:
+		plan.Notes = append(plan.Notes, "an earlier change did not end; the command takes it back first, and has to run again after that")
+	case protect.Settled:
+		plan.Notes = append(plan.Notes, "an earlier change was confirmed and stays; the command only removes the files that it saved")
 	}
 	return plan, facts, nil
 }
@@ -295,9 +309,11 @@ func (a *App) guardedChange(srv model.Server, plan protect.Plan) error {
 		if strings.Contains(res.Stdout, protect.Busy) {
 			return &detailedError{code: protectRunning, detail: fmt.Errorf("another change of the protection of %s is not confirmed yet", srv.Name)}
 		}
-		return a.protectionFailed(srv, err)
+		return a.protectionFailed(srv, plan, err)
 	}
 	var problem error
+	// The answer to a confirmation can get lost, so a server that has nothing to confirm any more says only
+	// that; protectionAfter looks at what is in force.
 	for attempt := range protectConfirmTries {
 		if attempt > 0 {
 			a.sleep(protectConfirmDelay)
@@ -317,28 +333,48 @@ func (a *App) guardedChange(srv model.Server, plan protect.Plan) error {
 			problem = errors.New("the server did not confirm the change")
 		}
 	}
-	return a.protectionFailed(srv, fmt.Errorf("a new connection with your key did not work after the change: %w", problem))
+	return a.protectionFailed(srv, plan, fmt.Errorf("a new connection with your key did not work after the change: %w", problem))
 }
 
 // protectionFailed takes the change back now, if the server can still be reached.
-func (a *App) protectionFailed(srv model.Server, cause error) error {
-	state := "everything is as before"
-	if err := a.takeProtectionBack(srv); err != nil {
+func (a *App) protectionFailed(srv model.Server, plan protect.Plan, cause error) error {
+	code, state := protectReverted, "everything is as before"
+	stays, err := a.takeProtectionBack(srv)
+	switch {
+	case stays:
+		return nil // only the answer to the confirmation was lost
+	case errors.Is(err, errReturnFailed):
+		return &detailedError{code: protectFailed, detail: fmt.Errorf("%w; %w", cause, err)}
+	case err != nil:
 		state = fmt.Sprintf("the server does not answer, and takes the change back by itself within %d minutes", int(protectUndoAfter.Minutes()))
 	}
-	return &detailedError{code: protectReverted, detail: fmt.Errorf("%w; %s", cause, state)}
+	if rules := plan.StayingRules(); rules != "" {
+		state += ". The new rules of ufw stay (" + rules + "); they do nothing while it is off"
+	}
+	return &detailedError{code: code, detail: fmt.Errorf("%w; %s", cause, state)}
 }
 
-func (a *App) takeProtectionBack(srv model.Server) error {
+// errReturnFailed is a return that the server started and could not finish.
+var errReturnFailed = fmt.Errorf("the server answered, but the return failed. It tries again for a few minutes and at its next start; what it saved is in %s on the server", protect.StateDir)
+
+// takeProtectionBack reports whether the change stays, because it was confirmed before.
+func (a *App) takeProtectionBack(srv model.Server) (stays bool, err error) {
 	// Also after an interruption.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(a.ctx), protectUndoTimeout)
 	defer cancel()
 	defer a.useContext(ctx)()
 	res, err := a.execRemote(a.newRunner("server.protect"), sshFromServer(srv), protectUndoTimeout, protect.AsRoot(protect.UndoScript))
-	if err == nil && !strings.Contains(res.Stdout, protect.TakenBack) {
-		err = errors.New("the server did not confirm that")
+	switch {
+	case strings.Contains(res.Stdout, protect.ReturnFailed):
+		return false, errReturnFailed
+	case err != nil:
+		return false, err
+	case strings.Contains(res.Stdout, protect.Confirmed):
+		return true, nil
+	case !strings.Contains(res.Stdout, protect.TakenBack):
+		return false, errors.New("the server did not confirm that")
 	}
-	return err
+	return false, nil
 }
 
 // protectionAfter reads the server again: only what it says now counts as done.
@@ -357,7 +393,10 @@ func (a *App) protectionAfter(srv model.Server, options protectOptions, before p
 			continue
 		}
 		err := failures[step.Part]
+		guarded := step.Part == protect.PartSSH || step.Part == protect.PartFirewall
 		switch after := now.Step(step.Part); {
+		case err != nil && readErr == nil && after.State == protect.Ready && (!guarded || facts.Unfinished == ""):
+			err = nil // it is in force, and nothing takes it back: only an answer was lost
 		case err != nil:
 		case readErr != nil:
 			err = fmt.Errorf("the result could not be read: %w", readErr)
@@ -487,7 +526,14 @@ func printProtection(out io.Writer, server string, plan protect.Plan) {
 			text += "; the parts that stay as they are need you"
 		}
 		fmt.Fprintln(out, text)
+	} else if protectionComplete(plan) {
+		fmt.Fprintln(out, protectDone)
 	}
+}
+
+// protectionComplete reports whether every part is in force now.
+func protectionComplete(plan protect.Plan) bool {
+	return !slices.ContainsFunc(plan.Steps, func(s protect.Step) bool { return s.State != protect.Ready && s.State != protect.Done })
 }
 
 // openPorts adds ports to a firewall that `server protect` turned on. It never removes one, because another

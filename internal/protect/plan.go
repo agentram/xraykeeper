@@ -134,6 +134,9 @@ func NewPlan(facts Facts, options Options) Plan {
 		step.Part = part
 		plan.Steps = append(plan.Steps, step)
 	}
+	if note := facts.SSH.matchNote(); note != "" && plan.Step(PartSSH).State != Skipped {
+		plan.Notes = append(plan.Notes, note)
+	}
 	if plan.Step(PartFirewall).State != Planned {
 		plan.rules, plan.turnOn, plan.Closes = nil, false, nil
 	}
@@ -161,13 +164,54 @@ func (p *Plan) ssh(options Options) Step {
 	switch {
 	case !ssh.Known:
 		return kept("the settings of sshd could not be read", "")
+	case !ssh.PasswordLogin && len(ssh.NotLoaded) > 0:
+		return kept("the settings of sshd turn passwords off, but sshd did not read them since they changed ("+strings.Join(ssh.NotLoaded, ", ")+")", loadSettings)
 	case !ssh.PasswordLogin:
 		return ready("a password is not enough to log in")
 	}
 	if step, stop := p.guardProblem(options); stop {
 		return step
 	}
-	return planned("turn off logins with a password, for every account; keys work as before, and the port stays " + portList(sshPorts(p.facts, 0)))
+	if step, stop := p.sshNotLoaded(); stop {
+		return step
+	}
+	who := ""
+	if ssh.MatchesKnown && len(ssh.PasswordMatches) == 0 {
+		who = ", for every account"
+	}
+	return planned("turn off logins with a password" + who + "; keys work as before, and the port stays " + portList(sshPorts(p.facts, 0)))
+}
+
+const loadSettings = "Look at the settings with `sudo sshd -T`. Load them with `sudo systemctl reload ssh` while a second login stays open, check a new login, then run the command again."
+
+// sshNotLoaded finds settings of sshd that somebody wrote and never loaded. Our reload would make them active,
+// and a return of our own file would not take them back.
+func (p *Plan) sshNotLoaded() (Step, bool) {
+	ssh := p.facts.SSH
+	switch {
+	case ssh.Unit == "":
+		return kept("sshd is not a running service of systemd here, so it could not be told to read its settings again", "Follow the steps by hand: "+guide), true
+	case strings.HasSuffix(ssh.Unit, ".service") && !ssh.LoadedKnown:
+		return kept("the server does not tell when sshd last read its settings", ""), true
+	case len(ssh.NotLoaded) > 0:
+		return kept("the settings of sshd changed after it last read them ("+strings.Join(ssh.NotLoaded, ", ")+"), and this command would make that change active, too", loadSettings), true
+	case !p.facts.ListenersKnown:
+		return kept("the ports in use could not be read, so nobody knows whether sshd uses its settings", ""), true
+	}
+	for _, port := range ssh.ConfigPorts {
+		if !slices.ContainsFunc(p.facts.Listeners, func(l Listener) bool { return l.Network == "tcp" && l.Port == port }) {
+			return kept(fmt.Sprintf("the settings of sshd name port %d, but nothing listens there, so sshd does not use them yet", port), loadSettings), true
+		}
+	}
+	return Step{}, false
+}
+
+// matchNote tells about passwords that stay on for some logins.
+func (s SSH) matchNote() string {
+	if len(s.PasswordMatches) == 0 {
+		return ""
+	}
+	return "the settings of sshd turn passwords on for some logins, and that stays: `" + strings.Join(s.PasswordMatches, "`, `") + "`"
 }
 
 // sshPorts are all ports that a new SSH connection may need. An unknown one would lock the operator out.
@@ -234,6 +278,7 @@ func (p *Plan) firewall(options Options) Step {
 		return planned("open these ports in ufw: " + portList(p.rules))
 	}
 	p.Closes = p.closes()
+	p.passingNotes()
 	text := "turn on ufw"
 	if !firewall.UFWInstalled {
 		text = "install ufw, turn it on"
@@ -243,6 +288,34 @@ func (p *Plan) firewall(options Options) Step {
 		text += "; new rules: " + portList(p.rules)
 	}
 	return planned(text)
+}
+
+// passingNotes tells what ufw does to traffic that is not for a program of the server itself.
+func (p *Plan) passingNotes() {
+	var ports []Port
+	for _, listener := range p.facts.Listeners {
+		port := Port{listener.Port, listener.Network}
+		allow, _, _ := p.facts.Firewall.decides(port)
+		six := strings.Contains(listener.Address, ":") || listener.Address == "*"
+		if listener.Process == "docker-proxy" && six && listener.Public() && !allow && !slices.Contains(p.rules, port) && !slices.Contains(ports, port) {
+			ports = append(ports, port)
+		}
+	}
+	if len(ports) > 0 {
+		p.Notes = append(p.Notes, "over IPv6 a program of Docker answers for most containers, and ufw does filter that: "+portList(ports)+" closes for IPv6 and stays open for IPv4. To keep it, use `--allow "+strings.ReplaceAll(portList(ports), " ", "")+"`")
+	}
+	if len(p.facts.Tunnels) > 0 {
+		p.Notes = append(p.Notes, "ufw also stops traffic that the server forwards for other programs. If "+strings.Join(p.facts.Tunnels, ", ")+" serves other devices, let it through after this: `sudo ufw route allow in on "+p.facts.Tunnels[0]+"`")
+	}
+}
+
+// StayingRules names our rules that a return leaves behind, or is empty. It deletes only the ones in a ufw that
+// was on before.
+func (p Plan) StayingRules() string {
+	if !p.Changes(PartFirewall) || p.facts.Firewall.UFWActive {
+		return ""
+	}
+	return portList(p.rules)
 }
 
 func (p *Plan) dockerNote() {
@@ -320,9 +393,9 @@ func (p *Plan) swap() Step {
 }
 
 // MissingPorts returns the ports that a later change of the profiles has to open. It is empty unless ufw is
-// on with rules that Protect made: the rules of others are theirs to extend.
+// on and Protect turned it on or made rules in it: the firewall of others is theirs to extend.
 func (f Firewall) MissingPorts(ports []Port) []Port {
-	if !f.UFWActive || !slices.ContainsFunc(f.Rules, func(r Rule) bool { return r.Ours }) {
+	if !f.UFWActive || !f.Ours && !slices.ContainsFunc(f.Rules, func(r Rule) bool { return r.Ours }) {
 		return nil
 	}
 	return slices.DeleteFunc(slices.Clone(ports), func(port Port) bool {

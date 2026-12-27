@@ -15,6 +15,10 @@ const bare = `Welcome to this server
 ROOT=1
 SSH_CONNECTION=192.0.2.7 50000 192.0.2.1 22
 SSHD_READ=1
+SSH_UNIT=ssh.service
+SSH_LOADED_READ=1
+SSH_MATCH_READ=1
+SSH_MATCH=
 SSHD=port 22
 SSHD=listenaddress [::]:22
 SSHD=listenaddress 0.0.0.0:22
@@ -122,6 +126,8 @@ func TestChecks(t *testing.T) {
 		"2 GB without swap":          {parse(t, bare, "MemTotal=980000", "MemTotal=1990000"), "warn warn warn pass pass"},
 		"table is filling up":        {parse(t, prepared, "CONNTRACK_count=60", "CONNTRACK_count=45876"), "pass pass pass pass warn"},
 
+		"passwords for some": {parse(t, bare, "passwordauthentication yes", "passwordauthentication no", "SSH_MATCH=", "SSH_MATCH=Match User backup"), "pass warn warn warn pass"},
+
 		"nothing could be read": {parse(t, "END=1\n"), "skip skip skip skip skip"},
 		"sshd did not answer":   {parse(t, prepared, "SSHD_READ=1\n", ""), "skip pass pass pass pass"},
 		"ufw did not answer":    {parse(t, prepared, "UFW_STATUS_READ=1\n", "", "IPTABLES_READ=1\n", "", "-P INPUT DROP", "-P INPUT ACCEPT"), "pass skip pass pass pass"},
@@ -135,6 +141,10 @@ func TestChecks(t *testing.T) {
 		if check.Status != doctor.StatusWarn || check.Hint == "" || check.Message == "" {
 			t.Errorf("a warning needs a next step: %+v", check)
 		}
+	}
+	some := parse(t, bare, "passwordauthentication yes", "passwordauthentication no", "SSH_MATCH=", "SSH_MATCH=Match User backup").Checks()[0]
+	if !strings.Contains(some.Message, "`Match User backup`") {
+		t.Errorf("a Match block with a password is not named: %+v", some)
 	}
 	if _, ok := Parse("ROOT=1\nUFW=0\n"); ok {
 		t.Error("half of the facts was accepted")

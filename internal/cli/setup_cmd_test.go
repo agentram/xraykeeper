@@ -275,6 +275,7 @@ func TestSetupProtectsTheServerOnce(t *testing.T) {
 		want          string
 	}{
 		"enter means yes":   {"\n", "", protectedHost{passwords: true}, 1, "The server is protected."},
+		"what was done":     {"\n", "", protectedHost{passwords: true}, 1, "[done] Firewall"},
 		"no":                {"n\n", "", protectedHost{passwords: true}, 0, "xraykeeper server protect main"},
 		"end of the input":  {"x", "", protectedHost{passwords: true}, 0, "Nothing was changed."},
 		"flag":              {"", "yes", protectedHost{passwords: true}, 1, "The server is protected."},
@@ -283,6 +284,7 @@ func TestSetupProtectsTheServerOnce(t *testing.T) {
 		"protected already": {"", "yes", protectedHost{firewall: true, rules: []string{"ufw allow 22/tcp", "ufw allow 443/tcp"}}, 0, protectNothing},
 		"the change fails":  {"y\n", "", protectedHost{passwords: true, keyFails: "after"}, 1, "The VPN works without it."},
 		"the check fails":   {"y\n", "", protectedHost{unfinished: "running"}, 0, "The check did not work"},
+		"a part stays":      {"y\n", "", protectedHost{passwords: true, notLoaded: true}, 1, "[stays as it is] SSH logins"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			host := test.host
@@ -295,6 +297,9 @@ func TestSetupProtectsTheServerOnce(t *testing.T) {
 			s.protectServer("main")
 			if host.changed != test.changed || !strings.Contains(out.String(), test.want) {
 				t.Errorf("changed %d times\n%s", host.changed, out)
+			}
+			if name == "a part stays" && strings.Contains(out.String(), protectDone) {
+				t.Errorf("a server with passwords is not protected\n%s", out)
 			}
 		})
 	}

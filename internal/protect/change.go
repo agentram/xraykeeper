@@ -6,6 +6,9 @@ import (
 	"time"
 )
 
+// StateDir is the folder of a change that nobody confirmed yet.
+const StateDir = "/var/lib/xraykeeper-protect"
+
 const (
 	// SSHFile sorts before the files of cloud images and of the playbooks: sshd uses the first value it reads.
 	SSHFile = "/etc/ssh/sshd_config.d/00-xraykeeper.conf"
@@ -14,11 +17,14 @@ const (
 	swapFile    = "/swapfile"
 	// ruleComment marks our rules of UFW, so that a later deploy knows whether it may add one.
 	ruleComment = "xraykeeper"
+	// firewallMark says the same about a UFW that we turned on, also when it had all rules already.
+	firewallMark = "/etc/ufw/xraykeeper"
 
 	// stateDir holds what a protection saved before its change. It exists only until the change is confirmed or
 	// taken back. The file "armed" in it is renamed by whoever decides first, so that a confirmation and a
 	// return at the same moment cannot both win.
-	stateDir   = "/var/lib/xraykeeper-protect"
+	stateDir   = StateDir
+	undoLock   = "/run/xraykeeper-protect.lock"
 	undoUnit   = "xraykeeper-protect-undo"
 	changeUnit = "xraykeeper-protect-change"
 	// bootUnit takes the change back at the next start of the server: the timer does not outlive a restart,
@@ -30,9 +36,10 @@ const (
 
 // Words that the scripts print for the program.
 const (
-	Busy      = "PROTECT_BUSY"
-	Confirmed = "PROTECT_CONFIRMED"
-	TakenBack = "PROTECT_TAKEN_BACK"
+	Busy         = "PROTECT_BUSY"
+	Confirmed    = "PROTECT_CONFIRMED"
+	TakenBack    = "PROTECT_TAKEN_BACK"
+	ReturnFailed = "PROTECT_RETURN_FAILED"
 )
 
 // reloadSSH reloads a running sshd. One that a socket starts for each connection reads the new files itself.
@@ -48,31 +55,71 @@ const reloadSSH = `reload_ssh() {
 `
 
 // undoScript puts back what the change script can change. It runs on the server without a connection, and a
-// second time does no harm. "inside" says that the change itself calls it.
+// second time does no harm. Each step forgets its saved file when it worked, so a later try never undoes what
+// somebody did by hand after it. The first argument says who calls: "inside" is the change itself and "now"
+// the program, which both wait only seconds; the timer and the next start of the server try for minutes.
 const undoScript = `#!/bin/sh
 # Written by xraykeeper. It takes back a change of the SSH logins and of the firewall that nobody confirmed.
 LC_ALL=C; export LC_ALL
 d=` + stateDir + `
+mode=${1-}
+case "$mode" in inside|now) tries=3; pause=2 ;; *) tries=20; pause=15 ;; esac
+if command -v flock >/dev/null 2>&1 && touch ` + undoLock + ` 2>/dev/null; then
+  exec 9>` + undoLock + `
+  case "$mode" in
+  inside) flock -n 9 || exit 0 ;;
+  now) flock -w 20 9 || exit 1 ;;
+  *) flock 9 ;;
+  esac
+fi
 if ! mv "$d/armed" "$d/undoing" 2>/dev/null && [ ! -e "$d/undoing" ]; then
   if [ ! -e "$d/confirmed" ]; then rm -rf "$d"; fi
   exit 0
 fi
-if [ "${1-}" != inside ]; then systemctl stop ` + changeUnit + `.service 2>/dev/null; fi
-` + reloadSSH + `ok=1
-if [ -e "$d/ssh" ]; then
+if [ "$mode" != inside ]; then systemctl stop ` + changeUnit + `.service 2>/dev/null; fi
+` + reloadSSH + `back_ssh() {
   if [ -e "$d/sshd.conf" ]; then
-    cp -p "$d/sshd.conf" ` + SSHFile + `.new && mv -f ` + SSHFile + `.new ` + SSHFile + ` || ok=0
+    cp -p "$d/sshd.conf" ` + SSHFile + `.new && mv -f ` + SSHFile + `.new ` + SSHFile + `
   else
-    rm -f ` + SSHFile + ` ` + SSHFile + `.new || ok=0
-  fi
-  reload_ssh || ok=0
-fi
-if [ -e "$d/ufw-off" ]; then ufw --force disable || ok=0; fi
-if [ -e "$d/ufw.default" ] && ! cmp -s "$d/ufw.default" /etc/default/ufw; then
-  cp -p "$d/ufw.default" /etc/default/ufw || ok=0
-  if [ ! -e "$d/ufw-off" ]; then ufw reload || ok=0; fi
-fi
-if [ "$ok" = 1 ]; then rm -rf "$d" ` + bootFiles + `; fi
+    rm -f ` + SSHFile + ` ` + SSHFile + `.new
+  fi && reload_ssh
+}
+# ufw lets everything through after it stops, also what Docker stopped before.
+back_off() {
+  ufw --force disable || return 1
+  for tables in iptables ip6tables; do
+    policy=$(cat "$d/$tables" 2>/dev/null)
+    if [ -n "$policy" ]; then "$tables" -P FORWARD "$policy"; fi
+  done
+  return 0
+}
+back_default() { cp -p "$d/ufw.default" /etc/default/ufw && ufw reload; }
+back_rules() {
+  if [ -e "$d/ufw.default" ]; then return 1; fi
+  while read -r port; do
+    if ufw show added | grep -qxF "ufw allow $port comment '` + ruleComment + `'"; then
+      ufw delete allow "$port" </dev/null || return 1
+    fi
+  done <"$d/rules"
+}
+back_mark() { rm -f ` + firewallMark + `; }
+# The rules go last: before them the firewall has to let in again what it did.
+steps="ssh:ssh ufw-off:off ufw.default:default rules:rules mark:mark"
+while :; do
+  failed=""
+  for step in $steps; do
+    file=$d/${step%%:*}
+    if [ -e "$file" ]; then
+      if "back_${step#*:}"; then rm -f "$file"; else failed=1; fi
+    fi
+  done
+  if [ -z "$failed" ]; then break; fi
+  tries=$((tries - 1))
+  if [ "$tries" -le 0 ]; then exit 1; fi
+  sleep "$pause"
+done
+sync
+rm -rf "$d" ` + bootFiles + `
 systemctl stop ` + undoUnit + `.timer 2>/dev/null
 systemctl daemon-reload
 exit 0
@@ -87,12 +134,27 @@ func (p Plan) changeScript() string {
 exec >` + changeLog + ` 2>&1
 set -eu
 LC_ALL=C; export LC_ALL
-trap 'code=$?; if [ "$code" != 0 ]; then /bin/sh ` + stateDir + `/undo.sh inside; fi; exit "$code"' EXIT
+d=` + stateDir + `
+trap 'code=$?; if [ "$code" != 0 ]; then /bin/sh "$d/undo.sh" inside; fi; exit "$code"' EXIT
 ` + reloadSSH)
 	if p.Changes(PartFirewall) {
-		b.WriteString(allowRules(p.rules))
+		b.WriteString(`allow() {
+  # A return deletes a new rule only when ufw was on: in one that is off again it does nothing.
+  if [ ! -e "$d/ufw-off" ] && ! ufw show added | grep -Eq "^ufw allow $1( comment |$)"; then echo "$1" >>"$d/rules"; fi
+  ufw allow "$1" comment '` + ruleComment + `'
+}
+`)
+		for _, port := range p.rules {
+			fmt.Fprintf(&b, "allow %s\n", port)
+		}
 		if p.turnOn {
-			b.WriteString("ufw default deny incoming\nufw --force enable\n")
+			b.WriteString(`if [ ! -e ` + firewallMark + ` ]; then
+  : >"$d/mark"
+  echo "# xraykeeper server protect turned this firewall on. A deploy opens the ports of new profiles in it." >` + firewallMark + `
+fi
+ufw default deny incoming
+ufw --force enable
+`)
 		}
 		b.WriteString(`case "$(ufw status)" in "Status: active"*) ;; *) echo "ufw did not start"; exit 1 ;; esac
 `)
@@ -120,14 +182,6 @@ sshd -T | awk '
 reload_ssh
 sleep 1
 `)
-	}
-	return b.String()
-}
-
-func allowRules(ports []Port) string {
-	var b strings.Builder
-	for _, port := range ports {
-		fmt.Fprintf(&b, "ufw allow %s comment '%s'\n", port, ruleComment)
 	}
 	return b.String()
 }
@@ -161,7 +215,11 @@ if [ -e ` + SSHFile + ` ]; then cp -p ` + SSHFile + ` "$d/sshd.conf"; fi
 	if p.Changes(PartFirewall) {
 		b.WriteString(`cp -p /etc/default/ufw "$d/ufw.default"
 case "$(ufw status)" in
-  "Status: inactive"*) : >"$d/ufw-off" ;;
+  "Status: inactive"*)
+    : >"$d/ufw-off"
+    for tables in iptables ip6tables; do
+      "$tables" -S FORWARD 2>/dev/null | sed -n 's/^-P FORWARD //p' >"$d/$tables"
+    done ;;
   "Status: active"*) ;;
   *) echo "ufw does not tell its state" >&2; exit 1 ;;
 esac
@@ -183,7 +241,9 @@ END
 chmod 644 /etc/systemd/system/` + bootUnit + `.service
 systemctl enable --quiet ` + bootUnit + `.service >&2
 `)
+	// The saved files have to survive a loss of power in the middle of the change.
 	fmt.Fprintf(&b, `: >"$d/armed"
+sync
 systemd-run --quiet --collect --unit=%[1]s --on-active=%[2]d --timer-property=AccuracySec=1s /bin/sh "$d/undo.sh" >&2
 systemctl is-active --quiet %[1]s.timer
 armed=1
@@ -200,19 +260,27 @@ exit "$code"
 	return b.String()
 }
 
-// ConfirmScript stops the timer and forgets the saved state. It has to come over a new connection.
+// ConfirmScript stops the timer and forgets the saved state. It has to come over a new connection. A second one
+// can follow when the answer to the first was lost: then the state is gone, and only the facts tell the result.
 const ConfirmScript = `d=` + stateDir + `
-if ! mv "$d/armed" "$d/confirmed" 2>/dev/null; then echo ` + TakenBack + `; exit 0; fi
-systemctl stop ` + undoUnit + `.timer
+if ! mv "$d/armed" "$d/confirmed" 2>/dev/null && [ ! -e "$d/confirmed" ]; then echo ` + TakenBack + `; exit 0; fi
+systemctl stop ` + undoUnit + `.timer 2>/dev/null
 rm -rf "$d" ` + bootFiles + `
 systemctl daemon-reload
 echo ` + Confirmed
 
-// UndoScript takes an unconfirmed change back now.
+// UndoScript takes an unconfirmed change back now. Of a confirmed one it only removes the saved files. When a
+// step of the return fails, the server goes on trying.
 const UndoScript = `d=` + stateDir + `
-if [ -e "$d/confirmed" ]; then rm -rf "$d" ` + bootFiles + `; fi
-if [ -e "$d/undo.sh" ]; then /bin/sh "$d/undo.sh" >&2; else rm -rf "$d"; fi
-if [ -e "$d" ]; then exit 1; fi
+if [ -e "$d/confirmed" ]; then rm -rf "$d" ` + bootFiles + ` && echo ` + Confirmed + `; exit; fi
+if [ -e "$d/undo.sh" ]; then /bin/sh "$d/undo.sh" now >&2; else rm -rf "$d"; fi
+if [ -e "$d" ]; then
+  if ! systemctl is-active --quiet ` + undoUnit + `.timer && ! systemctl is-active --quiet ` + undoUnit + `.service; then
+    systemd-run --quiet --collect --unit=` + undoUnit + ` /bin/sh "$d/undo.sh" >&2
+  fi
+  echo ` + ReturnFailed + `
+  exit 1
+fi
 echo ` + TakenBack
 
 // PackagesScript installs what the plan needs, or is empty. Nothing is on after it. A package that would
@@ -265,4 +333,11 @@ if ! grep -Eqs "^$f[[:space:]]" /etc/fstab; then
 fi`
 
 // AllowScript opens ports in a firewall that is on already.
-func AllowScript(ports []Port) string { return "set -e\n" + allowRules(ports) }
+func AllowScript(ports []Port) string {
+	var b strings.Builder
+	b.WriteString("set -e\n")
+	for _, port := range ports {
+		fmt.Fprintf(&b, "ufw allow %s comment '%s'\n", port, ruleComment)
+	}
+	return b.String()
+}

@@ -315,11 +315,14 @@ func (s *setup) protectServer(name string) {
 			return
 		}
 	}
-	if err := s.quiet("server", "protect", name, "--yes"); err != nil {
-		s.say("  Not everything worked: %s\n  The VPN works without it.\n%s", errtext.Message(err), later)
-		return
+	var result bytes.Buffer
+	err := s.command(&result, "server", "protect", name, "--yes")
+	for line := range strings.Lines(strings.TrimSpace(result.String())) {
+		s.say("  %s", strings.TrimRight(line, "\n"))
 	}
-	s.say("  The server is protected.")
+	if err != nil {
+		s.say("  Not everything worked: %s\n  The VPN works without it.\n%s", errtext.Message(err), later)
+	}
 }
 
 // nobodyYet reports whether this is the only server and nobody has a link, so its settings may still

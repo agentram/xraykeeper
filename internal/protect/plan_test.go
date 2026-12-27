@@ -40,20 +40,26 @@ func TestPlan(t *testing.T) {
 		want    string // SSH, firewall, updates, swap
 		rules   string
 	}{
-		"new server":           {fresh(t), vpn, "planned planned planned planned", "22/tcp, 443/tcp, 443/udp"},
-		"prepared by the role": {parse(t, prepared), with(func(o *Options) { o.Ports = o.Ports[:1] }), "ready ready ready ready", ""},
-		"left out":             {fresh(t), with(func(o *Options) { o.Skip = []string{PartSSH, PartSwap} }), "skipped planned planned skipped", "22/tcp, 443/tcp, 443/udp"},
-		"no rights":            {fresh(t, "ROOT=1", "ROOT=0"), vpn, "kept kept kept kept", ""},
-		"no systemd":           {fresh(t, "SYSTEMD=1\n", ""), vpn, "kept kept planned planned", ""},
+		"new server":                      {fresh(t), vpn, "planned planned planned planned", "22/tcp, 443/tcp, 443/udp"},
+		"prepared by the role":            {parse(t, prepared), with(func(o *Options) { o.Ports = o.Ports[:1] }), "ready ready ready ready", ""},
+		"left out":                        {fresh(t), with(func(o *Options) { o.Skip = []string{PartSSH, PartSwap} }), "skipped planned planned skipped", "22/tcp, 443/tcp, 443/udp"},
+		"settings of sshd never loaded":   {fresh(t, "SSH_LOADED_READ=1", "SSH_LOADED_READ=1\nSSH_NEWER=/etc/ssh/sshd_config"), vpn, "kept planned planned planned", "22/tcp, 443/tcp, 443/udp"},
+		"passwords off, but never loaded": {fresh(t, "SSH_LOADED_READ=1", "SSH_LOADED_READ=1\nSSH_NEWER=/etc/ssh/sshd_config", "passwordauthentication yes", "passwordauthentication no"), vpn, "kept planned planned planned", "22/tcp, 443/tcp, 443/udp"},
+		"nobody knows what sshd loaded":   {fresh(t, "SSH_LOADED_READ=1\n", ""), vpn, "kept planned planned planned", "22/tcp, 443/tcp, 443/udp"},
+		"a port of sshd without listener": {fresh(t, "0.0.0.0:22", "0.0.0.0:2222"), vpn, "kept planned planned planned", "22/tcp, 2222/tcp, 443/tcp, 443/udp"},
+		"sshd is not a service":           {fresh(t, "SSH_UNIT=ssh.service", "SSH_UNIT="), vpn, "kept planned planned planned", "22/tcp, 443/tcp, 443/udp"},
+		"a socket starts sshd":            {fresh(t, "SSH_UNIT=ssh.service\nSSH_LOADED_READ=1", "SSH_UNIT=ssh.socket"), vpn, "planned planned planned planned", "22/tcp, 443/tcp, 443/udp"},
+		"no rights":                       {fresh(t, "ROOT=1", "ROOT=0"), vpn, "kept kept kept kept", ""},
+		"no systemd":                      {fresh(t, "SYSTEMD=1\n", ""), vpn, "kept kept planned planned", ""},
 		"the key does not work": {
 			fresh(t), with(func(o *Options) { o.NoKeyLogin = true }), "kept kept planned planned", ""},
 		"nothing known": {parse(t, "ROOT=1\nSYSTEMD=1\nEND=1\n"), vpn, "kept kept kept kept", ""},
 
 		"every port of SSH is opened": {
-			fresh(t, "0.0.0.0:22", "0.0.0.0:2222", "192.0.2.1 22", "192.0.2.1 2022"),
+			fresh(t, "0.0.0.0:22", "0.0.0.0:2222", "LISTEN_READ=1", "LISTEN_READ=1\nLISTEN=tcp LISTEN 0 128 0.0.0.0:2222 0.0.0.0:*", "192.0.2.1 22", "192.0.2.1 2022"),
 			with(func(o *Options) { o.SSHPort = 2200 }), "planned planned planned planned", "22/tcp, 2222/tcp, 2022/tcp, 2200/tcp, 443/tcp, 443/udp"},
 		"port of SSH not known":     {fresh(t, "SSHD_READ=1\n", ""), vpn, "kept kept planned planned", ""},
-		"ports in use not known":    {fresh(t, "LISTEN_READ=1\n", ""), vpn, "planned kept planned planned", ""},
+		"ports in use not known":    {fresh(t, "LISTEN_READ=1\n", ""), vpn, "kept kept planned planned", ""},
 		"another firewall":          {fresh(t, "UFW=0", "UFW=0\nFIREWALLD=1"), vpn, "planned kept planned planned", ""},
 		"own rules close":           {fresh(t, "-P INPUT ACCEPT", "-P INPUT DROP"), vpn, "planned kept planned planned", ""},
 		"a rule closes SSH":         {fresh(t, "UFW=0", ufwOff+"\nUFW_RULE=ufw deny 22/tcp"), vpn, "planned kept planned planned", ""},
@@ -104,6 +110,34 @@ func TestPlanNamesThePortsThatClose(t *testing.T) {
 	}
 }
 
+func TestPlanNotes(t *testing.T) {
+	notes := func(facts Facts, options Options) string { return strings.Join(NewPlan(facts, options).Notes, "\n") }
+	const proxy = "LISTEN_READ=1\nLISTEN=tcp LISTEN 0 5 0.0.0.0:9443 0.0.0.0:* users:((\"docker-proxy\",pid=6,fd=3))"
+	const proxy6 = proxy + "\nLISTEN=tcp LISTEN 0 5 [::]:9443 [::]:* users:((\"docker-proxy\",pid=6,fd=4))"
+	if got := notes(fresh(t, "LISTEN_READ=1", proxy6), vpn); !strings.Contains(got, "9443/tcp closes for IPv6") || !strings.Contains(got, "--allow 9443/tcp") {
+		t.Errorf("a container on IPv6: %s", got)
+	}
+	if got := notes(fresh(t, "LISTEN_READ=1", proxy), vpn); strings.Contains(got, "IPv6") {
+		t.Errorf("a container on IPv4: %s", got)
+	}
+	if got := notes(fresh(t, "LISTEN_READ=1", proxy6), with(func(o *Options) { o.Allow = []Port{{9443, "tcp"}} })); strings.Contains(got, "IPv6") {
+		t.Errorf("a port that the operator keeps: %s", got)
+	}
+	if got := notes(fresh(t, "ROOT=1", "ROOT=1\nIP_FORWARD=1\nTUNNEL=wg0"), vpn); !strings.Contains(got, "ufw route allow in on wg0") {
+		t.Errorf("another VPN: %s", got)
+	}
+	if got := notes(fresh(t, "ROOT=1", "ROOT=1\nIP_FORWARD=0\nTUNNEL=wg0"), vpn); strings.Contains(got, "wg0") {
+		t.Errorf("a server that forwards nothing: %s", got)
+	}
+	some := NewPlan(fresh(t, "SSH_MATCH=", "SSH_MATCH=Match User backup"), vpn)
+	if !strings.Contains(strings.Join(some.Notes, "\n"), "`Match User backup`") || strings.Contains(some.Step(PartSSH).Text, "every account") {
+		t.Errorf("a Match block with a password: %+v", some)
+	}
+	if !strings.Contains(NewPlan(fresh(t), vpn).Step(PartSSH).Text, "every account") {
+		t.Error("without such a block every account changes")
+	}
+}
+
 func TestMissingPorts(t *testing.T) {
 	rules := func(on bool, texts ...string) Firewall {
 		f := Firewall{UFWActive: on}
@@ -122,6 +156,7 @@ func TestMissingPorts(t *testing.T) {
 		"ours":               {rules(true, ours), "8443/tcp, 443/udp"},
 		"off":                {rules(false, ours), ""},
 		"rules of others":    {rules(true, "ufw allow 443/tcp"), ""},
+		"turned on by us":    {Firewall{UFWActive: true, Ours: true}, "443/tcp, 8443/tcp, 443/udp"},
 		"closed by a rule":   {rules(true, ours, "ufw deny 8443"), "443/udp"},
 		"opened for some":    {rules(true, ours, "ufw allow from 192.0.2.7 to any port 8443 proto tcp"), "443/udp"},
 		"opened with a list": {rules(true, ours, "ufw allow 8000:9000/tcp"), "443/udp"},
@@ -169,7 +204,7 @@ func TestGuardedScriptOrder(t *testing.T) {
 		t.Error("sshd reads the file before it is checked")
 	}
 	for _, all := range []string{script, change, undoScript, ConfirmScript, UndoScript, plan.PackagesScript(), UpdatesScript, SwapScript} {
-		for _, never := range []string{"ufw reset", "ufw limit", "ufw delete", "daemon.json", "restart ssh", "restart docker"} {
+		for _, never := range []string{"ufw reset", "ufw limit", "daemon.json", "restart ssh", "restart docker"} {
 			if strings.Contains(all, never) {
 				t.Errorf("a script has %q", never)
 			}

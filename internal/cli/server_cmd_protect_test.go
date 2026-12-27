@@ -26,10 +26,12 @@ type protectedHost struct {
 	changed, confirmed  int
 	undone, allowed     int
 	otherChange         bool
+	notLoaded           bool   // somebody edited the settings of sshd
+	fault               string // of the network or of the return, after the change
 }
 
 func (h *protectedHost) facts() string {
-	facts := "ROOT=1\nSYSTEMD=1\nDISK_FREE=9000000\nSSHD_READ=1\nSSHD=listenaddress 0.0.0.0:22\nSSHD=kbdinteractiveauthentication no\nIPTABLES_READ=1\nNFT_READ=1\nUFW=1\nUFW_STATUS_READ=1\nUFW_RULE_READ=1\nAPT=1\nUNATTENDED=1\nPERIODIC=Update-Package-Lists 1\nPERIODIC=Unattended-Upgrade 1\nMemTotal=4000000\nSwapTotal=0\nLISTEN_READ=1\nLISTEN=tcp LISTEN 0 5 0.0.0.0:443 0.0.0.0:*\nLISTEN=tcp LISTEN 0 5 0.0.0.0:8081 0.0.0.0:* users:((\"python3\",pid=9,fd=3))\n"
+	facts := "ROOT=1\nSYSTEMD=1\nDISK_FREE=9000000\nSSHD_READ=1\nSSH_UNIT=ssh.service\nSSH_LOADED_READ=1\nSSH_MATCH_READ=1\nSSHD=listenaddress 0.0.0.0:22\nSSHD=kbdinteractiveauthentication no\nIPTABLES_READ=1\nNFT_READ=1\nUFW=1\nUFW_STATUS_READ=1\nUFW_RULE_READ=1\nAPT=1\nUNATTENDED=1\nPERIODIC=Update-Package-Lists 1\nPERIODIC=Unattended-Upgrade 1\nMemTotal=4000000\nSwapTotal=0\nLISTEN_READ=1\nLISTEN=tcp LISTEN 0 5 0.0.0.0:22 0.0.0.0:*\nLISTEN=tcp LISTEN 0 5 0.0.0.0:443 0.0.0.0:*\nLISTEN=tcp LISTEN 0 5 0.0.0.0:8081 0.0.0.0:* users:((\"python3\",pid=9,fd=3))\n"
 	if h.passwords {
 		facts += "SSHD=passwordauthentication yes\n"
 	} else {
@@ -39,6 +41,9 @@ func (h *protectedHost) facts() string {
 		facts += "UFW_STATUS=Status: active\nUFW_STATUS=Default: deny (incoming), allow (outgoing), deny (routed)\n"
 	} else {
 		facts += "UFW_STATUS=Status: inactive\n"
+	}
+	if h.notLoaded {
+		facts += "SSH_NEWER=/etc/ssh/sshd_config\n"
 	}
 	for _, rule := range h.rules {
 		facts += "UFW_RULE=" + rule + "\n"
@@ -58,12 +63,24 @@ func (h *protectedHost) open(ports ...string) {
 // answer reports false for a command that has nothing to do with the protection.
 func (h *protectedHost) answer(cfg ssh.Config, cmd string) (ssh.Result, error, bool) {
 	refused := cfg.KeyOnly && (h.keyFails == "always" || h.keyFails == "after" && h.changed > 0)
+	lost := errors.New("connection timed out")
 	switch {
 	case refused:
 		return ssh.Result{}, errors.New("permission denied"), true
+	case h.fault == "network" && h.changed > 0:
+		return ssh.Result{}, lost, true
 	case cfg.KeyOnly && cmd == "true":
 	case cfg.KeyOnly:
 		h.confirmed++
+		switch {
+		case h.fault == "answer" && h.confirmed == 1:
+			return ssh.Result{}, lost, true
+		case h.fault == "answer":
+			return ssh.Result{Stdout: protect.TakenBack + "\n"}, nil, true
+		case h.fault == "too late":
+			h.passwords, h.firewall = true, false
+			return ssh.Result{Stdout: protect.TakenBack + "\n"}, nil, true
+		}
 		return ssh.Result{Stdout: protect.Confirmed + "\n"}, nil, true
 	case strings.Contains(cmd, "UFW_STATUS"):
 		return ssh.Result{Stdout: h.facts()}, nil, true
@@ -72,10 +89,18 @@ func (h *protectedHost) answer(cfg ssh.Config, cmd string) (ssh.Result, error, b
 			return ssh.Result{Stdout: protect.Busy + "\n"}, errors.New("exit status 1"), true
 		}
 		h.changed++
-		h.passwords, h.firewall = false, true
+		h.passwords, h.firewall = h.notLoaded, true
 		h.open("22/tcp", "443/tcp")
 	case strings.Contains(cmd, protect.TakenBack):
 		h.undone++
+		if h.fault == "return" {
+			h.unfinished = protect.Left
+			return ssh.Result{Stdout: protect.ReturnFailed + "\n"}, errors.New("exit status 1"), true
+		}
+		if h.unfinished == protect.Settled {
+			h.unfinished = ""
+			return ssh.Result{Stdout: protect.Confirmed + "\n"}, nil, true
+		}
 		h.passwords, h.firewall, h.unfinished = true, false, ""
 		return ssh.Result{Stdout: protect.TakenBack + "\n"}, nil, true
 	case strings.Contains(cmd, "ufw allow 13179/tcp"):
@@ -195,10 +220,45 @@ func TestServerProtectNeverLeavesAnUnprovenChange(t *testing.T) {
 		if out, err := f.run(t, "--dry-run", "server", "protect", "main"); err != nil || host.undone != 0 || !strings.Contains(out, "takes it back first") {
 			t.Fatalf("dry run: %v, %+v\n%s", err, host, out)
 		}
+		if out, err := f.run(t, "server", "protect", "main"); errtext.Code(err) != protectConfirm || host.undone != 0 || !strings.Contains(out, "takes it back first") {
+			t.Fatalf("without a yes: %v, %+v\n%s", err, host, out)
+		}
 		if _, err := f.run(t, "server", "protect", "main", "--yes"); errtext.Code(err) != protectReverted || host.undone != 1 || host.changed != 0 {
 			t.Fatalf("%v, %+v", err, host)
 		}
 	})
+}
+
+func TestServerProtectAfterAFault(t *testing.T) {
+	for name, test := range map[string]struct {
+		host         protectedHost
+		code, text   string
+		done, undone bool
+	}{
+		// The server confirmed the change, and only the word about it did not arrive.
+		"the answer is lost": {protectedHost{passwords: true, fault: "answer"}, "", "The server is protected.", true, false},
+		"the timer was first": {
+			protectedHost{passwords: true, fault: "too late"}, protectReverted, "was not confirmed in time", false, false},
+		"the network is gone": {
+			protectedHost{passwords: true, fault: "network"}, protectReverted, "takes the change back by itself within 5 minutes. The new rules of ufw stay (22/tcp, 443/tcp)", false, false},
+		"the return fails": {
+			protectedHost{passwords: true, fault: "return", keyFails: "after"}, protectFailed, "the return failed. It tries again for a few minutes and at its next start; what it saved is in " + protect.StateDir, false, true},
+		"an earlier return fails": {
+			protectedHost{unfinished: protect.Left, fault: "return"}, protectFailed, "what it saved is in " + protect.StateDir, false, true},
+		"an earlier change was confirmed": {
+			protectedHost{passwords: true, unfinished: protect.Settled}, "", "an earlier change was confirmed and stays", true, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			host := test.host
+			out, err := newProtectFixture(t, &host).run(t, "server", "protect", "main", "--yes")
+			if err != nil {
+				out += err.Error()
+			}
+			if errtext.Code(err) != test.code || !strings.Contains(out, test.text) || strings.Contains(out, "[done] SSH logins") != test.done || (host.undone > 0) != test.undone {
+				t.Errorf("%v, %+v\n%s", err, host, out)
+			}
+		})
+	}
 }
 
 // Desk sees before the start that the login changes, and gets the plan of a job that nobody confirmed.
