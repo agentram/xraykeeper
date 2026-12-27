@@ -4,6 +4,12 @@ services:
     image: ${XRAY_IMAGE}
     container_name: xraykeeper-xray-base
     restart: unless-stopped
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 1024
     command: ["xray", "run", "-config", "/etc/xray/config.json"]
     ports:
       - "{{ xraykeeper_xray_inbound_port }}:{{ xraykeeper_xray_inbound_port }}/tcp"

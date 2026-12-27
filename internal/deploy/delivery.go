@@ -22,8 +22,16 @@ const deliveryService = `  xraykeeper-delivery:
     network_mode: "service:xraykeeper-web"
     # XRAYKEEPER_DELIVERY_ENVIRONMENT
     read_only: true
+    cap_drop:
+      - ALL
+    # The files on the server belong to the account that deploys.
+    cap_add:
+      - DAC_OVERRIDE
     security_opt:
       - no-new-privileges:true
+    pids_limit: 512
+    mem_limit: 256m
+    oom_score_adj: 200
     volumes:
       - ./agent/xraykeeper-agent:/usr/local/bin/xraykeeper-agent:ro
       - ./delivery/bundles:/srv/delivery/bundles:ro

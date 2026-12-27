@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
@@ -371,13 +372,15 @@ func cutLines(t *testing.T, text, from, to string) string {
 	return ""
 }
 
+var containerLimits = regexp.MustCompile(`(?m)^(?:    (?:# (?:No memory limit|Only for an image of your own|The files on the server).*|read_only: .*|pids_limit: .*|mem_limit: .*|oom_score_adj: .*|(?:cap_drop|cap_add|security_opt|tmpfs):(?:\n      - .*)+)\n|      # Go frees memory .*\n      - GOMEMLIMIT=.*\n)+`)
+
 // renderFixtureCompose returns docker-compose.yml without the intended changes since 1.11.2: the
 // public port no longer listens with MPTCP (1.22.0), the agent of a server with the TLS profile
-// reads its certificate for the alerts (2.2.0), and the management interface of Xray has a network of
-// its own (2.4.0).
+// reads its certificate for the alerts (2.2.0), the management interface of Xray has a network of
+// its own and every container has limits (2.4.0).
 func renderFixtureCompose(t *testing.T, app *App, srv model.Server) string {
 	t.Helper()
-	compose := cutLines(t, renderFixtureFile(t, app, srv, "docker-compose.yml"), "    environment:", "    ports:")
+	compose := cutLines(t, containerLimits.ReplaceAllString(renderFixtureFile(t, app, srv, "docker-compose.yml"), ""), "    environment:", "    ports:")
 	compose, _, _ = strings.Cut(compose, "  # Only the agent reaches the management interface")
 	for now, before := range map[string]string{
 		`"--xray-api", "192.0.2.2:10085"`: `"--xray-api", "xray:10085"`,

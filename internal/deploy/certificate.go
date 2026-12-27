@@ -32,6 +32,9 @@ var certificateService = fmt.Sprintf(`  %[1]s:
       - NET_BIND_SERVICE
     security_opt:
       - no-new-privileges:true
+    pids_limit: 512
+    mem_limit: 256m
+    oom_score_adj: 200
     volumes:
       - ./agent/xraykeeper-agent:/usr/local/bin/xraykeeper-agent:ro
       - ${XRAYKEEPER_TLS_SELFSNI_CERT_DIR:-%[3]s}:/srv/certs

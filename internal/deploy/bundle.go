@@ -189,6 +189,21 @@ func injectTLSSelfSNIWeb(composeTpl []byte, profiles []string) []byte {
     image: ${XRAYKEEPER_WEB_IMAGE}
     container_name: xraykeeper-web
     restart: unless-stopped
+    read_only: true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - SETGID
+      - SETUID
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /run
+      - /var/cache/nginx
+    pids_limit: 1024
+    mem_limit: 1g
     expose:
       - "8080"
     volumes:
