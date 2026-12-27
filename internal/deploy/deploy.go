@@ -296,7 +296,7 @@ func buildCleanupRuntimeDownCommand() string {
 
 // buildCleanupRemoveRuntimeDirCommand renders the command that removes the runtime directory.
 func buildCleanupRemoveRuntimeDirCommand() string {
-	return fmt.Sprintf("set -e; sudo rm -rf %s", RemoteDir)
+	return fmt.Sprintf("set -e; sudo rm -rf %s; %s", RemoteDir, removeSavedLogs())
 }
 
 // buildCleanupRemoveVolumesCommand renders the command that removes the project's Docker volumes.
@@ -363,6 +363,7 @@ func DeployRemote(ctx context.Context, runner Runner, cfg ssh.Config) error {
 		}
 		return fmt.Errorf("validate xray config in container on %s: %w", cfg.Host, err)
 	}
+	saveLogs(ctx, runner, cfg)
 	applyCmd := buildDeployApplyCommand()
 	applyCtx, cancelApply := ssh.TimeoutCtx(ctx, deployApplyTimeout)
 	defer cancelApply()
