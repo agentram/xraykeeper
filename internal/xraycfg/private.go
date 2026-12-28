@@ -73,7 +73,7 @@ const dnsTag = "dns"
 // hasPrivateDNS reports whether the operator chose a DNS server that can be on a private address. Xray may
 // reach it, so its queries get an outbound without the filter.
 func hasPrivateDNS(spec Spec) bool {
-	return spec.SecurityProfile == SecurityProfileMinimal && slices.ContainsFunc(spec.ThreatDNSServers, func(server string) bool {
+	return FiltersTraffic(spec.SecurityProfile) && slices.ContainsFunc(spec.ThreatDNSServers, func(server string) bool {
 		addr, err := netip.ParseAddr(strings.TrimSpace(server))
 		return err != nil || slices.ContainsFunc(privateAddresses, func(private string) bool {
 			return netip.MustParsePrefix(private).Contains(addr.Unmap())

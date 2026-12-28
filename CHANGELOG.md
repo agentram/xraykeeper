@@ -76,6 +76,11 @@ Settings of the system:
 - `doctor` names the settings that are missing. On a server prepared with the playbooks that is only the restart after a
   crash (#216).
 
+BitTorrent and Tor:
+
+- `SECURITY_PROFILE=strict` also blocks encrypted BitTorrent, which got through the VPN over TCP, and most of Tor. Some
+  games and programs with a protocol of their own stop working, so the default stays `minimal` (#219).
+
 Links that got into other hands:
 
 - `user new-link` gives a person a new ID, and the old link stops on every server. The name, the limit, the end date, the

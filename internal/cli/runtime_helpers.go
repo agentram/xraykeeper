@@ -327,7 +327,7 @@ func (a *App) buildDeployInput(
 		return deploy.Input{}, err
 	}
 	var threatDNSServers []string
-	if securityProfile == xraycfg.SecurityProfileMinimal {
+	if xraycfg.FiltersTraffic(securityProfile) {
 		threatDNSServers, err = settings.threatDNSServers()
 		if err != nil {
 			return deploy.Input{}, err

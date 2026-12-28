@@ -85,6 +85,7 @@ type XrayConfig struct {
 
 const (
 	SecurityProfileMinimal = "minimal"
+	SecurityProfileStrict  = "strict" // minimal, encrypted BitTorrent and Tor
 	SecurityProfileOff     = "off"
 
 	DefaultClientFingerprint = "firefox"
@@ -125,7 +126,7 @@ func RenderServerJSON(spec Spec) ([]byte, error) {
 	if spec.Role == "" {
 		spec.Role = model.ServerRoleVPN
 	}
-	if spec.SecurityProfile == SecurityProfileMinimal && len(spec.ThreatDNSServers) == 0 {
+	if FiltersTraffic(spec.SecurityProfile) && len(spec.ThreatDNSServers) == 0 {
 		spec.ThreatDNSServers = append([]string(nil), defaultThreatDNSServers...)
 	}
 	spec.EnabledProfiles = normalizeEnabledProfiles(spec.EnabledProfiles)
@@ -247,7 +248,7 @@ func RenderServerJSON(spec Spec) ([]byte, error) {
 		cfg.Inbounds = append(cfg.Inbounds, ownSiteInbounds(spec)...)
 		cfg.Outbounds = append(cfg.Outbounds, ownSiteOutbounds()...)
 	}
-	if spec.SecurityProfile == SecurityProfileMinimal {
+	if FiltersTraffic(spec.SecurityProfile) {
 		dns := map[string]any{
 			"queryStrategy": "UseIPv4",
 			"servers":       spec.ThreatDNSServers,
@@ -275,12 +276,13 @@ func RenderServerJSON(spec Spec) ([]byte, error) {
 			},
 		)
 	}
+	var routes []any
 	if spec.Role == model.ServerRoleProxy {
 		proxyPreset, err := resolveProxyPreset(spec.ProxyPreset)
 		if err != nil {
 			return nil, err
 		}
-		cfg.Routing.(map[string]any)["rules"] = append(cfg.Routing.(map[string]any)["rules"].([]any),
+		routes = []any{
 			map[string]any{
 				"type":        "field",
 				"domain":      proxyPreset.DirectDomains,
@@ -296,8 +298,13 @@ func RenderServerJSON(spec Spec) ([]byte, error) {
 				"inboundTag":  profileInboundTags(spec.EnabledProfiles),
 				"outboundTag": "foreign-pool",
 			},
-		)
+		}
 	}
+	routing := cfg.Routing.(map[string]any)
+	if spec.SecurityProfile == SecurityProfileStrict {
+		routing["rules"] = append(routing["rules"].([]any), strictRules(spec, routes)...)
+	}
+	routing["rules"] = append(routing["rules"].([]any), routes...)
 	b, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		return nil, err
@@ -630,6 +637,8 @@ func normalizeSecurityProfile(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "", SecurityProfileMinimal:
 		return SecurityProfileMinimal
+	case SecurityProfileStrict:
+		return SecurityProfileStrict
 	case SecurityProfileOff:
 		return SecurityProfileOff
 	default:
@@ -668,8 +677,8 @@ func ValidateSpec(spec Spec) error {
 		spec.SecurityProfile = SecurityProfileMinimal
 	}
 	spec.EnabledProfiles = normalizeEnabledProfiles(spec.EnabledProfiles)
-	if spec.SecurityProfile != SecurityProfileMinimal && spec.SecurityProfile != SecurityProfileOff {
-		return fmt.Errorf("security profile must be %q or %q", SecurityProfileMinimal, SecurityProfileOff)
+	if !FiltersTraffic(spec.SecurityProfile) && spec.SecurityProfile != SecurityProfileOff {
+		return fmt.Errorf("security profile must be %q, %q or %q", SecurityProfileMinimal, SecurityProfileStrict, SecurityProfileOff)
 	}
 	if profilesNeedReality(spec.EnabledProfiles) {
 		if strings.TrimSpace(spec.RealityPrivateKey) == "" {
@@ -688,9 +697,9 @@ func ValidateSpec(spec Spec) error {
 			return fmt.Errorf("at least one short ID is required")
 		}
 	}
-	if spec.SecurityProfile == SecurityProfileMinimal {
+	if FiltersTraffic(spec.SecurityProfile) {
 		if len(spec.ThreatDNSServers) == 0 {
-			return fmt.Errorf("threat dns servers are required when security profile is %q", SecurityProfileMinimal)
+			return fmt.Errorf("threat dns servers are required when security profile is %q", spec.SecurityProfile)
 		}
 		for _, raw := range spec.ThreatDNSServers {
 			server := strings.TrimSpace(raw)

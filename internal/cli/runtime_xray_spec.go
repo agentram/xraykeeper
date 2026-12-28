@@ -26,7 +26,7 @@ func (a *App) buildXraySpec(srv model.Server, users []model.User) (xraycfg.Spec,
 		return xraycfg.Spec{}, err
 	}
 	var threatDNSServers []string
-	if securityProfile == xraycfg.SecurityProfileMinimal {
+	if xraycfg.FiltersTraffic(securityProfile) {
 		threatDNSServers, err = settings.threatDNSServers()
 		if err != nil {
 			return xraycfg.Spec{}, err
@@ -106,10 +106,10 @@ func (s deploySettings) fallbackRateLimit(prefix string) (*xraycfg.FallbackRateL
 // securityProfile validates the XRAYKEEPER_SECURITY_PROFILE setting.
 func (s deploySettings) securityProfile() (string, error) {
 	switch profile := strings.ToLower(strings.TrimSpace(s.get(setSecurityProfile))); profile {
-	case xraycfg.SecurityProfileMinimal, xraycfg.SecurityProfileOff:
+	case xraycfg.SecurityProfileMinimal, xraycfg.SecurityProfileStrict, xraycfg.SecurityProfileOff:
 		return profile, nil
 	default:
-		return "", fmt.Errorf("%s must be %q or %q", setSecurityProfile, xraycfg.SecurityProfileMinimal, xraycfg.SecurityProfileOff)
+		return "", fmt.Errorf("%s must be %q, %q or %q", setSecurityProfile, xraycfg.SecurityProfileMinimal, xraycfg.SecurityProfileStrict, xraycfg.SecurityProfileOff)
 	}
 }
 

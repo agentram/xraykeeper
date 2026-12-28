@@ -61,7 +61,7 @@ Operational rules:
 
 Settings of the minimal profile, saved with [`server set-settings`](upgrades.md#settings-of-a-server):
 
-- `SECURITY_PROFILE=minimal|off` (default `minimal`)
+- `SECURITY_PROFILE=minimal|strict|off` (default `minimal`)
 - `THREAT_DNS_SERVERS` (default `9.9.9.9,149.112.112.112`)
 
 Minimal profile runtime controls include:
@@ -70,6 +70,22 @@ Minimal profile runtime controls include:
 - `domain: ["geosite:category-public-tracker"] -> outboundTag: "block"`
 - Xray `dns.servers` with threat resolvers
 - IPv6-literal destinations (`::/0`) -> `outboundTag: "block"` so IPv4-only VPS hosts fail fast instead of timing out on client-preferred IPv6 targets
+
+### Keep BitTorrent and Tor out
+
+`minimal` stops BitTorrent that shows its header, and public trackers. Many programs encrypt their connections, and over TCP these get through. When you answer for what people do with your server, use `strict`:
+
+```bash
+./xraykeeper server set-settings <server> SECURITY_PROFILE=strict
+./xraykeeper deploy <server>
+```
+
+`strict` has everything of `minimal`, and also blocks:
+
+- TCP to a bare address and a port from 1024 on, when Xray finds no HTTP and no TLS in it. That is how encrypted BitTorrent looks. Open stay the ports of messengers, of calls and of the remote desktop: 3389, 3478-3481, 4244, 5222, 5223, 5228-5230, 5242. Some games and programs with a protocol of their own stop working.
+- The site and the usual ports of Tor (9001, 9030, 9050, 9051, 9150) and the addresses of Tor in the list of the Xray image. Tor also has relays and bridges that are in no list, so this makes Tor hard to use and does not close it.
+
+No filter finds everything. With an entry server set `strict` on the entry and on the servers behind it.
 
 Rendered routing uses `domainStrategy=AsIs`, so IP-literal destinations remain visible to routing and diagnostics.
 The default freedom outbound prefers IPv4 for domain resolution, and IPv6-literal destinations are blocked by default in the minimal profile.
