@@ -44,6 +44,7 @@ The SSH calls of one command share one connection per server through OpenSSH con
 | Set REALITY client policy | `./xraykeeper server set-reality-min-client-version <server> <x.y.z\|default>` |
 | Check the REALITY target from both ends | `./xraykeeper server reality check <server> [--target <host>]` |
 | Find another REALITY target | `./xraykeeper server reality suggest <server>` |
+| Hide Hysteria2 behind a password, or stop that | `./xraykeeper server profile obfuscation <server> <on\|off>` |
 | Correct the country flag of client profiles | `./xraykeeper server set-country <server> <auto\|code\|none>` |
 | Give a server a domain, or another one | `./xraykeeper server set-domain <server> <domain>` |
 | Normal deploy | `./xraykeeper deploy <server>` |
