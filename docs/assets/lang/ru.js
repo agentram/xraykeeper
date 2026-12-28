@@ -104,6 +104,7 @@ window.XRAYKEEPER_TEXT = {
   "Upgrades, backup and recovery": "Обновление, копии и восстановление",
   "Copy of the workspace": "Копия рабочей папки",
   "Monitoring": "Мониторинг",
+  "Grafana at home": "Grafana на своём компьютере",
   "High availability": "Высокая доступность",
   "Traffic probes": "Проверка трафика",
   "Automatic observation": "Автоматическое наблюдение",

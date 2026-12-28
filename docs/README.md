@@ -21,7 +21,8 @@ New here? Follow the [quick start](../README.md#quick-start). It goes from a cle
 - [Troubleshooting](troubleshooting.md): start here when something does not work
 - [Upgrades, backup and recovery](upgrades.md): change, roll back, restore and remove a server
 - [Copy of the workspace](workspace-copy.md): one encrypted file with servers, users and keys, how to restore it, and what to do without one
-- [Monitoring](monitoring.md): dashboards, alerts and the Telegram bot
+- [Monitoring](monitoring.md): the server finds problems by itself, repairs and writes to Telegram
+- [Grafana at home](grafana.md): graphs of your servers on your own computer
 - [High availability](ha.md): one entry server in front of several VPN servers
 - [Traffic probes](probes.md): check real HTTPS traffic through a user's access
 - [Automatic observation](observation.md): scheduled checks from your computer

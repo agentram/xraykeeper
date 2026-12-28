@@ -104,6 +104,7 @@ window.XRAYKEEPER_TEXT = {
   "Upgrades, backup and recovery": "升级、备份与恢复",
   "Copy of the workspace": "工作区副本",
   "Monitoring": "监控",
+  "Grafana at home": "在自己电脑上运行 Grafana",
   "High availability": "高可用",
   "Traffic probes": "流量探测",
   "Automatic observation": "自动观测",
