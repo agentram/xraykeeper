@@ -954,7 +954,7 @@ func TestTheMenu(t *testing.T) {
 	s.today = []model.UserTraffic{{Email: "anna@global", UplinkBytes: 1 << 20, DownlinkBytes: 3 << 20}, {Email: "gone@global", DownlinkBytes: 4 << 20}}
 	s.total = []model.UserTraffic{{Email: "anna@global", DownlinkBytes: 1 << 30}, {Email: "boris@global", DownlinkBytes: 5 << 30}, {Email: "clara@global"}}
 	s.facts = &Facts{At: chat.now, DockerWorks: true, Traffic: &Traffic{AllowanceBytes: 2 << 40, UsedBytes: 1 << 40},
-		Numbers:    &Numbers{All: 7, Access: 5, Active: 2, Blocked: 1, Near: 1, Ending: 1, Up: 1 << 30, Down: 5 << 30},
+		Numbers:    &Numbers{All: 7, Access: 5, Active: 2, Blocked: 1, Near: 1, Ending: 1, Torrents: 12, TorrentPeople: 1, Up: 1 << 30, Down: 5 << 30},
 		Containers: []Container{{Service: serviceXray, Started: chat.now.Add(-72 * time.Hour)}, {Service: serviceAgent, Started: chat.now.Add(-time.Hour)}, {Service: serviceWeb, Problem: "is missing"}, {Service: "other", Started: chat.now}}}
 	chat.pass(20*time.Second, s)
 	press := func(text string) *chatMessage {
@@ -982,7 +982,7 @@ func TestTheMenu(t *testing.T) {
 	}
 	const main = "Status|Services|Traffic|People and links|Help|Restart VPN|Restart server"
 	m := press("Status")
-	says(m, "no problems\n\nServices: 3 of 4 run\nPeople: 7, with access 5, active now 2\nLook at: 1 blocked by the limit, 1 near the limit, 1 ending within 2 days\nTraffic in all: 6.0 GB\nTraffic of the month: 1.0 TB of 2.0 TB (50 %)")
+	says(m, "no problems\n\nServices: 3 of 4 run\nPeople: 7, with access 5, active now 2\nLook at: 1 blocked by the limit, 1 near the limit, 1 ending within 2 days\nTraffic in all: 6.0 GB\nBitTorrent blocked in 7 days: 12 connections of 1 person\nTraffic of the month: 1.0 TB of 2.0 TB (50 %)")
 	if buttons(m) != main {
 		t.Fatal(buttons(m))
 	}

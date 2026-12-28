@@ -279,9 +279,15 @@ func (a *App) newUserListCmd() *cobra.Command {
 				a.note("quota runtime unavailable: %v", quotaErr)
 			}
 			networks := map[string]int{}
+			var torrents []string
 			if quotaErr == nil {
 				if live, err := a.fetchUserStatus(*srv); err == nil {
 					networks = sourceNetworks(live.Users)
+					for _, u := range live.Users {
+						if u.TorrentsBlocked > 0 {
+							torrents = append(torrents, fmt.Sprintf("%s (%d)", u.Username, u.TorrentsBlocked))
+						}
+					}
 				}
 			}
 			if a.show(map[string]any{"server": srv.Name, "users": userList(users, quotaByEmail, networks, now), "allowance": status.Allowance}) {
@@ -291,6 +297,9 @@ func (a *App) newUserListCmd() *cobra.Command {
 			fmt.Fprintln(a.output(), renderUserAuditTable(rows))
 			if slices.ContainsFunc(rows, func(row userAuditRow) bool { return strings.HasSuffix(row.Networks, "(many)") }) {
 				fmt.Fprintf(a.output(), "many: more than %d networks in 24 hours. The link can be in other hands, or the person travels: `xraykeeper user diagnose --help`; a new link: `xraykeeper user new-link <name>`\n", unusualNetworks)
+			}
+			if len(torrents) > 0 {
+				fmt.Fprintf(a.output(), "BitTorrent connections blocked in 7 days: %s\n", strings.Join(torrents, ", "))
 			}
 			if status.Allowance != nil {
 				fmt.Fprintf(a.output(), "all users together: %s\n", status.Allowance)

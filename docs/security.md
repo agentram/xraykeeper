@@ -65,8 +65,8 @@ Settings of the minimal profile, saved with [`server set-settings`](upgrades.md#
 
 Minimal profile runtime controls include:
 
-- `protocol: ["bittorrent"] -> outboundTag: "block"`
-- `domain: ["geosite:category-public-tracker"] -> outboundTag: "block"`
+- `protocol: ["bittorrent"] -> outboundTag: "block-torrent"`
+- `domain: ["geosite:category-public-tracker"] -> outboundTag: "block-torrent"`
 - Xray `dns.servers` with threat resolvers
 - IPv6-literal destinations (`::/0`) -> `outboundTag: "block"` so IPv4-only VPS hosts fail fast instead of timing out on client-preferred IPv6 targets
 
@@ -83,6 +83,8 @@ Minimal profile runtime controls include:
 
 - TCP to a bare address and a port from 1024 on, when Xray finds no HTTP and no TLS in it. That is how encrypted BitTorrent looks. Open stay the ports of messengers, of calls and of the remote desktop: 3389, 3478-3481, 4244, 5222, 5223, 5228-5230, 5242. What has a protocol of its own on such a port stops, also when the person typed a name, because most apps send only the address: some games, SSH on another port than 22, databases, VNC.
 - The site and the usual ports of Tor (9001, 9030, 9050, 9051, 9150) and the addresses of Tor in the list of the Xray image. An entry server leaves this list to the servers behind it. Tor also has relays and bridges that are in no list, so this makes Tor hard to use and does not close it.
+
+`user list` and the [Telegram bot](monitoring.md) say how many BitTorrent connections a server blocked in 7 days, and whose. They count what Xray recognized, without addresses, and only while [connection diagnostics](cli.md#connection-diagnostics) are on.
 
 No filter finds everything. An older version of XrayKeeper refuses this value, so update every computer first. With an entry server set `strict` on the entry and on the servers behind it.
 

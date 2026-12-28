@@ -218,14 +218,15 @@ func TestTelegramSaysNo(t *testing.T) {
 		t.Fatal("the message is lost")
 	}
 	for refuse, reason := range map[string]string{
-		`{"ok":false,"error_code":401,"description":"Unauthorized"}`:                              SendBadToken,
-		`{"ok":false,"error_code":403,"description":"Forbidden: bot was blocked by the user"}`:    SendBadChat,
-		`{"ok":false,"error_code":400,"description":"Bad Request: chat not found"}`:               SendBadChat,
-		`{"ok":false,"error_code":400,"description":"Bad Request: something about this message"}`: SendOtherError,
-		`{"ok":false,"error_code":400,"description":"Bad Request: PEER_ID_INVALID"}`:              SendBadChat,
-		`{"ok":false,"error_code":400,"description":"Bad Request: CHAT_WRITE_FORBIDDEN"}`:         SendBadChat,
-		`{"ok":false,"error_code":502,"description":"Bad Gateway"}`:                               SendNoWay,
-		`<html>the page of a hotel</html>`:                                                        SendNoWay,
+		`{"ok":false,"error_code":401,"description":"Unauthorized"}`:                                              SendBadToken,
+		`{"ok":false,"error_code":403,"description":"Forbidden: bot was blocked by the user"}`:                    SendBadChat,
+		`{"ok":false,"error_code":400,"description":"Bad Request: chat not found"}`:                               SendBadChat,
+		`{"ok":false,"error_code":400,"description":"Bad Request: group chat was upgraded to a supergroup chat"}`: SendMovedChat,
+		`{"ok":false,"error_code":400,"description":"Bad Request: something about this message"}`:                 SendOtherError,
+		`{"ok":false,"error_code":400,"description":"Bad Request: PEER_ID_INVALID"}`:                              SendBadChat,
+		`{"ok":false,"error_code":400,"description":"Bad Request: CHAT_WRITE_FORBIDDEN"}`:                         SendBadChat,
+		`{"ok":false,"error_code":502,"description":"Bad Gateway"}`:                                               SendNoWay,
+		`<html>the page of a hotel</html>`:                                                                        SendNoWay,
 	} {
 		s.telegram.refuse = refuse
 		if got := s.w.Sender.Test(t.Context(), nil); got.Sent || got.Reason != reason {

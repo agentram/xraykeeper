@@ -48,6 +48,8 @@ type agentMetrics struct {
 	connectionParseErrorsTotal  prometheus.Counter
 	connectionTailerErrorsTotal *prometheus.CounterVec
 	usersExpiring2D             prometheus.Gauge
+	torrentsBlocked             prometheus.Gauge
+	torrentPeople               prometheus.Gauge
 	usersExpired                prometheus.Gauge
 	xrayAPIReachable            prometheus.Gauge
 	healthChecksTotal           *prometheus.CounterVec
@@ -198,6 +200,14 @@ func newAgentMetrics(reg prometheus.Registerer) *agentMetrics {
 			Name: "xraykeeper_agent_users_expiring_2d",
 			Help: "Number of effectively enabled users expiring within the next two days.",
 		}),
+		torrentsBlocked: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "xraykeeper_agent_torrents_blocked_7d",
+			Help: "BitTorrent connections that the server blocked in the last 7 days.",
+		}),
+		torrentPeople: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "xraykeeper_agent_torrent_users_7d",
+			Help: "Number of users whose BitTorrent connections the server blocked in the last 7 days.",
+		}),
 		usersExpired: prometheus.NewGauge(prometheus.GaugeOpts{
 			Name: "xraykeeper_agent_users_expired",
 			Help: "Number of users whose expiry cutoff has passed.",
@@ -258,6 +268,8 @@ func newAgentMetrics(reg prometheus.Registerer) *agentMetrics {
 		m.connectionParseErrorsTotal,
 		m.connectionTailerErrorsTotal,
 		m.usersExpiring2D,
+		m.torrentsBlocked,
+		m.torrentPeople,
 		m.usersExpired,
 		m.xrayAPIReachable,
 		m.healthChecksTotal,
@@ -437,6 +449,16 @@ func (m *agentMetrics) setUserQuotaStatus(status model.QuotaStatusResponse) {
 		m.userQuotaBlocked.WithLabelValues(email).Set(blocked)
 		m.userQuotaEnabled.WithLabelValues(email).Set(enabled)
 	}
+}
+
+// setTorrentsBlocked takes the blocked BitTorrent connections by email.
+func (m *agentMetrics) setTorrentsBlocked(byEmail map[string]int64) {
+	all := int64(0)
+	for _, count := range byEmail {
+		all += count
+	}
+	m.torrentsBlocked.Set(float64(all))
+	m.torrentPeople.Set(float64(len(byEmail)))
 }
 
 // setUserExpiryStatus applies user expiry state and aggregate counts.

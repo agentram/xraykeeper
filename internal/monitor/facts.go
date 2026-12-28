@@ -99,14 +99,17 @@ type Agent struct {
 
 // Numbers are what the chat shows about the people. They name nobody.
 type Numbers struct {
-	All     int     `json:"all"`
-	Access  int     `json:"access"`
-	Active  int     `json:"active"` // had traffic when the agent counted last
-	Blocked int     `json:"blocked"`
-	Near    int     `json:"near"` // from 80 % of their limit on, without the blocked ones
-	Ending  int     `json:"ending"`
-	Up      float64 `json:"up"`
-	Down    float64 `json:"down"`
+	All     int `json:"all"`
+	Access  int `json:"access"`
+	Active  int `json:"active"` // had traffic when the agent counted last
+	Blocked int `json:"blocked"`
+	Near    int `json:"near"` // from 80 % of their limit on, without the blocked ones
+	Ending  int `json:"ending"`
+	// Torrents are the BitTorrent connections that the server blocked in 7 days, and TorrentPeople whose they were.
+	Torrents      int     `json:"torrents,omitempty"`
+	TorrentPeople int     `json:"torrent_people,omitempty"`
+	Up            float64 `json:"up"`
+	Down          float64 `json:"down"`
 }
 
 // People are numbers for a message, never names.

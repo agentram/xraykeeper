@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"xraykeeper/internal/model"
+	"xraykeeper/internal/xraycfg"
 )
 
 var (
@@ -69,7 +70,8 @@ func ParseAccessLine(line string) (model.ConnectionEvent, bool) {
 	inbound, outbound := parseDetour(line)
 	return model.ConnectionEvent{
 		InboundTag:         inbound,
-		Blocked:            result == "rejected" || outbound == blockOutboundTag,
+		Blocked:            result == "rejected" || outbound == blockOutboundTag || outbound == xraycfg.TorrentOutboundTag,
+		Torrent:            outbound == xraycfg.TorrentOutboundTag,
 		Timestamp:          ts.UTC(),
 		Result:             result,
 		Email:              email,

@@ -181,6 +181,8 @@ type ConnectionEvent struct {
 	// rejected or routed to the blocking outbound. Both feed per-profile aggregates only.
 	InboundTag string `json:"-"`
 	Blocked    bool   `json:"-"`
+	// Torrent marks BitTorrent, which the server blocked.
+	Torrent bool `json:"-"`
 }
 
 type ConnectionPortCount struct {
@@ -329,6 +331,8 @@ type UserAccessStatus struct {
 	// SourceNetworks counts the networks (/24 of IPv4, /56 of IPv6) that the person connected from in the
 	// last 24 hours. An older agent does not send it.
 	SourceNetworks *int `json:"source_networks,omitempty"`
+	// TorrentsBlocked counts the BitTorrent connections that the server blocked in the last 7 days.
+	TorrentsBlocked int64 `json:"torrents_blocked,omitempty"`
 }
 
 type UserStatusResponse struct {

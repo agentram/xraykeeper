@@ -12,6 +12,10 @@ func FiltersTraffic(profile string) bool {
 	return profile == SecurityProfileMinimal || profile == SecurityProfileStrict
 }
 
+// TorrentOutboundTag is where BitTorrent goes that Xray recognized. It blocks like the outbound "block", and its
+// own name lets the agent count these connections.
+const TorrentOutboundTag = "block-torrent"
+
 // torPorts are the usual ports of Tor relays, and of its proxy and its browser.
 const torPorts = "9001,9030,9050,9051,9150"
 

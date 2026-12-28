@@ -396,6 +396,7 @@ func metrics(ctx context.Context, client *http.Client, base string, facts *Facts
 	if facts.People != nil && all("users_active") {
 		numbers.count(people)
 		numbers.Ending, numbers.Active = facts.People.Ending, int(values["users_active"])
+		numbers.Torrents, numbers.TorrentPeople = int(values["torrents_blocked_7d"]), int(values["torrent_users_7d"])
 		facts.Numbers = &numbers
 	}
 }

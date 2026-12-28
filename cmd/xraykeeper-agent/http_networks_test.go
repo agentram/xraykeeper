@@ -37,6 +37,9 @@ func TestUserStatusCountsNetworks(t *testing.T) {
 	event(now.Add(-2*time.Hour), 1)
 	event(now.Add(-2*time.Hour), 2)
 	event(now.Add(-30*time.Hour), 3)
+	for _, days := range []int{0, 0, 3, 9} {
+		events = append(events, model.ConnectionEvent{Timestamp: now.AddDate(0, 0, -days), Email: "bob@global", Result: "accepted", Blocked: true, Torrent: true})
+	}
 	if err := store.RecordConnectionEvents(ctx, events, 100, 0, now); err != nil {
 		t.Fatal(err)
 	}
@@ -53,6 +56,9 @@ func TestUserStatusCountsNetworks(t *testing.T) {
 			count, known := want[u.Username]
 			if known != (u.SourceNetworks != nil) || known && *u.SourceNetworks != count {
 				t.Errorf("%s with %s: %v", u.Username, mode, u.SourceNetworks)
+			}
+			if want := map[bool]int64{true: 3}[known && u.Username == "bob"]; u.TorrentsBlocked != want {
+				t.Errorf("%s with %s: %d torrents, want %d", u.Username, mode, u.TorrentsBlocked, want)
 			}
 		}
 	}

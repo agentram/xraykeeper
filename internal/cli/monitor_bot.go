@@ -338,7 +338,7 @@ func (a *App) testMonitor(srv model.Server) error {
 		next = "run `xraykeeper monitor status " + srv.Name + "`"
 	case code == codeMonitorTokenInvalid:
 		next = "change it with `xraykeeper monitor token`"
-	case reason == monitor.SendReasonText(monitor.SendBadChat):
+	case reason == monitor.SendReasonText(monitor.SendBadChat), reason == monitor.SendReasonText(monitor.SendMovedChat):
 		next = "connect the chat again with `xraykeeper monitor token`"
 	}
 	return &detailedError{code: code, detail: fmt.Errorf("no message from %s: %s; %s", srv.Name, reason, next)}

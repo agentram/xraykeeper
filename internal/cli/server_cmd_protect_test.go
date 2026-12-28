@@ -20,7 +20,7 @@ import (
 // protectedHost answers like a server whose protection can change.
 type protectedHost struct {
 	// portFree says that nothing listens on the port of a new profile.
-	portFree bool
+	portFree            bool
 	passwords, firewall bool // what is on
 	rules               []string
 	unfinished          string

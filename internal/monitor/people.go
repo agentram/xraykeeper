@@ -44,6 +44,8 @@ type Person struct {
 	Ends   string `json:"ends,omitempty"`
 	// Change is set when the access ends within two days or ended in the last seven, a guess.
 	Change bool `json:"change,omitempty"`
+	// Torrents are the BitTorrent connections that the server blocked in 7 days.
+	Torrents int64 `json:"torrents,omitempty"`
 }
 
 // Why a person has no access. Empty means that there is access.
@@ -55,7 +57,7 @@ const (
 
 // personNow is what the agent says about a person.
 func personNow(u model.UserAccessStatus, now time.Time) Person {
-	p := Person{Name: u.Username, Number: personNumber(u.UUID), Used: u.Window30DUsageByte, Ends: u.ExpiryDate}
+	p := Person{Name: u.Username, Number: personNumber(u.UUID), Used: u.Window30DUsageByte, Ends: u.ExpiryDate, Torrents: u.TorrentsBlocked}
 	if p.Ends == "" && u.ExpiryAt != nil {
 		p.Ends = u.ExpiryAt.UTC().Format(time.DateOnly)
 	}

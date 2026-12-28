@@ -77,7 +77,7 @@
         "type": "field"
       },
       {
-        "outboundTag": "block",
+        "outboundTag": "block-torrent",
         "protocol": [
           "bittorrent"
         ],
@@ -87,7 +87,7 @@
         "domain": [
           "geosite:category-public-tracker"
         ],
-        "outboundTag": "block",
+        "outboundTag": "block-torrent",
         "type": "field"
       }
     ]
@@ -192,6 +192,10 @@
         "domainStrategy": "UseIPv4"
       },
       "tag": "api"
+    },
+    {
+      "protocol": "blackhole",
+      "tag": "block-torrent"
     }
   ]
 }

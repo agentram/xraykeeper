@@ -54,7 +54,7 @@ func TestStrictProfile(t *testing.T) {
 					if rule["outboundTag"] != "block" || rule["network"] != "tcp" || rule["inboundTag"] == nil {
 						t.Errorf("%s", raw)
 					}
-				case rule["protocol"] != nil && rule["outboundTag"] != "block":
+				case rule["protocol"] != nil && rule["outboundTag"] != TorrentOutboundTag:
 					if closed >= 0 {
 						t.Errorf("after the closed ports: %s", raw)
 					}

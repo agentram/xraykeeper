@@ -250,6 +250,7 @@ func RenderServerJSON(spec Spec) ([]byte, error) {
 		cfg.Outbounds = append(cfg.Outbounds, ownSiteOutbounds()...)
 	}
 	if FiltersTraffic(spec.SecurityProfile) {
+		cfg.Outbounds = append(cfg.Outbounds, map[string]any{"protocol": "blackhole", "tag": TorrentOutboundTag})
 		dns := map[string]any{
 			"queryStrategy": "UseIPv4",
 			"servers":       spec.ThreatDNSServers,
@@ -268,12 +269,12 @@ func RenderServerJSON(spec Spec) ([]byte, error) {
 			map[string]any{
 				"type":        "field",
 				"protocol":    []string{"bittorrent"},
-				"outboundTag": "block",
+				"outboundTag": TorrentOutboundTag,
 			},
 			map[string]any{
 				"type":        "field",
 				"domain":      []string{"geosite:category-public-tracker"},
-				"outboundTag": "block",
+				"outboundTag": TorrentOutboundTag,
 			},
 		)
 	}

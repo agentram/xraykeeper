@@ -129,7 +129,7 @@ func TestDropPrivate(t *testing.T) {
 				t.Errorf("Xray %s: rule %v stays", version, rule)
 			}
 		}
-		if len(config["outbounds"].([]any)) != 3 || routing["domainStrategy"] != "AsIs" || config["dns"].(map[string]any)["tag"] != nil || len(outboundSettings(config, "direct")) != 1 {
+		if len(config["outbounds"].([]any)) != 4 || routing["domainStrategy"] != "AsIs" || config["dns"].(map[string]any)["tag"] != nil || len(outboundSettings(config, "direct")) != 1 {
 			t.Errorf("Xray %s: more stays: %v", version, config)
 		}
 	}

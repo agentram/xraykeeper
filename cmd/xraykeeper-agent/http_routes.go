@@ -198,6 +198,14 @@ func newMetricsRefreshFunc(store *remote.Store, logger *slog.Logger, metrics *ag
 			return
 		}
 		metrics.setConnectionDiagnostics(connRows, "24h")
+
+		torrents, err := store.TorrentsBlocked(rctx, now)
+		if err != nil {
+			logger.Warn("read blocked torrents failed", "error", err)
+			metrics.OnDBWriteError("torrents_blocked")
+			return
+		}
+		metrics.setTorrentsBlocked(torrents)
 	}
 }
 
@@ -427,6 +435,13 @@ func registerHTTPRoutes(ctx context.Context, mux *http.ServeMux, d routeDeps) {
 					count := networks[status.Users[i].Email]
 					status.Users[i].SourceNetworks = &count
 				}
+			}
+			torrents, err := d.store.TorrentsBlocked(r.Context(), time.Now().UTC())
+			if err != nil {
+				d.logger.Warn("blocked torrents failed", "error", err)
+			}
+			for i := range status.Users {
+				status.Users[i].TorrentsBlocked = torrents[status.Users[i].Email]
 			}
 		}
 		writeJSON(w, http.StatusOK, status)

@@ -35,6 +35,7 @@ const (
 	SendNoWay      = "unreachable"
 	SendBadToken   = "token"
 	SendBadChat    = "chat"
+	SendMovedChat  = "moved"
 	SendTooMany    = "too_many"
 	SendOtherError = "refused"
 )
@@ -272,6 +273,8 @@ func SendReason(err error) string {
 		return SendBadToken
 	case refused.Code == http.StatusTooManyRequests:
 		return SendTooMany
+	case refused.Code == http.StatusBadRequest && strings.Contains(text, "upgraded to a supergroup"):
+		return SendMovedChat
 	case refused.Code == http.StatusForbidden || refused.Code == http.StatusBadRequest && (strings.Contains(text, "chat") || strings.Contains(text, "peer_id")):
 		return SendBadChat
 	}
@@ -287,6 +290,8 @@ func SendReasonText(reason string) string {
 		return "Telegram does not know the token of the bot any more"
 	case SendBadChat:
 		return "the bot cannot write to the chat: it was blocked or removed there, or the chat is a new one"
+	case SendMovedChat:
+		return "Telegram gave the group a new number when it became a supergroup"
 	case SendTooMany:
 		return "Telegram asked the bot to wait"
 	}

@@ -86,6 +86,9 @@ func (a *App) deployServer(srv model.Server, bootstrap bool) (err error) {
 	// Ask about users before anything changes on the server.
 	var extra *extraUsersError
 	if _, err := a.canonicalUsersOnServer(srv); errors.As(err, &extra) {
+		if bootstrap {
+			return fmt.Errorf("%w. Then run `xraykeeper server init %s` again", extra, srv.Name)
+		}
 		return extra
 	}
 	notEmpty := false

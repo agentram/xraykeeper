@@ -108,6 +108,14 @@ func (s *Store) recordConnections(ctx context.Context, events []model.Connection
 		`, email, hour, accepted, rejected, ipv4, ipv6, domain, unknown, lastSeen, nowText); err != nil {
 			return err
 		}
+		if ev.Torrent {
+			if _, err := tx.ExecContext(ctx, `
+				INSERT INTO connection_torrent_hourly (email, window_start, count) VALUES (?, ?, 1)
+				ON CONFLICT(email, window_start) DO UPDATE SET count=count + 1
+			`, email, hour); err != nil {
+				return err
+			}
+		}
 		if ev.DestinationPort > 0 {
 			if _, err := tx.ExecContext(ctx, `
 				INSERT INTO connection_port_hourly (email, window_start, port, count, updated_at)
@@ -456,6 +464,27 @@ func (s *Store) SourceNetworks(ctx context.Context, now time.Time) (map[string]i
 	return out, rows.Err()
 }
 
+// TorrentsBlocked counts for each email the BitTorrent connections that the server blocked in the last 7 days.
+func (s *Store) TorrentsBlocked(ctx context.Context, now time.Time) (map[string]int64, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT email, SUM(count) FROM connection_torrent_hourly WHERE window_start >= ? GROUP BY email
+	`, now.UTC().Add(-7*24*time.Hour).Truncate(time.Hour).Format(time.RFC3339))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]int64{}
+	for rows.Next() {
+		var email string
+		var count int64
+		if err := rows.Scan(&email, &count); err != nil {
+			return nil, err
+		}
+		out[email] = count
+	}
+	return out, rows.Err()
+}
+
 // UserTrafficBetween returns per-user traffic aggregated from hourly rows for [since, until).
 func (s *Store) UserTrafficBetween(ctx context.Context, email string, since time.Time, until time.Time) (model.UserTraffic, error) {
 	var out model.UserTraffic
@@ -641,6 +670,7 @@ func (s *Store) CleanupConnectionDiagnostics(ctx context.Context, now time.Time,
 		{query: `DELETE FROM connection_debug_events WHERE ts < ?`, arg: cutoff},
 		{query: `DELETE FROM connection_hourly WHERE window_start < ?`, arg: cutoff},
 		{query: `DELETE FROM connection_source_hourly WHERE window_start < ?`, arg: cutoff},
+		{query: `DELETE FROM connection_torrent_hourly WHERE window_start < ?`, arg: cutoff},
 		{query: `DELETE FROM connection_port_hourly WHERE window_start < ?`, arg: cutoff},
 	} {
 		if _, err := s.db.ExecContext(ctx, stmt.query, stmt.arg); err != nil {
