@@ -57,6 +57,8 @@ type PhoneState struct {
 	Chat string `json:"chat"`
 	// Message is the one with the state and the buttons.
 	Message int64 `json:"message,omitempty"`
+	// Move says that the message has to come again at the end of the chat, one of the Move constants.
+	Move string `json:"move,omitempty"`
 	// Handled are presses and buttons that worked already.
 	Handled []Handled `json:"handled,omitempty"`
 	Waiting *Waiting  `json:"waiting,omitempty"`
@@ -66,6 +68,12 @@ type PhoneState struct {
 	// Problem is why presses do not come, one of the Presses constants.
 	Problem string `json:"problem,omitempty"`
 }
+
+// How the message with the buttons comes to the end of the chat, where the person looks.
+const (
+	MoveQuiet = "quiet" // something of this server stands below it
+	MoveLoud  = "loud"  // the person waits for it
+)
 
 // Why presses do not come although Telegram answers.
 const (
@@ -398,12 +406,12 @@ func (p *Phone) look(ctx context.Context, state *State, s *Sender, now time.Time
 		p.take(ctx, state, s, waiting, *answer, now, save)
 	case waiting.Do == OrderRestartServer && waiting.Boot != "" && p.Boot() != waiting.Boot:
 		d.Waiting = nil
-		d.News = fmt.Sprintf("The server was restarted at %s and was away for %s.", clock(waiting.At), away(age))
+		d.News, d.Move = fmt.Sprintf("The server was restarted at %s and was away for %s.", clock(waiting.At), away(age)), MoveLoud
 	case age > orderWait[waiting.Do] || age < -Every:
 		d.Waiting = nil
 		d.News = "There was no answer to the last order."
 		if waiting.Do == OrderRestartServer {
-			d.News = "The server did not restart."
+			d.News, d.Move = "The server did not restart.", MoveLoud
 		}
 	default:
 		return
@@ -421,6 +429,9 @@ func away(d time.Duration) string {
 
 func (p *Phone) take(ctx context.Context, state *State, s *Sender, waiting Waiting, answer Answer, now time.Time, save func() kept) {
 	d := state.Phone
+	if waiting.Do == OrderRestartVPN || waiting.Do == OrderRestartServer {
+		d.Move = MoveQuiet
+	}
 	switch {
 	case answer.Result == OrderTooMany:
 		limit := orderLimits[waiting.Do]
@@ -510,7 +521,7 @@ func (p *Phone) sendLink(ctx context.Context, state *State, s *Sender, link Pers
 			p.fail(state, err)
 			return false
 		}
-		d.Delete = append(d.Delete, Outdated{Message: message, At: gone.UTC()})
+		d.Delete, d.Move = append(d.Delete, Outdated{Message: message, At: gone.UTC()}), MoveQuiet
 		return save() == keptOnDisk // the memory is empty after a restart
 	}
 	picture := func(caption, part string) bool {
@@ -628,7 +639,7 @@ func (p *Phone) text(state *State, s *Sender) string {
 	fmt.Fprintf(&b, "%s: ", s.Label)
 	switch d := state.Phone; {
 	case d.Waiting != nil && d.Waiting.Do == OrderRestartServer:
-		b.WriteString("the server restarts now. This message changes when it is back.")
+		b.WriteString("the server restarts now. A new message comes when it is back.")
 		return b.String()
 	case d.Waiting != nil && d.Waiting.Do == OrderRestartVPN:
 		b.WriteString("the VPN restarts now.")
@@ -675,7 +686,7 @@ func (p *Phone) keys(chat string) [][]key {
 	return rows
 }
 
-// show brings the message in the chat up to date. A new one is sent only when the old one is gone.
+// show brings the message in the chat up to date. A new one is sent when the old one is gone or has to move.
 func (p *Phone) show(ctx context.Context, state *State, s *Sender, now time.Time, save func() kept) {
 	d := state.Phone
 	if p.view != nil && !now.Before(p.view.until) {
@@ -693,8 +704,16 @@ func (p *Phone) show(ctx context.Context, state *State, s *Sender, now time.Time
 	}
 	raw, _ := json.Marshal(rows)
 	content := text + string(raw)
-	if now.Before(p.nextShow) || content == p.shown && now.Sub(p.shownAt) < panelEvery {
+	move := d.Move != "" && d.Waiting == nil && p.view == nil
+	if now.Before(p.nextShow) || !move && content == p.shown && now.Sub(p.shownAt) < panelEvery {
 		return
+	}
+	if move && d.Message != 0 {
+		if err := p.takeAway(ctx, s, d.Message); err != nil {
+			p.nextShow = now.Add(p.fail(state, err))
+			return
+		}
+		d.Message = 0
 	}
 	if d.Message != 0 {
 		gone, err := s.Telegram.edit(ctx, s.ChatID, d.Message, text, rows)
@@ -707,15 +726,27 @@ func (p *Phone) show(ctx context.Context, state *State, s *Sender, now time.Time
 		}
 	}
 	if d.Message == 0 {
-		message, err := s.Telegram.sendKeys(ctx, s.ChatID, text, rows, true)
+		message, err := s.Telegram.sendKeys(ctx, s.ChatID, text, rows, d.Move != MoveLoud)
 		if err != nil {
 			p.nextShow = now.Add(p.fail(state, err))
 			return
 		}
 		d.Message = message
+		if move {
+			d.Move = ""
+		}
 		save()
 	}
 	p.shown, p.shownAt = content, now
+}
+
+// takeAway removes a message with buttons. Telegram does not delete an old one, see deleteUntil; that one loses its buttons.
+func (p *Phone) takeAway(ctx context.Context, s *Sender, message int64) error {
+	stays, err := s.Telegram.removeOrKeep(ctx, s.ChatID, message)
+	if stays {
+		_, err = s.Telegram.edit(ctx, s.ChatID, message, s.Label+": the buttons are below.", nil)
+	}
+	return err
 }
 
 // ReadPhone reads what the installation allows. Without the key there are no buttons.

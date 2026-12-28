@@ -95,6 +95,7 @@ func botInUse() error {
 
 type telegramUpdate struct {
 	Message struct {
+		Date int64  `json:"date"`
 		Text string `json:"text"`
 		Chat struct {
 			ID   int64  `json:"id"`
@@ -152,8 +153,8 @@ func (a *App) findChat(srv model.Server, token, name string) (string, error) {
 		return "", err
 	}
 	start := base64.RawURLEncoding.EncodeToString(code)
-	fmt.Fprintf(a.output(), "Open this link on the phone or computer with your Telegram and press Start:\n\n  https://t.me/%s?start=%s\n\nWaiting for %d minutes...\n", name, start, int(monitorPairFor.Minutes()))
-	missed := 0
+	fmt.Fprintf(a.output(), "Open this link on the phone or computer with your Telegram and press Start:\n\n  https://t.me/%[1]s?start=%[2]s\n\nOr send this message to @%[1]s:\n\n  /start %[2]s\n\nWaiting for %d minutes...\n", name, start, int(monitorPairFor.Minutes()))
+	missed, asked, hinted := 0, time.Now(), false
 	for deadline := time.Now().Add(monitorPairFor); time.Now().Before(deadline); {
 		var updates []telegramUpdate
 		if err := a.telegram(srv, token, "getUpdates", 20, &updates); err != nil {
@@ -164,6 +165,10 @@ func (a *App) findChat(srv model.Server, token, name string) (string, error) {
 		for _, update := range updates {
 			if chat := update.Message.Chat; chat.Type == "private" && update.Message.Text == "/start "+start {
 				return strconv.FormatInt(chat.ID, 10), nil
+			} else if !hinted && chat.Type == "private" && update.Message.Text == "/start" && update.Message.Date >= asked.Unix() {
+				// Anybody can send this, so it connects nobody.
+				hinted = true
+				fmt.Fprintf(a.output(), "The bot got /start without the code, so it cannot know that it was you. Send it this message:\n\n  /start %s\n\n", start)
 			}
 		}
 		if len(updates) >= 100 {

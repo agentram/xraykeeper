@@ -97,6 +97,34 @@ func bots(t *testing.T, f *updateFixture, server int64) (shared, own *local.Moni
 	return all.Bot, one.Bot
 }
 
+// Anybody can send /start, so it connects nobody, and the person hears what is missing.
+func TestABareStartConnectsNobody(t *testing.T) {
+	f, _ := monitorFixture(t)
+	b := newFalseBot(t, f)
+	asked := 0
+	b.opened = func(code string) string {
+		message := func(date time.Time, text string, chat int) string {
+			return fmt.Sprintf(`{"message":{"date":%d,"text":%q,"chat":{"id":%d,"type":"private"}}}`, date.Unix(), text, chat)
+		}
+		answer := message(time.Now().Add(-time.Hour), "/start", 7)
+		if asked++; asked > 1 {
+			answer += "," + message(time.Now().Add(time.Second), "/start", 8)
+		} else if strings.Contains(b.out.String(), "without the code") {
+			t.Error("an old message counts")
+		}
+		if asked > 3 {
+			answer += "," + message(time.Now(), "/start "+code, 42)
+		}
+		return `{"ok":true,"result":[` + answer + `]}`
+	}
+	if out, err := f.run(t, "monitor", "on", "main"); err != nil || strings.Count(out, "without the code") != 1 {
+		t.Fatalf("%s, %v", out, err)
+	}
+	if shared, _ := bots(t, f, f.main.ID); shared == nil || shared.ChatID != "42" {
+		t.Fatalf("%+v", shared)
+	}
+}
+
 func TestMonitorOnConnectsTheBotOnce(t *testing.T) {
 	f, _ := monitorFixture(t)
 	b := newFalseBot(t, f)

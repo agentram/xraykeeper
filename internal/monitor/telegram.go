@@ -160,11 +160,20 @@ func (t Telegram) editMarked(ctx context.Context, chat string, message int64, te
 
 // remove deletes a message. One that is gone already, or too old for that, is no error.
 func (t Telegram) remove(ctx context.Context, chat string, message int64) error {
-	_, err := t.call(ctx, "deleteMessage", map[string]any{"chat_id": chat, "message_id": message}, nil)
-	if text := refusedText(err); strings.Contains(text, "message to delete not found") || strings.Contains(text, "message can't be deleted") {
-		return nil
-	}
+	_, err := t.removeOrKeep(ctx, chat, message)
 	return err
+}
+
+// removeOrKeep is remove that says when the message is too old and stays.
+func (t Telegram) removeOrKeep(ctx context.Context, chat string, message int64) (stays bool, err error) {
+	_, err = t.call(ctx, "deleteMessage", map[string]any{"chat_id": chat, "message_id": message}, nil)
+	switch text := refusedText(err); {
+	case strings.Contains(text, "message to delete not found"):
+		return false, nil
+	case strings.Contains(text, "message can't be deleted"):
+		return true, nil
+	}
+	return false, err
 }
 
 // refusedText is the text of a request that Telegram did not like, and empty for every other error.

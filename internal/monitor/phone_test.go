@@ -433,6 +433,7 @@ func TestARestartOfTheServerHappensOnce(t *testing.T) {
 	chat := newFalseChat(t)
 	s := newPhoneServer(t, chat, "main", 1)
 	chat.pass(20*time.Second, s)
+	first := chat.message("main").id
 	chat.press("main", "Restart server")
 	chat.pass(20*time.Second, s)
 	chat.press("main", "Yes, restart")
@@ -447,6 +448,10 @@ func TestARestartOfTheServerHappensOnce(t *testing.T) {
 	chat.pass(30*time.Second, s)
 	if text := chat.message("main").text; !strings.Contains(text, "was away for 45 s") || s.reboots() != 1 || len(chat.message("main").keys) != 2 {
 		t.Fatalf("%q, %q", text, s.system)
+	}
+	// The person waits for this, so it is a new message with a sound.
+	if m := chat.message("main"); m.id == first || len(chat.messages) != 1 || chat.silent != 1 {
+		t.Fatalf("%+v, %d without a sound", chat.messages, chat.silent)
 	}
 	// The disk of the service was full, so it forgot everything. Root did not.
 	if err := os.Remove(s.path("state.json")); err != nil {
@@ -660,6 +665,44 @@ func TestTheMessageWithTheState(t *testing.T) {
 	}
 }
 
+// The buttons stay at the end of the chat, where the person looks.
+func TestTheButtonsStayBelow(t *testing.T) {
+	chat := newFalseChat(t)
+	s := newPhoneServer(t, chat, "main", 1)
+	s.state.Messages = &Delivery{}
+	chat.pass(20*time.Second, s)
+	problem := func() {
+		s.sender.HTTP = chat.Client()
+		s.state.Outbox = []Note{{Text: "disk almost full"}}
+		s.sender.send(t.Context(), &s.state, chat.now)
+	}
+	problem()
+	first := chat.message("main").id
+	chat.pass(20*time.Second, s)
+	if last := chat.messages[len(chat.messages)-1]; len(chat.messages) != 2 || last.id == first || len(last.keys) != 2 {
+		t.Fatalf("%+v", chat.messages)
+	}
+	// A question does not run away below the finger.
+	chat.pressAs(42, 42, "private", chat.messages[1].id, chat.messages[1].button(t, "Restart VPN"))
+	chat.pass(5*time.Second, s)
+	problem()
+	asked := chat.messages[1]
+	if chat.pass(20*time.Second, s); chat.messages[1] != asked || len(asked.keys) != 1 {
+		t.Fatalf("%+v", chat.messages)
+	}
+	// Telegram does not delete a message of the day before yesterday, so that one loses its buttons.
+	chat.refuse["deleteMessage"] = `{"ok":false,"error_code":400,"description":"Bad Request: message can't be deleted"}`
+	chat.pass(questionFor, s)
+	if last := chat.messages[len(chat.messages)-1]; len(chat.messages) != 4 || len(asked.keys) != 0 || !strings.Contains(asked.text, "are below") || len(last.keys) != 2 {
+		t.Fatalf("%+v", chat.messages)
+	}
+	// Nothing new, nothing moves.
+	last := chat.last
+	if chat.pass(5*time.Minute, s); chat.last != last {
+		t.Fatalf("%+v", chat.messages)
+	}
+}
+
 func TestLinksFromThePhone(t *testing.T) {
 	chat := newFalseChat(t)
 	s := newPhoneServer(t, chat, "main", 1)
@@ -696,8 +739,9 @@ func TestLinksFromThePhone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(chat.messages) != 2 || !chat.messages[1].picture || !strings.Contains(chat.messages[1].text, "the link of person-9\n\n"+link+"\n") ||
-		!strings.Contains(chat.messages[1].text, "If this person has a subscription") || !strings.Contains(chat.messages[1].text, "is deleted at") {
+	// The buttons come again below the link, without a sound.
+	if len(chat.messages) != 2 || !chat.messages[0].picture || len(chat.messages[1].keys) != 2 || chat.silent != 2 || !strings.Contains(chat.messages[0].text, "the link of person-9\n\n"+link+"\n") ||
+		!strings.Contains(chat.messages[0].text, "If this person has a subscription") || !strings.Contains(chat.messages[0].text, "is deleted at") {
 		t.Fatalf("%+v", chat.messages)
 	}
 	if text := chat.message("main").text; !strings.Contains(text, "The link was sent.") || strings.Contains(text, "person") {

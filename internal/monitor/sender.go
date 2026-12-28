@@ -224,6 +224,9 @@ func (s *Sender) send(ctx context.Context, state *State, now time.Time) {
 		}
 		told()
 		*d = Delivery{LastSent: now.UTC()}
+		if state.Phone != nil && state.Phone.Move == "" {
+			state.Phone.Move = MoveQuiet
+		}
 	}
 	// Nothing waits, so a small request without the token shows whether a message would get out. It also tells the time.
 	if now.Sub(s.seen) < heartbeatEvery-Every/2 || now.Sub(s.asked) < heartbeatEvery-Every/2 {
