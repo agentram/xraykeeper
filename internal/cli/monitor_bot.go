@@ -50,7 +50,7 @@ const telegramCommand = `c=$(cat); printf '%s\n' "$c" | curl -q -K - || printf '
 
 // askTelegramFrom sends the configuration of curl to a server. Tests replace it.
 var askTelegramFrom = func(a *App, srv model.Server, config string) (string, error) {
-	runner := a.newRunner("monitor.telegram")
+	runner := a.reading("monitor.telegram")
 	runner.HideOutput = true // messages of people to the bot
 	res, err := runner.ExecInput(a.ctx, sshFromServer(srv), withRemoteTimeout(75, telegramCommand), strings.NewReader(config))
 	return res.Stdout, err
@@ -103,8 +103,9 @@ type telegramUpdate struct {
 	} `json:"message"`
 }
 
-// checkBot returns the name of a bot that nobody else uses. The server is the first that reaches Telegram.
-func (a *App) checkBot(servers []model.Server, token string) (string, model.Server, error) {
+// checkBot returns the name of a bot that nobody else uses. The server is the first that reaches Telegram. The bot of
+// the old monitoring is in use until that is gone, so nobody asks for its messages here.
+func (a *App) checkBot(servers []model.Server, token string, old bool) (string, model.Server, error) {
 	var me struct {
 		Username string `json:"username"`
 	}
@@ -129,6 +130,9 @@ func (a *App) checkBot(servers []model.Server, token string) (string, model.Serv
 	}
 	if hook.URL != "" {
 		return "", srv, botInUse()
+	}
+	if old {
+		return me.Username, srv, nil
 	}
 	// Two programs that wait for messages of one bot interrupt each other. Three short waits are a guess: another
 	// program asks again within seconds.
@@ -163,7 +167,7 @@ func (a *App) findChat(srv model.Server, token, name string) (string, error) {
 			}
 		}
 		if len(updates) >= 100 {
-			return "", &detailedError{code: codeMonitorNoChat, detail: errors.New("the bot has too many unread messages to find yours; make a new bot with @BotFather, or name the chat with --chat-id")}
+			return "", &detailedError{code: codeMonitorNoChat, detail: errors.New("the bot has too many unread messages to find yours; make a new bot with @BotFather, or name the chat with --token-file <file> --chat-id <number>")}
 		}
 		if len(updates) > 0 { // Telegram answers at once while there are unread messages
 			a.sleep(2 * time.Second)
@@ -187,8 +191,9 @@ func (o *botOptions) check() error {
 	return nil
 }
 
-// connectBot asks for the token and finds the chat. It returns nil when the operator wants no messages.
-func (a *App) connectBot(servers []model.Server, options botOptions, question string) (*local.MonitorBot, error) {
+// connectBot asks for the token and finds the chat. It returns nil when the operator wants no messages. oldChats are the
+// chats of old bots by the hash of their token; an empty one is not known here.
+func (a *App) connectBot(servers []model.Server, options botOptions, oldChats map[string]string, question string) (*local.MonitorBot, error) {
 	for attempt := 1; ; attempt++ {
 		var raw string
 		if options.tokenFile != "" {
@@ -214,12 +219,13 @@ func (a *App) connectBot(servers []model.Server, options botOptions, question st
 			return nil, err
 		}
 		name, srv := "", model.Server{}
+		oldChat, old := oldChats[deploy.TokenHash(token)]
 		err := monitor.CheckToken(token)
 		if err != nil {
 			err = &detailedError{code: codeMonitorTokenInvalid, detail: err}
 		} else {
 			fmt.Fprintln(a.output(), "Checking the bot...")
-			name, srv, err = a.checkBot(servers, token)
+			name, srv, err = a.checkBot(servers, token, old)
 		}
 		if err != nil {
 			if errtext.Code(err) == codeMonitorTokenInvalid && options.tokenFile == "" && attempt < 3 {
@@ -228,7 +234,10 @@ func (a *App) connectBot(servers []model.Server, options botOptions, question st
 			}
 			return nil, err
 		}
-		bot := &local.MonitorBot{Token: token, ChatID: options.chat, Name: name}
+		bot := &local.MonitorBot{Token: token, ChatID: firstNonEmpty(options.chat, oldChat), Name: name}
+		if bot.ChatID == "" && old {
+			return nil, &detailedError{code: codeMonitorBotInUse, detail: errors.New("the old monitoring uses this bot until it is gone, so a link cannot find your chat; run the command again with --token-file <file> --chat-id <number>, or make another bot with @BotFather")}
+		}
 		if bot.ChatID == "" {
 			if bot.ChatID, err = a.findChat(srv, token, name); err != nil {
 				return nil, err
@@ -314,28 +323,45 @@ func (a *App) saveSharedBot(bot *local.MonitorBot) error {
 
 // testMonitor sends a message from the server itself, so it also proves the way from there.
 func (a *App) testMonitor(srv model.Server) error {
+	code, reason := a.sendTest(srv)
+	next := "run `xraykeeper monitor test " + srv.Name + "` again later"
+	switch {
+	case code == "":
+		fmt.Fprintf(a.output(), "%s: the test message was sent\n", srv.Name)
+		return nil
+	case reason == noTestAnswer:
+		next = "run `xraykeeper monitor status " + srv.Name + "`"
+	case code == codeMonitorTokenInvalid:
+		next = "change it with `xraykeeper monitor token`"
+	case reason == monitor.SendReasonText(monitor.SendBadChat):
+		next = "connect the chat again with `xraykeeper monitor token`"
+	}
+	return &detailedError{code: code, detail: fmt.Errorf("no message from %s: %s; %s", srv.Name, reason, next)}
+}
+
+const noTestAnswer = "its monitoring could not send a test message"
+
+// sendTest returns no code when Telegram took the message, and otherwise the code and the reason.
+func (a *App) sendTest(srv model.Server) (code, reason string) {
 	res, err := a.execRemote(a.newRunner("monitor.test"), sshFromServer(srv), 50*time.Second, withRemoteTimeout(40, deploy.TestMonitorCommand))
 	var result monitor.TestResult
 	if err == nil {
 		err = json.Unmarshal([]byte(strings.TrimSpace(res.Stdout)), &result)
 	}
-	if err != nil {
-		return &detailedError{code: codeMonitorTestFailed, detail: fmt.Errorf("the monitoring of %s could not send a test message; run `xraykeeper monitor status %s`", srv.Name, srv.Name)}
+	switch {
+	case err != nil:
+		return codeMonitorTestFailed, noTestAnswer
+	case result.Sent:
+		return "", ""
 	}
-	if result.Sent {
-		fmt.Fprintf(a.output(), "%s: the test message was sent\n", srv.Name)
-		return nil
-	}
-	code, next := codeMonitorTestFailed, "run `xraykeeper monitor test "+srv.Name+"` again later"
+	code = codeMonitorTestFailed
 	switch result.Reason {
 	case monitor.SendNoWay:
 		code = codeMonitorNoTelegram
 	case monitor.SendBadToken:
-		code, next = codeMonitorTokenInvalid, "change it with `xraykeeper monitor token`"
-	case monitor.SendBadChat:
-		next = "connect the chat again with `xraykeeper monitor token`"
+		code = codeMonitorTokenInvalid
 	}
-	return &detailedError{code: code, detail: fmt.Errorf("no message from %s: %s; %s", srv.Name, monitor.SendReasonText(result.Reason), next)}
+	return code, monitor.SendReasonText(result.Reason)
 }
 
 // needMonitor refuses a server without monitoring, and with bot also one without a bot.
@@ -479,7 +505,7 @@ is only for these servers, and --shared takes them back to the bot for all. Mess
 				if options.tokenFile == "" && !canAsk() {
 					return usagef("add --token-file: nobody can type the token here, because this is not a terminal")
 				}
-				if bot, err = a.connectBot(servers, options, "Token of the bot from @BotFather (not shown): "); err != nil {
+				if bot, err = a.connectBot(servers, options, nil, "Token of the bot from @BotFather (not shown): "); err != nil {
 					return err
 				}
 				if bot == nil {

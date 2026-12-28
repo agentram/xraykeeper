@@ -92,6 +92,7 @@ func (a *App) newServerMonitorUpCmd() *cobra.Command {
 			if err := a.refuseBesideMonitor(*srv); err != nil {
 				return err
 			}
+			a.note(oldMonitoringEnds)
 			runner := a.newRunner("server.monitor.up")
 			if err := deploy.MonitoringUpRemote(a.ctx, runner, sshFromServer(*srv)); err != nil {
 				return err
@@ -193,6 +194,7 @@ func (a *App) newServerMonitorTelegramSetupCmd() *cobra.Command {
 			if err := a.refuseBesideMonitor(*srv); err != nil {
 				return err
 			}
+			a.note(oldMonitoringEnds)
 			// The server can have IDs that this workspace did not save yet. In a preview the deploy
 			// below says why they cannot be read.
 			if err := a.keepServerSettings(*srv); err != nil && !a.dryRun {

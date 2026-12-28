@@ -7,6 +7,8 @@ There are two kinds, and a server has one of them:
 - [`xraykeeper monitor`](#problems-found-by-the-server): a small service that finds problems by itself. A new server
   gets it from `setup`.
 - [Prometheus and Grafana](#stack) with a Telegram bot: graphs and alerts, for a server with 2 GB of memory or more.
+  Its commands `server monitor up` and `server monitor telegram-setup` and the menu of its bot end with version 3.0.0.
+  [How the first kind takes its place](#replace-prometheus-and-grafana).
 
 For graphs without that load on the server, run [Grafana at home](grafana.md) on your own computer.
 
@@ -29,7 +31,7 @@ For graphs without that load on the server, run [Grafana at home](grafana.md) on
   within 2 days: numbers, no names.
 - Both work with a full disk.
 - A deploy and an update renew the monitoring where it is on. `server cleanup` removes it.
-- It needs systemd, and it does not run beside Prometheus and Grafana: `server monitor down <server>` comes first.
+- It needs systemd, and it does not run beside Prometheus and Grafana: it [takes their place](#replace-prometheus-and-grafana).
 
 A problem has to last before it counts, and it ends after two good rounds. The timer and the service each
 work once a minute, so `monitor status` shows a problem up to two minutes later. One cause gives one problem: when the
@@ -192,6 +194,41 @@ without an answer.
 
 The part that repairs runs as root, because it needs Docker. It starts only when there is something to repair, has no
 network, cannot see `/opt/xraykeeper`, and takes orders only from the timer, not from the service.
+
+### Replace Prometheus and Grafana
+
+An update changes nothing here. When you want the lighter monitoring:
+
+```bash
+./xraykeeper monitor on <server> --dry-run    # only show the plan
+./xraykeeper monitor on <server>              # or --all; show the plan, ask, then do it
+```
+
+The plan says what goes, what stays and which bot writes to you. After your yes:
+
+1. The new monitoring is installed and sends a test message with the bot and the chat that you use now.
+2. Only then the old containers go, and their images when nothing else needs them. The VPN is not restarted.
+
+When the test message does not arrive at Telegram, or you press Ctrl-C before that, the new monitoring is removed again
+and the old one goes on. When something stops later, for example the connection, run the command again with `--replace`:
+it goes on from there. `monitor status` and `doctor` say so while something of the old monitoring is left, and a deploy
+does not start it again.
+
+- The bot writes to one chat, the first one of the old setting. Its old menu is gone;
+  [buttons](#buttons-in-the-chat) are the new one. With `--remote` they come when no server has an old bot with the
+  same token any more.
+- When this computer does not know the token of the old bot, you are asked for it.
+- `--replace` answers the question for scripts. Then the token comes from `--token-file <file> --chat-id <number>`.
+- The history of Prometheus and Grafana stays on the disk. `--delete-data` deletes it, now or later. It asks first,
+  because nothing brings the history back.
+- For graphs run [Grafana at home](grafana.md).
+
+The way back works until 3.0.0. Settings, token and history are still there, and the images are downloaded again:
+
+```bash
+./xraykeeper monitor off <server>
+./xraykeeper server monitor up <server>
+```
 
 ### Remove it by hand
 
@@ -589,6 +626,8 @@ Slash command fallback:
 ```bash
 ./xraykeeper server monitor down <server>
 ```
+
+To get a lighter monitoring instead, see [Replace Prometheus and Grafana](#replace-prometheus-and-grafana).
 
 ## Access Grafana safely
 

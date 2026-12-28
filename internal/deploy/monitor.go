@@ -425,7 +425,9 @@ if [ -e ` + monitor.KeyFile + ` ]; then echo BUTTONS=1; fi
 if [ -e ` + monitor.ServerFile + ` ]; then echo LINKS=1; fi
 if [ -d ` + RemoteDir + ` ]; then echo DEPLOYED=1; fi
 echo "INSTALLED=$(cat ` + monitorMark + ` 2>/dev/null)"
-echo "OLD=$(docker ps -a --format "{{.Names}}" 2>/dev/null | grep -Ex "` + monitorServices + `" | tr "\n" " ")"
+if names=$(docker ps -a ` + ownContainers + ` --format "{{.Names}}" 2>/dev/null); then
+  echo "OLD=$(printf "%s\n" "$names" | grep -Ex "` + monitorServices + `" | tr "\n" " ")"
+elif [ -e ` + RemoteDir + `/docker-compose.yml ]; then echo NODOCKER=1; fi
 echo "NOW=$(date +%s)"
 read_state() { timeout 5 runuser -u ` + monitorUser + ` -- head -c 1000000 "$1" 2>/dev/null; }
 echo "STATE=$({ read_state ` + monitor.StateCopy + ` || read_state ` + monitor.StateFile + `; } | base64 -w 0)"
@@ -475,6 +477,7 @@ type MonitorLook struct {
 	Mark     string
 	// OldStack are the containers of `server monitor up`.
 	OldStack []string
+	NoDocker bool           // Docker does not answer, so OldStack is not known
 	State    *monitor.State // nil when the service has not written one
 	Now      time.Time      // by the clock of the server
 }
@@ -498,7 +501,7 @@ func ParseMonitorLook(output string) (MonitorLook, error) {
 		Repairs: values["REPAIR"] == "active",
 		Remote:  values["ORDERS"] == "active", Links: values["LINKS"] == "1", Buttons: values["BUTTONS"] == "1",
 		Runs:     values["SERVICE"] == "active" && values["TIMER"] == "active",
-		OldStack: strings.Fields(values["OLD"]), Now: time.Unix(seconds, 0).UTC()}
+		OldStack: strings.Fields(values["OLD"]), NoDocker: values["NODOCKER"] == "1", Now: time.Unix(seconds, 0).UTC()}
 	var state monitor.State
 	// The service writes the file, so nothing of a damaged one is repeated here.
 	if text, err := base64.StdEncoding.DecodeString(values["STATE"]); err == nil && json.Unmarshal(text, &state) == nil {

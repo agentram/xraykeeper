@@ -30,6 +30,7 @@ const (
 	monitorCheckName = "Problems found by the monitoring"
 
 	codeMonitorOldStack    = "MONITOR_OLD_STACK"
+	codeMonitorNoDocker    = "MONITOR_NO_DOCKER"
 	codeMonitorNoSystemd   = "MONITOR_NO_SYSTEMD"
 	codeMonitorNotDeployed = "MONITOR_NOT_DEPLOYED"
 	codeMonitorOn          = "MONITOR_ON"
@@ -60,6 +61,7 @@ func (a *App) monitorOnCmd() *cobra.Command {
 	var set []string
 	var heartbeat string
 	var bot botOptions
+	var replace replaceOptions
 	cmd := &cobra.Command{
 		Use:   "on <server> [server...]",
 		Short: "Install the monitoring on servers, or change its limits",
@@ -73,6 +75,9 @@ most. It never restarts itself. --no-repair turns that off, --repair turns it on
 
 --remote puts buttons into your chat with the bot that restart the VPN or the server. With --links they also send
 the link of a person, so names and links pass through Telegram. Both are off by default.
+
+On a server with Prometheus and Grafana it shows a plan and asks before it takes their place: they go only after
+the new monitoring has sent a message. --dry-run shows the plan and changes nothing.
 
 Running it again repairs the monitoring and keeps its settings. --set changes a limit, for example --set disk=20
 or --set xray-for=5m; --set disk=default takes the change back. The limits are:
@@ -107,7 +112,7 @@ or --set xray-for=5m; --set disk=default takes the change back. The limits are:
 				return err
 			}
 			plain := len(set) == 0 && !repair && !noRepair && !beat
-			return a.monitorOnServers(servers, bot, plain, buttons, func(settings *local.MonitorSettings) {
+			return a.monitorOnServers(servers, bot, plain, buttons, replace, func(settings *local.MonitorSettings) {
 				changeLimits(settings, changes)
 				buttons.change(settings)
 				if repair || noRepair {
@@ -126,6 +131,7 @@ or --set xray-for=5m; --set disk=default takes the change back. The limits are:
 	cmd.Flags().StringVar(&heartbeat, "heartbeat", "", "Address (https) that gets a sign of life every 5 minutes while Xray answers; none turns it off")
 	bot.register(cmd)
 	buttons.register(cmd)
+	replace.register(cmd)
 	cmd.Flags().StringArrayVar(&set, "set", nil, "Change a limit: <limit>=<value>; can be repeated")
 	onlyInTerminal(cmd)
 	return cmd
@@ -344,16 +350,33 @@ func changeLimits(settings *local.MonitorSettings, changes map[string]string) {
 
 // monitorOnServers asks for the bot when there is none, and installs the monitoring. Without a way to Telegram the
 // servers still look and repair, and the command fails.
-func (a *App) monitorOnServers(servers []model.Server, options botOptions, plain bool, buttons buttonOptions, change func(*local.MonitorSettings)) error {
+func (a *App) monitorOnServers(servers []model.Server, options botOptions, plain bool, buttons buttonOptions, replace replaceOptions, change func(*local.MonitorSettings)) error {
 	shared, err := a.store.MonitorSettings(a.ctx, local.AllServers)
 	if err != nil {
 		return err
 	}
 	if options.tokenFile != "" && shared.Bot != nil {
-		return usagef("there is a bot already; `xraykeeper monitor token --all` changes it, and `xraykeeper monitor token <server>` gives one server its own")
+		token, err := readTokenFile(options.tokenFile)
+		if err != nil || strings.TrimSpace(token) != shared.Bot.Token || options.chat != "" && options.chat != shared.Bot.ChatID {
+			return usagef("there is a bot already; `xraykeeper monitor token --all` changes it, and `xraykeeper monitor token <server>` gives one server its own")
+		}
+		options = botOptions{} // the same command again, after a step that failed
 	}
 	if options.tokenFile == "" && options.chat != "" {
 		return usagef("--chat-id needs --token-file")
+	}
+	plan, err := a.planReplace(servers, shared.Bot, replace, options)
+	if err != nil || plan.stop {
+		return err
+	}
+	if shared.Bot == nil {
+		defer a.forgetBotOf(plan)
+	}
+	if plan.bot != nil && !a.dryRun {
+		if err := a.saveSharedBot(plan.bot); err != nil {
+			return err
+		}
+		shared.Bot = plan.bot
 	}
 	wanted, first := options.tokenFile != "", map[int64]bool{}
 	for _, srv := range servers {
@@ -369,12 +392,16 @@ func (a *App) monitorOnServers(servers []model.Server, options botOptions, plain
 		// A server that cannot have the monitoring must not cost the operator the questions first.
 		var able []model.Server
 		for _, srv := range servers {
-			if look, err := a.lookAtMonitor(srv); err == nil && monitorRefuses(srv, look) == nil {
+			if r := plan.servers[srv.ID]; r.replaces() {
+				if r.err == nil {
+					able = append(able, srv)
+				}
+			} else if look, err := a.lookAtMonitor(srv); err == nil && monitorRefuses(srv, look) == nil {
 				able = append(able, srv)
 			}
 		}
 		if len(able) > 0 {
-			bot, err := a.connectBot(able, options, "A Telegram bot can write to you when something breaks and when it is over. Make one with @BotFather.\nToken of the bot (not shown; Enter: no messages): ")
+			bot, err := a.connectBot(able, options, plan.oldChats, "A Telegram bot can write to you when something breaks and when it is over. Make one with @BotFather.\nToken of the bot (not shown; Enter: no messages): ")
 			switch {
 			case errtext.Code(err) == codeMonitorNoTelegram, errtext.Code(err) == codeMonitorNoChat:
 				noMessages = err
@@ -402,9 +429,13 @@ func (a *App) monitorOnServers(servers []model.Server, options botOptions, plain
 		given := change
 		change = func(settings *local.MonitorSettings) { given(settings); settings.Remote = true }
 	}
-	err = a.eachServer(servers, func(srv model.Server) error {
-		if err := a.monitorOn(srv, change); err != nil || a.dryRun || !first[srv.ID] && !connected {
+	turnOn := func(srv model.Server, change func(*local.MonitorSettings)) error {
+		if err := a.monitorOn(srv, change); err != nil || a.dryRun {
 			return err
+		}
+		plan.worked = true
+		if !first[srv.ID] && !connected {
+			return nil
 		}
 		if a.needMonitor(srv, true) != nil {
 			return nil // no bot
@@ -413,6 +444,34 @@ func (a *App) monitorOnServers(servers []model.Server, options botOptions, plain
 			return partialError{err}
 		}
 		return nil
+	}
+	defer a.untilSignal(plan)()
+	// First, because an old bot takes the presses away from the buttons of every server with the same bot.
+	replaced := map[int64]error{}
+	for _, srv := range servers {
+		if plan.servers[srv.ID].replaces() {
+			replaced[srv.ID] = a.replaceMonitoring(srv, plan, change)
+		}
+	}
+	err = a.eachServer(servers, func(srv model.Server) error {
+		r := plan.servers[srv.ID]
+		if err := replaced[srv.ID]; err != nil || r.replaces() && a.dryRun {
+			return err
+		}
+		change, wait := a.buttonsWait(srv, plan, change)
+		if r.replaces() {
+			if wait != nil {
+				return wait
+			}
+			return a.buttonsAfterReplace(srv, r, change)
+		}
+		if err := turnOn(srv, change); err != nil {
+			return err
+		}
+		if err := a.removeOldLeftovers(srv, r); err != nil {
+			return err
+		}
+		return wait
 	})
 	if err == nil && noMessages != nil {
 		return partialError{&detailedError{code: errtext.Code(noMessages), detail: fmt.Errorf("the monitoring is on, but without messages: %w; try `xraykeeper monitor token --all` later", noMessages)}}
@@ -480,8 +539,10 @@ func monitorRefuses(srv model.Server, look deploy.MonitorLook) error {
 		return &detailedError{code: codeMonitorNoSystemd, detail: fmt.Errorf("%s does not use systemd, which the monitoring needs", srv.Name)}
 	case !look.Deployed:
 		return &detailedError{code: codeMonitorNotDeployed, detail: fmt.Errorf("XrayKeeper is not installed on %s; run `xraykeeper server init %s` first", srv.Name, srv.Name)}
+	case look.NoDocker && !look.Installed():
+		return &detailedError{code: codeMonitorNoDocker, detail: fmt.Errorf("the Docker of %s does not answer, so nobody knows whether the monitoring with Prometheus is there, and nothing was changed; look with `xraykeeper doctor %s` first", srv.Name, srv.Name)}
 	case len(look.OldStack) > 0:
-		return &detailedError{code: codeMonitorOldStack, detail: fmt.Errorf("%s still has the monitoring with Prometheus and Grafana, and both together are too much for a small server; run `xraykeeper server monitor down %s` first", srv.Name, srv.Name)}
+		return &detailedError{code: codeMonitorOldStack, detail: fmt.Errorf("%s still has the monitoring with Prometheus and Grafana, and both together are too much for a small server; `xraykeeper monitor on %s` in a terminal shows a plan and replaces it, and --replace does it without a question", srv.Name, srv.Name)}
 	}
 	return nil
 }
@@ -493,13 +554,8 @@ func (a *App) monitorOn(srv model.Server, change func(*local.MonitorSettings)) e
 	}
 	settings.On = true
 	change(&settings)
-	if _, err := monitor.NewLimits(settings.Limits); err != nil {
-		return usageError{err}
-	}
-	if settings.Remote {
-		if err := a.needButtonChat(srv, settings); err != nil {
-			return err
-		}
+	if err := checkMonitorSettings(a, srv, settings); err != nil {
+		return err
 	}
 	if a.dryRun {
 		fmt.Fprintf(a.output(), "%s: would install or renew the monitoring. Nothing was changed.\n", srv.Name)
@@ -531,6 +587,16 @@ func (a *App) monitorOn(srv model.Server, change func(*local.MonitorSettings)) e
 	fmt.Fprintf(a.output(), "%s: the monitoring is on. See the problems with `xraykeeper monitor status %s`.\n", srv.Name, srv.Name)
 	if settings.Remote && !look.Remote {
 		fmt.Fprintf(a.output(), "%s: the message with the buttons comes into the chat within a minute.\n", srv.Name)
+	}
+	return nil
+}
+
+func checkMonitorSettings(a *App, srv model.Server, settings local.MonitorSettings) error {
+	if _, err := monitor.NewLimits(settings.Limits); err != nil {
+		return usageError{err}
+	}
+	if settings.Remote {
+		return a.needButtonChat(srv, settings)
 	}
 	return nil
 }
@@ -572,7 +638,7 @@ func (a *App) warnLinkInChat(srv model.Server, linkInChat bool) {
 
 // lookAtMonitor asks the server what it has. It changes nothing.
 func (a *App) lookAtMonitor(srv model.Server) (deploy.MonitorLook, error) {
-	res, err := a.execRemote(a.newRunner("monitor.look"), sshFromServer(srv), 25*time.Second, withRemoteTimeout(15, deploy.LookAtMonitorCommand()))
+	res, err := a.execRemote(a.reading("monitor.look"), sshFromServer(srv), 25*time.Second, withRemoteTimeout(15, deploy.LookAtMonitorCommand()))
 	if err != nil {
 		return deploy.MonitorLook{}, err
 	}
@@ -582,15 +648,19 @@ func (a *App) lookAtMonitor(srv model.Server) (deploy.MonitorLook, error) {
 // installMonitor copies the program and its configuration, unless the server has exactly these already. record
 // notes the change on the server first; nil when a deploy did.
 func (a *App) installMonitor(srv model.Server, settings local.MonitorSettings, look deploy.MonitorLook, record func(model.Server) error) error {
+	bot, err := a.monitorBot(settings)
+	if err != nil {
+		return err
+	}
+	return a.installMonitorWith(srv, settings, bot, look, record)
+}
+
+func (a *App) installMonitorWith(srv model.Server, settings local.MonitorSettings, bot *local.MonitorBot, look deploy.MonitorLook, record func(model.Server) error) error {
 	program, err := a.ensureMonitorBinary(srv)
 	if err != nil {
 		return err
 	}
 	config, token := monitor.Config{Label: monitorLabel(srv), Set: settings.Limits, NoRepair: settings.NoRepair, Heartbeat: settings.Heartbeat, Remote: settings.Remote, Links: settings.Links}, ""
-	bot, err := a.monitorBot(settings)
-	if err != nil {
-		return err
-	}
 	if bot != nil {
 		config.ChatID, token = bot.ChatID, bot.Token
 	} else if look.State != nil && look.State.Messages != nil {
@@ -727,6 +797,10 @@ func (a *App) renewMonitor(srv model.Server) {
 		return
 	}
 	look, err := a.lookAtMonitor(srv)
+	if err == nil && look.Mark == "" && len(look.OldStack) > 0 {
+		a.warn(srv.Name, "warning: %[1]s has the monitoring with Prometheus and Grafana again, so the small one was not put beside it; `xraykeeper monitor on %[1]s` takes its place", srv.Name)
+		return
+	}
 	if err == nil {
 		// What another computer turned off stays off. Without any monitoring there, for example on a new
 		// installation, all of it comes back.
@@ -765,11 +839,21 @@ func (a *App) takeMonitorSwitches(srv model.Server) error {
 	return a.store.SaveMonitorSettings(a.ctx, srv.ID, settings)
 }
 
-// refuseBesideMonitor keeps the monitoring with Prometheus away from a server with the small service.
+// refuseBesideMonitor keeps the monitoring with Prometheus away from a server with the small service, which another
+// computer could have turned on.
 func (a *App) refuseBesideMonitor(srv model.Server) error {
 	settings, err := a.store.MonitorSettings(a.ctx, srv.ID)
-	if err != nil || !settings.On {
+	if err != nil {
 		return err
+	}
+	if !settings.On {
+		look, err := a.lookAtMonitor(srv)
+		if err != nil && !a.dryRun {
+			return fmt.Errorf("nothing was changed, because %s did not say whether it has the small monitoring: %w", srv.Name, err)
+		}
+		if !look.Installed() {
+			return nil
+		}
 	}
 	return &detailedError{code: codeMonitorOn, detail: fmt.Errorf("%s has the small monitoring already, and both together are too much for a small server; run `xraykeeper monitor off %s` first", srv.Name, srv.Name)}
 }
@@ -919,6 +1003,9 @@ func (row monitorStatus) text() string {
 	var b strings.Builder
 	switch row.State {
 	case "off":
+		if row.OldStack {
+			return fmt.Sprintf("%s: Prometheus and Grafana watch this server; `xraykeeper monitor on %s` puts the small monitoring in their place\n", row.Server, row.Server)
+		}
 		return fmt.Sprintf("%s: the monitoring is off; turn it on with `xraykeeper monitor on %s`\n", row.Server, row.Server)
 	case "unknown":
 		return fmt.Sprintf("%s: not known: %s\n", row.Server, row.Error)
@@ -973,6 +1060,9 @@ func (row monitorStatus) text() string {
 	if s := row.Signs; s != nil && s.FailingSince != nil {
 		fmt.Fprintf(&b, "  The signs of life do not arrive since %s.\n", s.FailingSince.Format(minute))
 	}
+	if row.OldStack {
+		fmt.Fprintf(&b, "  Prometheus and Grafana are still there; `xraykeeper monitor on %s --replace` removes them.\n", row.Server)
+	}
 	if text := row.People.String(); text != "" {
 		fmt.Fprintf(&b, "  %s\n    Next: xraykeeper user list --server %s\n", text, row.Server)
 	}
@@ -998,10 +1088,14 @@ func (a *App) checkMonitor(runner *ssh.Runner, cfg ssh.Config, srv model.Server)
 	}
 	row := monitorStatus{}
 	row.fill(srv.Name, look, settings.On)
+	var checks []doctor.Check
+	if row.OldStack {
+		checks = append(checks, a.checkOldMonitoring(srv, look.Installed()))
+	}
 	check := doctor.Check{Name: monitorCheckName, Status: doctor.StatusPass, Message: "none"}
 	switch {
 	case row.State == "off":
-		return nil
+		return checks
 	case row.State == "silent":
 		check.Status, check.Message = doctor.StatusWarn, "the monitoring does not work"
 		check.Hint = fmt.Sprintf("Run `xraykeeper monitor on %s`. It repairs the monitoring and keeps its limits.", srv.Name)
@@ -1022,5 +1116,5 @@ func (a *App) checkMonitor(runner *ssh.Runner, cfg ssh.Config, srv model.Server)
 			check.Details = append(check.Details, text)
 		}
 	}
-	return []doctor.Check{check}
+	return append(checks, check)
 }

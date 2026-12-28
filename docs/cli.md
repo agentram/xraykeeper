@@ -678,6 +678,8 @@ The service that finds problems by itself ([guide](monitoring.md#problems-found-
 ./xraykeeper monitor on <server> --heartbeat https://<address>    # signs of life; none turns them off
 ./xraykeeper monitor on --all --token-file <file> --chat-id <number>    # without questions
 ./xraykeeper monitor on --all --remote --links   # buttons in the chat: restart, links; --no-remote, --no-links: off
+./xraykeeper monitor on <server> --dry-run       # with Prometheus and Grafana there: the plan to take their place
+./xraykeeper monitor on <server> --replace       # do it without a question; --delete-data: delete the history too, asks first
 ./xraykeeper monitor status
 ./xraykeeper monitor test <server>
 ./xraykeeper monitor mute <server> --for 2h      # or 3d; --end ends it
@@ -685,7 +687,10 @@ The service that finds problems by itself ([guide](monitoring.md#problems-found-
 ./xraykeeper monitor off <server>
 ```
 
-Start/stop the monitoring stack with Prometheus and Grafana:
+[Replace Prometheus and Grafana](monitoring.md#replace-prometheus-and-grafana) describes the plan and the way back.
+
+Start/stop the monitoring stack with Prometheus and Grafana. `up`, `telegram-setup` and the menu of the bot end with
+version 3.0.0:
 
 ```bash
 ./xraykeeper server monitor up <server>

@@ -31,6 +31,14 @@ Monitoring without Prometheus:
 - `monitor on --remote --links` adds the link and QR code of a person: the subscription when the server delivers one. The
   names and links pass through Telegram, and the message is deleted after 10 minutes (#217).
 - A server has either this monitoring or the one with Prometheus and Grafana, not both (#208).
+- `monitor on` takes the place of Prometheus and Grafana on a present server. It shows a plan and asks once, uses the
+  saved bot and chat again, and removes the old containers and images only after its test message was sent. The VPN is
+  not restarted. `--dry-run` shows the plan, `--replace` answers for scripts, and `--delete-data` also deletes the
+  history after a question of its own. An update alone changes nothing; `doctor` says that a lighter monitoring exists
+  (#212).
+- Graphs without load on the server: `examples/grafana-home` runs Prometheus and Grafana on your own computer (#212).
+- **Notice:** `server monitor up`, `server monitor telegram-setup` and the menu of the old Telegram bot end with
+  version 3.0.0. Until then they work, and `monitor off` with `server monitor up` is the way back (#212).
 
 Subscriptions from one server:
 
