@@ -64,6 +64,20 @@ func newFalseTelegram(t *testing.T) *falseTelegram {
 	return f
 }
 
+// Client asks without a connection, so an answer that the service does not wait for is over too when it goes on.
+func (f *falseTelegram) Client() *http.Client { return &http.Client{Transport: f} }
+
+func (f *falseTelegram) RoundTrip(r *http.Request) (_ *http.Response, err error) {
+	defer func() {
+		if recover() != nil {
+			err = io.ErrUnexpectedEOF
+		}
+	}()
+	w := httptest.NewRecorder()
+	f.Config.Handler.ServeHTTP(w, r)
+	return w.Result(), nil
+}
+
 // watched is the service of a server that a test breaks and repairs.
 type watched struct {
 	t        *testing.T

@@ -1205,7 +1205,7 @@ func TestTheServiceAsksForPresses(t *testing.T) {
 		}
 		_, _ = io.WriteString(w, `{"ok":true,"result":[]}`)
 	})
-	s.w.Sender.Telegram.Base, s.w.Now, s.w.Logger = chat.URL, time.Now, slog.New(slog.DiscardHandler)
+	s.w.Sender.Telegram.Base, s.w.Sender.Telegram.HTTP, s.w.Now, s.w.Logger = chat.URL, chat.Client(), time.Now, slog.New(slog.DiscardHandler)
 	s.w.Lookup = func(context.Context, string) error { return nil }
 	s.w.Phone = &Phone{On: true, Boot: func() string { return "" }, Now: time.Now}
 	ctx, stop := context.WithCancel(t.Context())
