@@ -63,10 +63,17 @@ if out=$(as_root sh -c '
   show /etc/sysctl.conf
   systemd-analyze --no-pager cat-config sysctl.d && show /etc/ufw/sysctl.conf'); then
   echo SYSCTL_READ=1
-  printf '%s\n' "$out" | assigned SYSCTL "` + sizeKey + ` ` + timeKey + ` ` + panicKey + `"
+  printf '%s\n' "$out" | assigned SYSCTL "` + sizeKey + ` ` + timeKey + ` ` + panicKey + ` ` + swapKey + `"
 fi
 echo "CONNTRACK_silent=$(cat /proc/sys/net/netfilter/nf_conntrack_tcp_timeout_established 2>/dev/null)"
 echo "KERNEL_PANIC=$(cat /proc/sys/kernel/panic 2>/dev/null)"
+echo "SWAPPINESS=$(cat /proc/sys/vm/swappiness 2>/dev/null)"
+if as_root test -w /proc/sys/vm/swappiness; then echo WRITABLE=` + SettingSwappiness + `; fi
+if [ -d /etc/update-motd.d ]; then
+  mark=$(sed -n 's/^# Greeting of XrayKeeper, version //p' ` + greetingFile + ` 2>/dev/null)
+  echo "GREETING=${mark:-none}"
+fi
+if grep -qs '^ENABLED=1' ` + newsFile + `; then echo MOTD_NEWS=1; fi
 if as_root test -w /proc/sys/net/netfilter/nf_conntrack_max; then echo WRITABLE=` + SettingConntrack + `; fi
 if as_root test -w /proc/sys/kernel/panic; then echo WRITABLE=` + SettingPanic + `; fi
 # A module without this file is a part of the kernel.
@@ -106,7 +113,7 @@ if has docker; then
 fi
 
 if has timedatectl; then
-  as_root timedatectl show -p NTP -p CanNTP -p NTPSynchronized | sed 's/^/TIME=/'
+  as_root timedatectl show -p NTP -p CanNTP -p NTPSynchronized -p Timezone | sed 's/^/TIME=/'
   for unit in ` + timeUnits + `; do
     if active "$unit"; then echo "TIME_KEEPER=$unit"; break; fi
   done
@@ -228,14 +235,52 @@ done`, c.size, c.time, c.theirSize, c.theirTime, c.keepSize, c.keepTime, c.modul
 		conntrackFile, modulesFile, silentDefault, sizeKey, connections, timeKey, silentTime)
 }
 
-var panicScript = settingScript + `now=/proc/sys/kernel/panic
+// kernelScript writes one value of the kernel into a file of its own and sets it now.
+func kernelScript(now, file, key string, value int) string {
+	return settingScript + fmt.Sprintf(`now=%s value=%d
 old=""
 back() { if [ -n "$old" ]; then echo "$old" >"$now"; fi; }
-change ` + panicFile + `
-printf '%s\n' "$head" "` + panicKey + ` = ` + strconv.Itoa(restartAfter) + `" | put ` + panicFile + `
+change %s
+printf '%%s\n' "$head" "%s = $value" | put %s
 old=$(cat "$now")
-echo ` + strconv.Itoa(restartAfter) + ` >"$now"
-if [ "$(cat "$now")" != ` + strconv.Itoa(restartAfter) + ` ]; then echo "the kernel did not take the value" >&2; exit 1; fi`
+echo "$value" >"$now"
+if [ "$(cat "$now")" != "$value" ]; then echo "the kernel did not take the value" >&2; exit 1; fi`, now, value, file, key, file)
+}
+
+var (
+	panicScript      = kernelScript("/proc/sys/kernel/panic", panicFile, panicKey, restartAfter)
+	swappinessScript = kernelScript("/proc/sys/vm/swappiness", swapFileKey, swapKey, swapLate)
+)
+
+const zoneScript = settingScript + `old=$(timedatectl show -p Timezone | sed -n 's/^Timezone=//p')
+back() { timedatectl set-timezone "$old"; }
+timedatectl set-timezone UTC`
+
+// greeting runs at every login over SSH, also for one command, so it asks nobody and waits for nothing long.
+const greeting = `#!/bin/sh
+# Written by xraykeeper server protect. Delete this file to go back.
+# Greeting of XrayKeeper, version ` + greetingVersion + `
+version=""
+if [ -r /opt/xraykeeper/last-change ]; then read -r id at version </opt/xraykeeper/last-change; fi
+echo
+echo "XrayKeeper${version:+ $version} runs on this server, in /opt/xraykeeper."
+if [ -x /usr/local/lib/xraykeeper-monitor/xraykeeper-monitor ]; then
+  timeout 2 /usr/local/lib/xraykeeper-monitor/xraykeeper-monitor greeting 2>/dev/null
+fi
+echo "Change it from your own computer: a deploy replaces what you change here."
+echo "  xraykeeper doctor <server>           looks for problems"
+echo "  xraykeeper logs <server> --follow    shows what happens"
+echo
+exit 0
+`
+
+var greetingScript = settingScript + `back() { :; }
+change ` + greetingFile + ` ` + newsFile + `
+cat >"` + greetingFile + `.new" <<'GREETING'
+` + greeting + `GREETING
+chmod 0755 "` + greetingFile + `.new"
+mv -f "` + greetingFile + `.new" "` + greetingFile + `"
+if grep -qs '^ENABLED=1' ` + newsFile + `; then sed 's/^ENABLED=1/ENABLED=0/' ` + newsFile + ` | put ` + newsFile + `; fi`
 
 // journald deletes what is above the limit when it starts.
 const journalScript = settingScript + `back() { systemctl restart systemd-journald.service; }

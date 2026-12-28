@@ -108,7 +108,7 @@ connection with your key works before. --dry-run shows the plan and changes noth
 		}
 		return a.serverProtect(*srv, options)
 	}
-	cmd.Flags().StringVar(&options.skip, "skip", "", "Parts to leave out, separated by commas: "+strings.Join(protect.Parts, ","))
+	cmd.Flags().StringVar(&options.skip, "skip", "", "Parts to leave out, separated by commas: "+strings.Join(protect.Parts, ",")+"; or one setting of the system, for example greeting")
 	cmd.Flags().StringVar(&options.allow, "allow", "", "More ports to open in the firewall, for example 8443/tcp,51820/udp")
 	cmd.Flags().BoolVar(&options.yes, "yes", false, "Make the changes without a question")
 	return cmd
@@ -531,7 +531,11 @@ func printProtection(out io.Writer, server string, plan protect.Plan) {
 		}
 		previous = step.Next
 		for _, setting := range step.Settings {
-			fmt.Fprintf(out, "      [%s] %s: %s\n", protectStates[setting.State], setting.Title(), setting.Text)
+			text := ": " + setting.Text
+			if setting.State == protect.Skipped {
+				text = ""
+			}
+			fmt.Fprintf(out, "      [%s] %s%s\n", protectStates[setting.State], setting.Title(), text)
 			if setting.Next != "" {
 				fmt.Fprintf(out, "          %s\n", setting.Next)
 			}

@@ -16,11 +16,15 @@ const (
 	SettingLiveRestore = "live-restore"
 	SettingTime        = "time"
 	SettingFail2ban    = "fail2ban"
+	SettingZone        = "zone"
+	SettingSwappiness  = "swappiness"
+	SettingGreeting    = "greeting"
 )
 
 var settingTitles = map[string]string{
 	SettingConntrack: "Table of connections", SettingJournal: "Journal", SettingPanic: "Restart after a crash",
 	SettingLiveRestore: "Restart of Docker", SettingTime: "Clock", SettingFail2ban: "Guessing of passwords",
+	SettingZone: "Time zone", SettingSwappiness: "Use of swap", SettingGreeting: "Greeting",
 }
 
 const (
@@ -39,13 +43,26 @@ const (
 	sizeKey  = "net.netfilter.nf_conntrack_max"
 	timeKey  = "net.netfilter.nf_conntrack_tcp_timeout_established"
 	panicKey = "kernel.panic"
+	swapKey  = "vm.swappiness"
+
+	// swapDefault is the value of Linux, and swapLate the one of the playbooks of 2.5: programs stay in memory longer, and
+	// the cache of files goes first. Nobody measured it for this service.
+	swapDefault = 60
+	swapLate    = 10
+
+	// greetingVersion grows when the greeting changes.
+	greetingVersion = "1"
 
 	// Files that somebody adds later with a higher number win over ours.
 	conntrackFile = "/etc/sysctl.d/10-xraykeeper-conntrack.conf"
 	panicFile     = "/etc/sysctl.d/10-xraykeeper-panic.conf"
-	modulesFile   = "/etc/modules-load.d/xraykeeper.conf"
-	journalFile   = "/etc/systemd/journald.conf.d/10-xraykeeper.conf"
-	dockerFile    = "/etc/docker/daemon.json"
+	swapFileKey   = "/etc/sysctl.d/10-xraykeeper-swap.conf"
+	// greetingFile has the name of the one of the playbooks, and takes its place.
+	greetingFile = "/etc/update-motd.d/99-xraykeeper"
+	newsFile     = "/etc/default/motd-news"
+	modulesFile  = "/etc/modules-load.d/xraykeeper.conf"
+	journalFile  = "/etc/systemd/journald.conf.d/10-xraykeeper.conf"
+	dockerFile   = "/etc/docker/daemon.json"
 	// jailFile has another name than the file of the playbooks, jail.d/xraykeeper.local, which stays theirs.
 	jailFile = "/etc/fail2ban/jail.d/xraykeeper-sshd.local"
 )
@@ -68,6 +85,11 @@ func (s Setting) Title() string { return settingTitles[s.Name] }
 // Script returns what makes the planned change, as root. It takes its own steps back when one of them fails.
 func (s Setting) Script() string { return s.script }
 
+// Comfort reports whether a server without the setting is as safe and works as well.
+func (s Setting) Comfort() bool {
+	return s.Name == SettingZone || s.Name == SettingSwappiness || s.Name == SettingGreeting
+}
+
 // Installs reports whether the change needs a package first.
 func (s Setting) Installs() bool { return s.installs }
 
@@ -80,8 +102,12 @@ type System struct {
 
 	sysctlKnown bool
 	sysctl      map[string][]assignment // in the order in which they count: the last one wins
-	writable    []string                // SettingConntrack, SettingPanic
-	silent      int64                   // seconds, or 0
+	writable    []string                // SettingConntrack, SettingPanic, SettingSwappiness
+	swappiness  int64
+	swapKnown   bool
+	greeting    string // the version of ours, none, or empty when the server has no greetings of this kind
+	news        bool   // the greeting shows news of Ubuntu
+	silent      int64  // seconds, or 0
 	panicAfter  int64
 	panicKnown  bool
 	// atStart is set when the table of connections is there before the server reads its files of settings.
@@ -138,6 +164,8 @@ func parseSystem(one map[string]string, many map[string][]string) System {
 	}
 	s.silent, _ = number(one["CONNTRACK_silent"])
 	s.panicAfter, s.panicKnown = number(one["KERNEL_PANIC"])
+	s.swappiness, s.swapKnown = number(one["SWAPPINESS"])
+	s.greeting, s.news = one["GREETING"], one["MOTD_NEWS"] == "1"
 	s.journalDisk, _ = number(one["JOURNAL_DISK"])
 	for _, line := range many["TIME"] {
 		key, value, _ := strings.Cut(line, "=")
@@ -201,8 +229,14 @@ func (p *Plan) system(passwords bool) Step {
 		{SettingLiveRestore, p.facts.liveRestoreSetting},
 		{SettingTime, p.facts.timeSetting},
 		{SettingFail2ban, func() Setting { return p.facts.fail2banSetting(passwords) }},
+		{SettingZone, p.facts.zoneSetting},
+		{SettingSwappiness, p.facts.swappinessSetting},
+		{SettingGreeting, p.facts.greetingSetting},
 	} {
-		setting := judged.judge()
+		setting := Setting{State: Skipped, Text: "left out"}
+		if !slices.Contains(p.options.Skip, judged.name) {
+			setting = judged.judge()
+		}
 		setting.Name = judged.name
 		step.Settings = append(step.Settings, setting)
 	}
@@ -397,6 +431,50 @@ func (f Facts) timeSetting() Setting {
 	setting := settingPlanned("install systemd-timesyncd and turn it on", timeScript(true))
 	setting.installs = true
 	return setting
+}
+
+func (f Facts) zoneSetting() Setting {
+	zone := f.System.time["Timezone"]
+	switch strings.TrimPrefix(zone, "Etc/") {
+	case "":
+		return settingUnknown("the server did not tell")
+	case "UTC", "UCT", "Universal", "Zulu":
+		return settingReady("UTC")
+	}
+	return settingPlanned("UTC instead of "+zone+", so the logs of all servers show the same time; what cron starts at a fixed hour then follows UTC, too", zoneScript)
+}
+
+func (f Facts) swappinessSetting() Setting {
+	s := f.System
+	theirs := chosen(s.sysctl[swapKey], swapFileKey)
+	switch {
+	case f.Memory.Known && f.Memory.Swap == 0 && !f.Memory.NeedsSwap():
+		return settingReady("the server has no swap")
+	case !s.swapKnown || !s.sysctlKnown || !f.Memory.Known:
+		return settingUnknown("the setting could not be read")
+	case s.swappiness != swapDefault:
+		return settingReady(fmt.Sprintf("%s is %d", swapKey, s.swappiness))
+	case theirs.value != "":
+		return settingReady(fmt.Sprintf("%s is %d, and somebody set it in %s", swapKey, s.swappiness, theirs.file))
+	case s.Container || !slices.Contains(s.writable, SettingSwappiness):
+		return settingKept(foreignKernel, "")
+	}
+	return settingPlanned(fmt.Sprintf("%s = %d instead of %d: programs stay in memory longer before they go to the swap file", swapKey, swapLate, swapDefault), swappinessScript)
+}
+
+func (f Facts) greetingSetting() Setting {
+	s := f.System
+	switch {
+	case s.greeting == "":
+		return settingReady("the server shows no greetings after a login")
+	case s.greeting == greetingVersion && !s.news:
+		return settingReady("a login shows the state of the server")
+	}
+	text := "a login shows the version, the open problems and the next commands"
+	if s.news {
+		text += ", and no news of Ubuntu"
+	}
+	return settingPlanned(text, greetingScript)
 }
 
 func (f Facts) fail2banSetting(passwords bool) Setting {

@@ -149,6 +149,7 @@ func (f Facts) settings(check *doctor.Check) {
 	unknown := len(step.Settings) == 0
 	for _, setting := range step.Settings {
 		switch {
+		case setting.Comfort(): // only a plan names it
 		case setting.State == Planned:
 			missing = append(missing, setting.Title())
 			check.Details = append(check.Details, setting.Name+": "+setting.Text)

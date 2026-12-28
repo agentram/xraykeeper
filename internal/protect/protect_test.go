@@ -41,6 +41,9 @@ CONNTRACK_max=7680
 CONNTRACK_silent=432000
 SYSCTL_READ=1
 KERNEL_PANIC=0
+SWAPPINESS=60
+WRITABLE=swappiness
+GREETING=none
 WRITABLE=conntrack
 WRITABLE=panic
 JOURNAL_READ=1
@@ -53,6 +56,7 @@ DOCKER_JSON=none
 TIME=NTP=no
 TIME=CanNTP=yes
 TIME=NTPSynchronized=no
+TIME=Timezone=Etc/UTC
 LISTEN_READ=1
 LISTEN=udp   UNCONN 0      0      127.0.0.53%lo:53         0.0.0.0:*    users:(("systemd-resolve",pid=1,fd=13))
 LISTEN=tcp   LISTEN 0      4096         0.0.0.0:443        0.0.0.0:*    users:(("docker-proxy",pid=2,fd=7))
@@ -99,6 +103,9 @@ SYSCTL=/etc/sysctl.d/98-xraykeeper-conntrack.conf net.netfilter.nf_conntrack_max
 SYSCTL=/etc/sysctl.d/98-xraykeeper-conntrack.conf net.netfilter.nf_conntrack_tcp_timeout_established 86400
 CONNTRACK_BOOT=1
 KERNEL_PANIC=0
+SWAPPINESS=10
+WRITABLE=swappiness
+GREETING=none
 WRITABLE=conntrack
 WRITABLE=panic
 JOURNAL_READ=1
@@ -112,6 +119,7 @@ DOCKER_JSON=true
 TIME=NTP=yes
 TIME=CanNTP=yes
 TIME=NTPSynchronized=yes
+TIME=Timezone=Etc/UTC
 TIME_KEEPER=systemd-timesyncd
 FAIL2BAN=1
 FAIL2BAN_SSHD=1

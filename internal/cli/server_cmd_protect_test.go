@@ -41,6 +41,7 @@ func (h *protectedHost) system() string {
 	} else {
 		facts += "KERNEL_PANIC=10\n"
 	}
+	facts += "GREETING=1\nTIME=Timezone=Etc/UTC\n"
 	if !h.missing["journal"] {
 		facts += "JOURNAL=/etc/systemd/journald.conf SystemMaxUse 1G\n"
 	}
@@ -202,7 +203,7 @@ func TestServerProtectChangesSettings(t *testing.T) {
 	host := &protectedHost{passwords: true, missing: map[string]bool{"journal": true, "panic": true}, journalFails: true, dockerOff: true}
 	f := newProtectFixture(t, host)
 	out, err := f.run(t, "--dry-run", "server", "protect", "main")
-	if err != nil || !host.missing["panic"] || !strings.Contains(out, "[will change] System settings: 2 of 6 settings change") || !strings.Contains(out, "      [will change] Journal: at most 200 MB") || !strings.Contains(out, "[stays as it is] Restart of Docker") {
+	if err != nil || !host.missing["panic"] || !strings.Contains(out, "[will change] System settings: 2 of 9 settings change") || !strings.Contains(out, "      [will change] Journal: at most 200 MB") || !strings.Contains(out, "[stays as it is] Restart of Docker") {
 		t.Fatalf("dry run: %v\n%s", err, out)
 	}
 	out, err = f.run(t, "server", "protect", "main", "--yes")

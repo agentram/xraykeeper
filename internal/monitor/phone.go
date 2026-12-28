@@ -299,7 +299,7 @@ func (p *Phone) poll(ctx context.Context, state *State, s *Sender, save func() k
 			// The buttons of another message, for example the one of `monitor test`. It takes the place, so a
 			// message that the person deleted only on the phone comes back this way.
 			if d.Message != 0 && !p.failed {
-				if err := s.Telegram.remove(ctx, s.ChatID, d.Message); err != nil {
+				if err := p.takeAway(ctx, s, d.Message); err != nil {
 					p.fail(state, err)
 				}
 			}

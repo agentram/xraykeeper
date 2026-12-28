@@ -111,8 +111,10 @@ func (p *Phone) services(s *Sender, now time.Time) *view {
 	default:
 		b.WriteString("\n")
 		for _, c := range facts.Containers {
-			if c.Problem != "" {
+			if answers, asked := facts.Answers[c.Service]; c.Problem != "" {
 				fmt.Fprintf(&b, "\n❌ %s %s", c.Service, c.Problem)
+			} else if asked && !answers {
+				fmt.Fprintf(&b, "\n❌ %s runs and does not answer", c.Service)
 			} else {
 				fmt.Fprintf(&b, "\n✅ %s runs for %s", c.Service, long(now.Sub(c.Started)))
 			}

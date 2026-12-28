@@ -79,7 +79,8 @@ for file in "$@"; do if [ -e "$file" ]; then echo "# ${file#"$R"}"; cat "$file";
 	"docker":   `case "$*" in *Swarm*) echo "$(cat "$R/live") inactive" ;; *) if [ -e "$R/fail-deaf" ]; then echo false; else cat "$R/live"; fi ;; esac`,
 	"dockerd":  `case "$1" in --help) echo "      --validate" ;; --validate) fails validate; [ -e "${2#*=}" ] ;; esac`,
 	"timedatectl": `case "$*" in
-show*) if [ -e "$R/ntp" ]; then echo NTP=yes; else echo NTP=no; fi; if [ -e "$R/timesyncd" ]; then echo CanNTP=yes; else echo CanNTP=no; fi; echo NTPSynchronized=no ;;
+show*) if [ -e "$R/ntp" ]; then echo NTP=yes; else echo NTP=no; fi; if [ -e "$R/timesyncd" ]; then echo CanNTP=yes; else echo CanNTP=no; fi; echo NTPSynchronized=no; echo "Timezone=$(cat "$R/zone")" ;;
+"set-timezone "*) echo "$2" >"$R/zone"; fails zone ;;
 "set-ntp true") : >"$R/ntp"; if [ ! -e "$R/fail-clock" ]; then : >"$R/clock"; fi ;;
 "set-ntp false") rm -f "$R/ntp" "$R/clock" ;;
 esac`,

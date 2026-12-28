@@ -911,8 +911,9 @@ func TestTheMenu(t *testing.T) {
 		t.Fatalf("%q", chat.notes)
 	}
 
+	s.facts.Answers = map[string]bool{serviceXray: true, "other": false}
 	m = press("Services")
-	says(m, "✅ xray runs for 3 days", "✅ xraykeeper-agent runs for 1 h", "❌ xraykeeper-web is missing", "✅ other")
+	says(m, "✅ xray runs for 3 days", "✅ xraykeeper-agent runs for 1 h", "❌ xraykeeper-web is missing", "❌ other runs and does not answer")
 	if buttons(m) != "Restart xray|Restart xraykeeper-agent|Back" {
 		t.Fatal(buttons(m))
 	}

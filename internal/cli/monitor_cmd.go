@@ -38,7 +38,7 @@ const (
 
 // monitorSilent is after how long without a sign of life the service does not work. It saves its state
 // every minute; five missed rounds are the same as for the facts of the timer.
-const monitorSilent = 5 * time.Minute
+const monitorSilent = monitor.Silent
 
 // monitorCmd builds `monitor`: the small service that finds problems on the server itself.
 func (a *App) monitorCmd() *cobra.Command {

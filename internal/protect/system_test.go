@@ -16,6 +16,19 @@ func TestSettings(t *testing.T) {
 		state   State
 		text    string // of the setting or its next step
 	}{
+		"zone of somebody":              {parse(t, bare, "TIME=Timezone=Etc/UTC", "TIME=Timezone=Antarctica/Troll"), Options{}, SettingZone, Planned, "UTC instead of Antarctica/Troll"},
+		"zone, already right":           {parse(t, bare), Options{}, SettingZone, Ready, "UTC"},
+		"zone, left out":                {parse(t, bare, "TIME=Timezone=Etc/UTC", "TIME=Timezone=Antarctica/Troll"), Options{Skip: []string{SettingZone}}, SettingZone, Skipped, "left out"},
+		"zone not told":                 {parse(t, bare, "TIME=Timezone=Etc/UTC\n", ""), Options{}, SettingZone, Kept, "did not tell"},
+		"new server, swap":              {parse(t, bare), Options{}, SettingSwappiness, Planned, "vm.swappiness = 10 instead of 60"},
+		"swap, no swap":                 {parse(t, bare, "MemTotal=980000", "MemTotal=8000000"), Options{}, SettingSwappiness, Ready, "no swap"},
+		"swap, already set":             {parse(t, bare, "SWAPPINESS=60", "SWAPPINESS=100"), Options{}, SettingSwappiness, Ready, "is 100"},
+		"swap, 60 by somebody":          {parse(t, bare, "SYSCTL_READ=1", "SYSCTL_READ=1\nSYSCTL=/etc/sysctl.conf vm.swappiness 60"), Options{}, SettingSwappiness, Ready, "/etc/sysctl.conf"},
+		"swap of a container":           {parse(t, bare, "ROOT=1", "ROOT=1\nCONTAINER=1"), Options{}, SettingSwappiness, Kept, "belongs to the provider"},
+		"new server, greeting":          {parse(t, bare), Options{}, SettingGreeting, Planned, "open problems"},
+		"greeting, news of Ubuntu":      {parse(t, bare, "GREETING=none", "GREETING=1\nMOTD_NEWS=1"), Options{}, SettingGreeting, Planned, "no news of Ubuntu"},
+		"greeting is there":             {parse(t, bare, "GREETING=none", "GREETING=1"), Options{}, SettingGreeting, Ready, "shows the state"},
+		"no greetings":                  {parse(t, bare, "GREETING=none\n", ""), Options{}, SettingGreeting, Ready, "no greetings"},
 		"new server, table":             {parse(t, bare), Options{}, SettingConntrack, Planned, "65536 places instead of 7680"},
 		"new server, journal":           {parse(t, bare), Options{}, SettingJournal, Planned, "older entries are deleted"},
 		"new server, crash":             {parse(t, bare), Options{}, SettingPanic, Planned, "after 10 seconds"},
@@ -98,7 +111,7 @@ func TestPreparedServerMissesOneSetting(t *testing.T) {
 		t.Errorf("%+v", check)
 	}
 	done := parse(t, prepared, "KERNEL_PANIC=0", "KERNEL_PANIC=10")
-	if check := done.Checks()[5]; check.Status != "pass" || NewPlan(done, Options{}).Step(PartSystem).State != Ready {
+	if check := done.Checks()[5]; check.Status != "pass" || NewPlan(done, Options{Skip: []string{SettingGreeting}}).Step(PartSystem).State != Ready {
 		t.Errorf("after the change: %+v", check)
 	}
 	// What cannot change here is no warning.

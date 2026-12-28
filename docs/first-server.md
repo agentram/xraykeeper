@@ -73,7 +73,7 @@ It needs Debian or Ubuntu with `systemd`, and `root` or a user with passwordless
 
 ### Settings of the system
 
-The part `system` has six settings. The plan has a line for each one, and each one stands alone: when one fails, it takes itself back and the others go on.
+The part `system` has nine settings. The plan has a line for each one, and each one stands alone: when one fails, it takes itself back and the others go on. Leave one out with its name, for example `--skip greeting,zone,swappiness`. `doctor` does not ask for these last three.
 
 | Setting | What changes | Where |
 | --- | --- | --- |
@@ -83,13 +83,16 @@ The part `system` has six settings. The plan has a line for each one, and each o
 | Restart of Docker | containers go on while Docker itself restarts (`live-restore`). Docker reads the setting without a restart | one line in `/etc/docker/daemon.json`; the rest of the file stays |
 | Clock | the time synchronization of the system is on, when nothing else does it | `timedatectl set-ntp true` |
 | Guessing of passwords | `fail2ban`, only where logins with a password stay on and `sshd` does not slow down guessing itself (before OpenSSH 9.8). It never blocks the address that you run the command from | `/etc/fail2ban/jail.d/xraykeeper-sshd.local` |
+| Time zone | UTC, so the logs of all servers show the same time. Jobs of `cron` with a fixed hour follow UTC, too | `timedatectl set-timezone UTC` |
+| Use of swap | `vm.swappiness` = 10 instead of 60 on a server with swap: programs stay in memory longer before they go to the swap file | `/etc/sysctl.d/10-xraykeeper-swap.conf` |
+| Greeting | a login shows the version, the open problems and the next commands, and no news of Ubuntu | `/etc/update-motd.d/99-xraykeeper`, `/etc/default/motd-news` |
 
 - A value that somebody set stays, larger or smaller, and the plan names its file. A file that you add later with a higher number wins over ours.
 - `daemon.json` stays as it is when it cannot be read, turns `live-restore` off, or changed after Docker last read it. The same holds for Docker in a swarm or with this setting as an argument: there Docker would not start again.
 - In a container of a provider (LXC, OpenVZ) the kernel and the clock belong to the provider, so these settings stay.
 - When your address changes, run the command again before you try passwords: `fail2ban` knows only the addresses of earlier runs.
 
-To go back, delete the file and restart the server. For Docker set `"live-restore": false` and run `sudo systemctl reload docker`: without the line Docker keeps the setting until its next start. For the clock run `sudo timedatectl set-ntp false`, and for `fail2ban` run `sudo apt-get purge fail2ban`.
+To go back, delete the file and restart the server. For Docker set `"live-restore": false` and run `sudo systemctl reload docker`: without the line Docker keeps the setting until its next start. For the clock run `sudo timedatectl set-ntp false`, for the time zone `sudo timedatectl set-timezone <zone>`, and for `fail2ban` run `sudo apt-get purge fail2ban`.
 
 ### By hand
 

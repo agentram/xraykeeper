@@ -70,6 +70,9 @@ Settings of the system:
   out (#216).
 - Where logins with a password stay on and SSH does not slow down guessing itself, it installs `fail2ban`, which never
   blocks the address of the operator (#216).
+- From the playbooks come also UTC as the time zone, a later use of the swap file (`vm.swappiness` = 10) and the greeting
+  after a login, which now shows the version, the open problems and the next commands. `--skip greeting,zone,swappiness`
+  leaves them out, and `doctor` does not ask for them (#216).
 - `doctor` names the settings that are missing. On a server prepared with the playbooks that is only the restart after a
   crash (#216).
 

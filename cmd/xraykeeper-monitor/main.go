@@ -1,7 +1,8 @@
 // Command xraykeeper-monitor finds problems of a server by itself. `facts` runs from a timer as root and
 // writes one small file; `watch` is a service without rights that judges it; `repair` runs as root when a
 // service hangs, and restarts it; `order` runs as root when somebody pressed a button in the chat; `test` sends one
-// message; `leave` takes the buttons out of the chat before the monitoring is removed.
+// message; `leave` takes the buttons out of the chat before the monitoring is removed; `greeting` prints
+// the open problems for somebody who logs in.
 package main
 
 import (
@@ -21,7 +22,7 @@ import (
 	"xraykeeper/internal/version"
 )
 
-const usage = "usage: xraykeeper-monitor facts|leave|order|repair|test|watch|version"
+const usage = "usage: xraykeeper-monitor facts|greeting|leave|order|repair|test|watch|version"
 
 func main() {
 	if len(os.Args) != 2 {
@@ -32,6 +33,9 @@ func main() {
 	switch os.Args[1] {
 	case "facts":
 		err = facts()
+	case "greeting":
+		state, _ := monitor.LoadState(monitor.StateCopy, monitor.StateFile)
+		fmt.Print(monitor.Greeting(state, time.Now()))
 	case "leave":
 		err = leave()
 	case "order":

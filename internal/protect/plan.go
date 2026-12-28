@@ -3,6 +3,7 @@ package protect
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -431,8 +432,8 @@ func portList(ports []Port) string {
 func ParseParts(text string) ([]string, error) {
 	var parts []string
 	for _, part := range splitList(text) {
-		if !slices.Contains(Parts, part) {
-			return nil, fmt.Errorf("%q is not a part; the parts are %s", part, strings.Join(Parts, ", "))
+		if _, setting := settingTitles[part]; !setting && !slices.Contains(Parts, part) {
+			return nil, fmt.Errorf("%q is not a part; the parts are %s, and the settings of the system %s", part, strings.Join(Parts, ", "), strings.Join(slices.Sorted(maps.Keys(settingTitles)), ", "))
 		}
 		parts = append(parts, part)
 	}

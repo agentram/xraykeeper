@@ -18,7 +18,7 @@ const (
 func newSystemServer(t *testing.T, files map[string]string) stubServer {
 	t.Helper()
 	all := map[string]string{
-		tableFile: "7680\n", "proc/sys/net/netfilter/nf_conntrack_count": "1\n", silentFile: "432000\n", "proc/sys/kernel/panic": "0\n",
+		tableFile: "7680\n", "proc/sys/net/netfilter/nf_conntrack_count": "1\n", silentFile: "432000\n", "proc/sys/kernel/panic": "0\n", "proc/sys/vm/swappiness": "60\n", "etc/update-motd.d/10-uname": "x", "zone": "Antarctica/Troll\n",
 		"var/log/journal/x": "", "proc/77/cmdline": "/usr/bin/dockerd\x00-H\x00fd://\x00", "live": "false\n", "timesyncd": "", "no-fail2ban": fail2ban,
 	}
 	for name, content := range files {
@@ -42,7 +42,7 @@ func newSystemServer(t *testing.T, files map[string]string) stubServer {
 func (s stubServer) state() string {
 	s.t.Helper()
 	var b strings.Builder
-	for _, dir := range []string{"etc", "run", "proc", "live", "ntp", "clock", "bin/fail2ban-client"} {
+	for _, dir := range []string{"etc", "run", "proc", "live", "zone", "ntp", "clock", "bin/fail2ban-client"} {
 		filepath.WalkDir(filepath.Join(s.root, dir), func(path string, entry fs.DirEntry, err error) error {
 			if err != nil || entry.IsDir() {
 				return nil
@@ -63,6 +63,7 @@ func (s stubServer) setting(name string) Setting {
 	parsed, _ := Parse("SSHD_READ=1\nSSHD=listenaddress 0.0.0.0:22\nSSHD=passwordauthentication yes\nSSH_CONNECTION=192.0.2.7 50000 192.0.2.1 22\nEND=1\n")
 	facts.SSH, facts.Operator = parsed.SSH, parsed.Operator
 	facts.Updates.Known = true
+	facts.Memory = Memory{Known: true, Total: 980000, Swap: 1000000}
 	return NewPlan(facts, Options{Skip: []string{PartSSH}}).Step(PartSystem).Setting(name)
 }
 
@@ -91,6 +92,9 @@ func TestSettingScripts(t *testing.T) {
 		"one of our lines is not in force":  {map[string]string{conntrackFile: "net.netfilter.nf_conntrack_max = 65536\n" + timeKey + " = 86400\n", silentFile: "86400\n"}, SettingConntrack, nil, map[string]string{conntrackFile: "# Written by xraykeeper server protect. Delete this file to go back.\nnet.netfilter.nf_conntrack_max = 65536\nnet.netfilter.nf_conntrack_tcp_timeout_established = 86400\n"}},
 		"journal":                           {nil, SettingJournal, map[string]string{"journald": "1\n"}, map[string]string{"journald": "# Written by xraykeeper server protect. Delete this file to go back.\n[Journal]\nSystemMaxUse=200M\n"}},
 		"crash":                             {nil, SettingPanic, nil, map[string]string{"proc/sys/kernel/panic": "10\n", panicFile: "# Written by xraykeeper server protect. Delete this file to go back.\nkernel.panic = 10\n"}},
+		"zone":                              {nil, SettingZone, map[string]string{"zone": "1\n"}, map[string]string{"zone": "UTC\n"}},
+		"swap":                              {nil, SettingSwappiness, nil, map[string]string{"proc/sys/vm/swappiness": "10\n", swapFileKey: "# Written by xraykeeper server protect. Delete this file to go back.\nvm.swappiness = 10\n"}},
+		"greeting":                          {map[string]string{greetingFile: "#!/bin/sh\necho old\n", newsFile: "ENABLED=1\nWAIT=5\n"}, SettingGreeting, nil, map[string]string{greetingFile: greeting, newsFile: "ENABLED=0\nWAIT=5\n"}},
 		"Docker":                            {nil, SettingLiveRestore, map[string]string{"docker": "1\n"}, map[string]string{dockerFile: "{\n  \"live-restore\": true\n}\n"}},
 		"Docker refuses the file":           {map[string]string{dockerFile: "{\"debug\": true}"}, SettingLiveRestore, map[string]string{"validate": "1\n"}, map[string]string{dockerFile: "{\n  \"live-restore\": true,\"debug\": true}"}},
 		"Docker does not take it":           {map[string]string{dockerFile: "{}\n"}, SettingLiveRestore, map[string]string{"deaf": ""}, map[string]string{dockerFile: "{\n  \"live-restore\": true\n}\n"}},
