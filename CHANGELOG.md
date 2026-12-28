@@ -17,8 +17,9 @@ Own ports and keys of a server:
 - `xraykeeper server rotate-keys <server>` makes new keys, for a copy of the workspace or a server that got into other
   hands. It names the people whose subscription updates by itself and those who need a new link. `--cancel` takes the
   keys back before the deploy; `--same-as` gives a server the REALITY key of its pool, and docs/ha.md has the order (#165).
-- New ports, keys and the obfuscation wait for the next deploy. Until then links and subscriptions keep what the server
-  runs, and a deploy that fails brings the former values back (#222, #165).
+- New ports, keys and the obfuscation wait for `xraykeeper deploy <server>`. Until then links and subscriptions keep what
+  the server runs, and a deploy that fails brings the former values back. Changes of users and `server ha-apply` leave
+  them waiting, and `update apply` asks for the deploy first (#222, #165).
 - **Notice:** once a workspace has one of these settings, only 2.7.0 or later opens it, also after the setting is
   undone. Update the command line and XrayKeeper Desk on every computer first.
 
