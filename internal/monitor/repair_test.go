@@ -25,7 +25,7 @@ import (
 
 func TestHangsCountRoundsOfTheSameContainer(t *testing.T) {
 	facts := Facts{At: start, DockerWorks: true, Answers: map[string]bool{serviceXray: false, serviceAgent: true},
-		Containers: []Container{{Service: serviceXray, started: start.Add(-time.Hour)}, {Service: serviceAgent}}}
+		Containers: []Container{{Service: serviceXray, Started: start.Add(-time.Hour)}, {Service: serviceAgent}}}
 	round := func(after time.Duration) int {
 		previous := facts
 		facts.At = facts.At.Add(after)
@@ -41,7 +41,7 @@ func TestHangsCountRoundsOfTheSameContainer(t *testing.T) {
 		}
 	}
 	since := facts.Hangs[0].Since
-	facts.Containers[0].started = facts.At.Add(30 * time.Second)
+	facts.Containers[0].Started = facts.At.Add(30 * time.Second)
 	if got := round(Every); got != 1 || !facts.Hangs[0].Since.After(since) {
 		t.Fatalf("a container that started again counts %d", got)
 	}

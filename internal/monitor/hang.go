@@ -50,7 +50,7 @@ func hangs(previous, facts Facts) []Hang {
 			if at < 0 || facts.Containers[at].Problem != "" {
 				continue // it does not run, so it does not hang
 			}
-			started = facts.Containers[at].started
+			started = facts.Containers[at].Started
 		}
 		if answers {
 			continue

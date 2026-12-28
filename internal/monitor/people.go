@@ -17,6 +17,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"xraykeeper/internal/clientprofile"
 	"xraykeeper/internal/model"
@@ -34,6 +35,62 @@ const peopleAtMost = 32 << 20
 type Person struct {
 	Name   string `json:"name"`
 	Number uint32 `json:"number"`
+	// Used counts for 30 days, or since the last day LimitDay of a month. Without a limit Limit is 0.
+	Used     int64 `json:"used,omitempty"`
+	Limit    int64 `json:"limit,omitempty"`
+	LimitDay int   `json:"limit_day,omitempty"`
+	// Access is one of the Access constants, and Ends the last day of the access.
+	Access string `json:"access,omitempty"`
+	Ends   string `json:"ends,omitempty"`
+	// Change is set when the access ends within two days or ended in the last seven, a guess.
+	Change bool `json:"change,omitempty"`
+}
+
+// Why a person has no access. Empty means that there is access.
+const (
+	AccessOff     = "off"
+	AccessEnded   = "ended"
+	AccessBlocked = "blocked"
+)
+
+// personNow is what the agent says about a person.
+func personNow(u model.UserAccessStatus, now time.Time) Person {
+	p := Person{Name: u.Username, Number: personNumber(u.UUID), Used: u.Window30DUsageByte, Ends: u.ExpiryDate}
+	if p.Ends == "" && u.ExpiryAt != nil {
+		p.Ends = u.ExpiryAt.UTC().Format(time.DateOnly)
+	}
+	if u.QuotaEnabled {
+		p.Limit, p.LimitDay = u.Window30DQuotaByte, u.QuotaDay
+	}
+	switch {
+	case u.Expired:
+		p.Access = AccessEnded
+	case u.BlockedByQuota:
+		p.Access = AccessBlocked
+	case !u.EffectiveEnabled:
+		p.Access = AccessOff
+	}
+	if left := u.ExpiryAt; left != nil && u.Enabled {
+		p.Change = left.Sub(now) <= 48*time.Hour && now.Sub(*left) <= 7*24*time.Hour
+	}
+	return p
+}
+
+// nearLimit is the share of the limit from which a person needs attention, as in the old bot.
+const nearLimit = 0.8
+
+func (p Person) near() bool { return p.Limit > 0 && float64(p.Used) >= nearLimit*float64(p.Limit) }
+
+// attention reports whether somebody should look. An access that was turned off by hand is no surprise.
+func (p Person) attention() bool {
+	return p.Access == AccessBlocked || p.Access != AccessOff && p.Change || p.Access == "" && p.near()
+}
+
+// Use is traffic, with the people who had the most of it.
+type Use struct {
+	Up   int64    `json:"up"`
+	Down int64    `json:"down"`
+	Top  []Person `json:"top,omitempty"`
 }
 
 // What is known about the subscription of a person.
@@ -86,20 +143,34 @@ func (p Peoples) all(ctx context.Context) ([]model.UserAccessStatus, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Another program could listen on the port of a stopped agent, and it must not get the token.
-	if !slices.ContainsFunc(containers, func(c Container) bool { return c.Service == serviceAgent && c.Problem == "" }) {
+	if !agentRuns(containers) {
 		return nil, errors.New("the agent does not run")
 	}
+	return p.users(ctx)
+}
+
+// agentRuns has to be true before the agent is asked: another program could listen on the port of a stopped one, and
+// it must not get the token.
+func agentRuns(containers []Container) bool {
+	return slices.ContainsFunc(containers, func(c Container) bool { return c.Service == serviceAgent && c.Problem == "" })
+}
+
+// ask reads an answer of the agent.
+func (p Peoples) ask(ctx context.Context, path string, into any) error {
 	env := p.env()
 	client := &http.Client{Timeout: p.Answer, Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	response, err := get(ctx, client, "http://"+net.JoinHostPort("127.0.0.1", cmp.Or(env["XRAYKEEPER_AGENT_HOST_PORT"], "19000"))+"/users/status", env["XRAYKEEPER_AGENT_TOKEN"])
+	response, err := get(ctx, client, "http://"+net.JoinHostPort("127.0.0.1", cmp.Or(env["XRAYKEEPER_AGENT_HOST_PORT"], "19000"))+path, env["XRAYKEEPER_AGENT_TOKEN"])
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer response.Body.Close()
+	return json.NewDecoder(io.LimitReader(response.Body, peopleAtMost)).Decode(into)
+}
+
+func (p Peoples) users(ctx context.Context) ([]model.UserAccessStatus, error) {
 	var status model.UserStatusResponse
-	if err := json.NewDecoder(io.LimitReader(response.Body, peopleAtMost)).Decode(&status); err != nil {
+	if err := p.ask(ctx, "/users/status", &status); err != nil {
 		return nil, err
 	}
 	people := slices.DeleteFunc(status.Users, func(u model.UserAccessStatus) bool { return u.Username == "" || u.UUID == "" })
@@ -107,19 +178,68 @@ func (p Peoples) all(ctx context.Context) ([]model.UserAccessStatus, error) {
 	return people, nil
 }
 
-// page returns a few names. The service never gets all of them at once.
-func (p Peoples) page(ctx context.Context, page uint32) Answer {
-	people, err := p.all(ctx)
+// traffic returns the traffic of today and in all.
+func (p Peoples) traffic(ctx context.Context) Answer {
+	users, err := p.all(ctx)
 	if err != nil {
 		return Answer{Result: OrderFailed}
 	}
+	names := map[string]string{}
+	for _, u := range users {
+		names[u.Email] = u.Username
+	}
+	use := func(path string, top int) (*Use, error) {
+		var rows []model.UserTraffic
+		if err := p.ask(ctx, path, &rows); err != nil {
+			return nil, err
+		}
+		sum, all := &Use{}, map[string]int64{}
+		for _, row := range rows {
+			sum.Up, sum.Down = sum.Up+row.UplinkBytes, sum.Down+row.DownlinkBytes
+			if name := names[row.Email]; name != "" { // somebody who was removed has no name here
+				all[name] += row.UplinkBytes + row.DownlinkBytes
+			}
+		}
+		for name, used := range all {
+			if used > 0 {
+				sum.Top = append(sum.Top, Person{Name: name, Used: used})
+			}
+		}
+		slices.SortFunc(sum.Top, func(a, b Person) int {
+			return cmp.Or(cmp.Compare(b.Used, a.Used), strings.Compare(a.Name, b.Name))
+		})
+		sum.Top = sum.Top[:min(top, len(sum.Top))]
+		return sum, nil
+	}
+	// As many names as in the old bot.
+	today, err := use("/stats/daily", 5)
+	total, totalErr := use("/stats/total", 10)
+	if err != nil || totalErr != nil {
+		return Answer{Result: OrderFailed}
+	}
+	return Answer{Result: OrderDone, Today: today, Total: total}
+}
+
+// page returns a few people. The service never gets all of them at once.
+func (p Peoples) page(ctx context.Context, page uint32, attention bool) Answer {
+	users, err := p.all(ctx)
+	if err != nil {
+		return Answer{Result: OrderFailed}
+	}
+	people, need := make([]Person, 0, len(users)), 0
+	for _, u := range users {
+		one := personNow(u, p.Now())
+		if one.attention() {
+			need++
+		} else if attention {
+			continue
+		}
+		people = append(people, one)
+	}
 	pages := max(1, (len(people)+peoplePerPage-1)/peoplePerPage)
 	at := min(int(page), pages-1)
-	answer := Answer{Result: OrderDone, Page: uint32(at), Pages: uint32(pages)} // #nosec G115 -- a small number.
-	for _, one := range people[at*peoplePerPage : min(len(people), (at+1)*peoplePerPage)] {
-		answer.People = append(answer.People, Person{Name: one.Username, Number: personNumber(one.UUID)})
-	}
-	return answer
+	return Answer{Result: OrderDone, Page: uint32(at), Pages: uint32(pages), Attention: need, // #nosec G115 -- a small number.
+		People: people[at*peoplePerPage : min(len(people), (at+1)*peoplePerPage)]}
 }
 
 // link makes the link that `user link` shows, or gives the address of the subscription.

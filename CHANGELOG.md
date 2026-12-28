@@ -25,11 +25,12 @@ Monitoring without Prometheus:
   `monitor token` (#209).
 - `monitor on --heartbeat <address>` sends a sign of life every 5 minutes while Xray answers, so a service outside can
   tell when a server is off. After a restart the server says how long it was away (#210).
-- Buttons in the chat restart the VPN or the whole server when only a phone is near. They are off until
-  `monitor on --remote`. Each server asks before it acts, takes orders only from your own chat with the bot, does each one
+- The bot keeps its menu, now for all servers in one chat: Status, Services, Traffic, Help, and restarts of the VPN, one
+  service or the whole server. It is off until `monitor on --remote`. Each server asks before it acts, takes orders only from your own chat with the bot, does each one
   once and has a limit per hour (#215).
-- `monitor on --remote --links` adds the link and QR code of a person: the subscription when the server delivers one. The
-  names and links pass through Telegram, and the message is deleted after 10 minutes (#217).
+- `monitor on --remote --links` adds the people: access, limits, who needs attention, who used the most traffic, and the
+  link with its QR code: the subscription when the server delivers one. Names and links pass through Telegram, and the
+  message with a link is deleted after 10 minutes (#217).
 - A server has either this monitoring or the one with Prometheus and Grafana, not both (#208).
 - `monitor on` takes the place of Prometheus and Grafana on a present server. It shows a plan and asks once, uses the
   saved bot and chat again, and removes the old containers and images only after its test message was sent. The VPN is
@@ -37,7 +38,7 @@ Monitoring without Prometheus:
   history after a question of its own. An update alone changes nothing; `doctor` says that a lighter monitoring exists
   (#212).
 - Graphs without load on the server: `examples/grafana-home` runs Prometheus and Grafana on your own computer (#212).
-- **Notice:** `server monitor up`, `server monitor telegram-setup` and the menu of the old Telegram bot end with
+- **Notice:** `server monitor up`, `server monitor telegram-setup` and the old Telegram bot end with
   version 3.0.0. Until then they work, and `monitor off` with `server monitor up` is the way back (#212).
 
 Subscriptions from one server:

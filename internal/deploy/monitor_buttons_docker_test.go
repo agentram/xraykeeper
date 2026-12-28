@@ -166,12 +166,14 @@ printf '[Service]\nBindReadOnlyPaths=/run/boot_id:/proc/sys/kernel/random/boot_i
 			t.Fatal("Xray was not restarted")
 		}
 
-		s.press("Links")
-		s.said("whose link?")
+		s.press("People and links")
+		s.said(": people")
 		if out := s.sh("stat -c '%a %U %G' " + monitor.AnswersDir + " " + monitor.AnswersDir + "/*.json"); out != "750 root "+monitorUser+"\n640 root "+monitorUser+"\n" {
 			t.Fatalf("%s", out)
 		}
 		s.press("anna")
+		s.said("Access: on")
+		s.press("Send the link and QR code")
 		s.said("The link was sent.")
 		if chat := s.chat(); len(chat) != 2 || chat[1].Picture == 0 || !strings.Contains(chat[1].Text, "vless://00000000-0000-4000-8000-000000000001@192.0.2.10:443?") {
 			t.Fatalf("%+v", chat)
@@ -236,9 +238,11 @@ printf '[Service]\nBindReadOnlyPaths=/run/boot_id:/proc/sys/kernel/random/boot_i
 		s.sh("rm /root/bot/chat")
 		install(monitor.Config{Remote: true, Links: true})
 		s.said("main: ")
-		s.press("Links")
-		s.said("whose link?")
+		s.press("People and links")
+		s.said(": people")
 		s.press("anna")
+		s.said("Access: on")
+		s.press("Send the link and QR code")
 		s.said("The link was sent.")
 		token = "87654321:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 		install(monitor.Config{Remote: true, Links: true})

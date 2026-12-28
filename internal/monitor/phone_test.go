@@ -230,6 +230,9 @@ type phoneServer struct {
 	status map[string]string
 	files  string
 	people model.UserStatusResponse
+	today  []model.UserTraffic
+	total  []model.UserTraffic
+	facts  *Facts
 }
 
 func newPhoneServer(t *testing.T, chat *falseChat, label string, first byte) *phoneServer {
@@ -245,10 +248,10 @@ func newPhoneServer(t *testing.T, chat *falseChat, label string, first byte) *ph
 	docker.containers["xraykeeper-haproxy"] = nil
 	docker.containers["xraykeeper-agent"] = composeContainer(serviceAgent, "xraykeeper", "running", start.Add(-time.Hour))
 	agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/users/status" || r.Header.Get("Authorization") != "Bearer secret" {
+		if r.Header.Get("Authorization") != "Bearer secret" {
 			t.Errorf("%s %s", r.URL.Path, r.Header.Get("Authorization"))
 		}
-		_ = json.NewEncoder(w).Encode(s.people)
+		_ = json.NewEncoder(w).Encode(map[string]any{"/users/status": s.people, "/stats/daily": s.today, "/stats/total": s.total}[r.URL.Path])
 	}))
 	t.Cleanup(agent.Close)
 	_, port, _ := net.SplitHostPort(agent.Listener.Addr().String())
@@ -281,7 +284,7 @@ func (s *phoneServer) start(first byte) {
 	s.t.Helper()
 	var key ButtonKey
 	key[0], key[4] = first, first
-	s.phone = &Phone{On: true, Links: true, Key: key, Now: func() time.Time { return s.chat.now.Add(s.skew) }, Orders: s.path("orders"), Answers: s.path("answers"), Boot: func() string { return s.boot }}
+	s.phone = &Phone{On: true, Links: true, Key: key, Now: func() time.Time { return s.chat.now.Add(s.skew) }, Orders: s.path("orders"), Answers: s.path("answers"), Boot: func() string { return s.boot }, Facts: func() *Facts { return s.facts }}
 	s.state, _ = LoadState(s.path("state.json"))
 }
 
@@ -446,7 +449,7 @@ func TestARestartOfTheServerHappensOnce(t *testing.T) {
 	s.boot = "boot-2"
 	s.start(1)
 	chat.pass(30*time.Second, s)
-	if text := chat.message("main").text; !strings.Contains(text, "was away for 45 s") || s.reboots() != 1 || len(chat.message("main").keys) != 2 {
+	if text := chat.message("main").text; !strings.Contains(text, "was away for 45 s") || s.reboots() != 1 || len(chat.message("main").keys) != 3 {
 		t.Fatalf("%q, %q", text, s.system)
 	}
 	// The person waits for this, so it is a new message with a sound.
@@ -679,7 +682,7 @@ func TestTheButtonsStayBelow(t *testing.T) {
 	problem()
 	first := chat.message("main").id
 	chat.pass(20*time.Second, s)
-	if last := chat.messages[len(chat.messages)-1]; len(chat.messages) != 2 || last.id == first || len(last.keys) != 2 {
+	if last := chat.messages[len(chat.messages)-1]; len(chat.messages) != 2 || last.id == first || len(last.keys) != 3 {
 		t.Fatalf("%+v", chat.messages)
 	}
 	// A question does not run away below the finger.
@@ -693,7 +696,7 @@ func TestTheButtonsStayBelow(t *testing.T) {
 	// Telegram does not delete a message of the day before yesterday, so that one loses its buttons.
 	chat.refuse["deleteMessage"] = `{"ok":false,"error_code":400,"description":"Bad Request: message can't be deleted"}`
 	chat.pass(questionFor, s)
-	if last := chat.messages[len(chat.messages)-1]; len(chat.messages) != 4 || len(asked.keys) != 0 || !strings.Contains(asked.text, "are below") || len(last.keys) != 2 {
+	if last := chat.messages[len(chat.messages)-1]; len(chat.messages) != 4 || len(asked.keys) != 0 || !strings.Contains(asked.text, "are below") || len(last.keys) != 3 {
 		t.Fatalf("%+v", chat.messages)
 	}
 	// Nothing new, nothing moves.
@@ -730,17 +733,18 @@ func TestLinksFromThePhone(t *testing.T) {
 			chat.pass(20*time.Second, s)
 		}
 	}
-	open("Links")
-	if m := chat.message("main"); m.text != "main: whose link? Page 1 of 2." || len(m.keys) != 9 || m.keys[0][0].Text != "person-0" || len(m.keys[8]) != 2 {
+	const people, send = "People and links", "Send the link and QR code"
+	open(people)
+	if m := chat.message("main"); m.text != "main: people, page 1 of 2" || len(m.keys) != 9 || m.keys[0][0].Text != "person-0 · off" || len(m.keys[8]) != 2 {
 		t.Fatalf("%+v", m)
 	}
-	open("▶", "person-9")
+	open("▶", "person-9", send)
 	link, err := clientprofile.Link(srv, model.User{Username: "person-9", UUID: "00000000-0000-4000-8000-000000000009"}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	// The buttons come again below the link, without a sound.
-	if len(chat.messages) != 2 || !chat.messages[0].picture || len(chat.messages[1].keys) != 2 || chat.silent != 2 || !strings.Contains(chat.messages[0].text, "the link of person-9\n\n"+link+"\n") ||
+	if len(chat.messages) != 2 || !chat.messages[0].picture || len(chat.messages[1].keys) != 3 || chat.silent != 2 || !strings.Contains(chat.messages[0].text, "the link of person-9\n\n"+link+"\n") ||
 		!strings.Contains(chat.messages[0].text, "If this person has a subscription") || !strings.Contains(chat.messages[0].text, "is deleted at") {
 		t.Fatalf("%+v", chat.messages)
 	}
@@ -765,15 +769,15 @@ func TestLinksFromThePhone(t *testing.T) {
 	}
 
 	// The names go by themselves.
-	open("Links")
+	open(people, "person-1")
 	chat.pass(questionFor, s)
-	if text := chat.message("main").text; strings.Contains(text, "whose") {
+	if text := chat.message("main").text; strings.Contains(text, "person") || len(s.phone.page.People) != 0 {
 		t.Fatalf("%q", text)
 	}
 	// The person got a new ID after the list was made: the old button gives nothing.
-	open("Links")
+	open(people)
 	s.people.Users[9].UUID = "00000000-0000-4000-8000-0000000000ff"
-	open("person-0")
+	open("person-0 · off", send)
 	if text := chat.message("main").text; len(chat.messages) != 1 || !strings.Contains(text, "new link") {
 		t.Fatalf("%q", text)
 	}
@@ -822,9 +826,138 @@ func TestLinksFromThePhone(t *testing.T) {
 	}
 	// Another program could listen instead of an agent that was stopped.
 	s.docker.containers["xraykeeper-agent"] = composeContainer(serviceAgent, "xraykeeper", "exited", start)
-	if got := s.root.People.page(t.Context(), 0); got.Result != OrderFailed {
+	if got := s.root.People.page(t.Context(), 0, false); got.Result != OrderFailed {
 		t.Fatalf("%+v", got)
 	}
+}
+
+// The screens of the menu, with names only where links are allowed.
+func TestTheMenu(t *testing.T) {
+	chat := newFalseChat(t)
+	s := newPhoneServer(t, chat, "main", 1)
+	limit := int64(100 << 30)
+	soon, over, long := chat.now.Add(30*time.Hour), chat.now.Add(-30*time.Hour), chat.now.Add(-30*24*time.Hour)
+	for i, one := range []model.UserAccessStatus{
+		{Username: "anna", EffectiveEnabled: true, QuotaEnabled: true, Window30DQuotaByte: limit, Window30DUsageByte: limit / 4},
+		{Username: "boris", EffectiveEnabled: true, QuotaEnabled: true, Window30DQuotaByte: limit, Window30DUsageByte: limit, BlockedByQuota: true, QuotaDay: 5},
+		{Username: "clara", EffectiveEnabled: true, ExpiryAt: &soon},
+		{Username: "dora", Expired: true, ExpiryAt: &over, ExpiryDate: "2027-01-01"},
+		{Username: "emil", Expired: true, ExpiryAt: &long, ExpiryDate: "2026-12-01"},
+		{Username: "fred", EffectiveEnabled: true, QuotaEnabled: true, Window30DQuotaByte: limit, Window30DUsageByte: limit * 9 / 10},
+		{Username: "greta"},
+	} {
+		one.Enabled, one.Email, one.UUID = one.Username != "greta", one.Username+"@global", fmt.Sprintf("00000000-0000-4000-8000-00000000000%d", i)
+		s.people.Users = append(s.people.Users, one)
+	}
+	s.today = []model.UserTraffic{{Email: "anna@global", UplinkBytes: 1 << 20, DownlinkBytes: 3 << 20}, {Email: "gone@global", DownlinkBytes: 4 << 20}}
+	s.total = []model.UserTraffic{{Email: "anna@global", DownlinkBytes: 1 << 30}, {Email: "boris@global", DownlinkBytes: 5 << 30}, {Email: "clara@global"}}
+	s.facts = &Facts{At: chat.now, DockerWorks: true, Traffic: &Traffic{AllowanceBytes: 2 << 40, UsedBytes: 1 << 40},
+		Numbers:    &Numbers{All: 7, Access: 5, Active: 2, Blocked: 1, Near: 2, Ending: 1, Up: 1 << 30, Down: 5 << 30},
+		Containers: []Container{{Service: serviceXray, Started: chat.now.Add(-72 * time.Hour)}, {Service: serviceAgent, Started: chat.now.Add(-time.Hour)}, {Service: serviceWeb, Problem: "is missing"}, {Service: "other", Started: chat.now}}}
+	chat.pass(20*time.Second, s)
+	press := func(text string) *chatMessage {
+		t.Helper()
+		chat.press("main", text)
+		chat.pass(20*time.Second, s)
+		return chat.message("main")
+	}
+	says := func(m *chatMessage, parts ...string) {
+		t.Helper()
+		for _, part := range parts {
+			if !strings.Contains(m.text, part) {
+				t.Fatalf("%q is not in %q", part, m.text)
+			}
+		}
+	}
+	buttons := func(m *chatMessage) string {
+		var all []string
+		for _, row := range m.keys {
+			for _, one := range row {
+				all = append(all, one.Text)
+			}
+		}
+		return strings.Join(all, "|")
+	}
+	const main = "Status|Services|Traffic|People and links|Help|Restart VPN|Restart server"
+	m := press("Status")
+	says(m, "no problems\n\nServices: 3 of 4 run\nPeople: 7, with access 5, active now 2\nLook at: 1 blocked by the limit, 1 near the limit, 1 ending within 2 days\nTraffic in all: 6.0 GB\nTraffic of the month: 1.0 TB of 2.0 TB (50 %)")
+	if buttons(m) != main {
+		t.Fatal(buttons(m))
+	}
+	m = press("Traffic")
+	says(m, "Today (UTC): 8.0 MB (↓ 7.0 MB, ↑ 1.0 MB)\n1. anna 4.0 MB\n\nIn all: 6.0 GB (↓ 6.0 GB, ↑ 0 B)\n1. boris 5.0 GB\n2. anna 1.0 GB\n\nThis month")
+	if m = press("Back"); buttons(m) != main {
+		t.Fatal(buttons(m))
+	}
+
+	if m = press("People and links"); buttons(m) != "⚠️ Need attention: 4|anna · 25 %|boris · blocked|clara · until "+soon.Format(time.DateOnly)+"|dora · ended|emil · ended|fred · 90 %|greta · off|Back" {
+		t.Fatal(buttons(m))
+	}
+	if m = press("⚠️ Need attention: 4"); buttons(m) != "Show everybody|boris · blocked|clara · until "+soon.Format(time.DateOnly)+"|dora · ended|fred · 90 %|Back" {
+		t.Fatal(buttons(m))
+	}
+	says(press("boris · blocked"), "main: boris\n\nAccess: blocked, the traffic limit is used up\nTraffic: 100 GB of 100 GB (100 %), counted from day 5 of the month")
+	if m = press("Back to the list"); !strings.HasPrefix(buttons(m), "Show everybody") {
+		t.Fatal(buttons(m))
+	}
+	says(press("dora · ended"), "Access: ended on 2027-01-01")
+	// The service started again and does not know the list any more.
+	card := chat.message("main")
+	press("Back to the list")
+	old := card.button(t, "fred · 90 %")
+	s.start(1)
+	chat.pressAs(42, 42, "private", card.id, old)
+	if chat.pass(20*time.Second, s); !slices.Contains(chat.notes, "Open the list again.") {
+		t.Fatalf("%q", chat.notes)
+	}
+
+	m = press("Services")
+	says(m, "✅ xray runs for 3 days", "✅ xraykeeper-agent runs for 1 h", "❌ xraykeeper-web is missing", "✅ other")
+	if buttons(m) != "Restart xray|Restart xraykeeper-agent|Back" {
+		t.Fatal(buttons(m))
+	}
+	says(press("Restart xraykeeper-agent"), "restart xraykeeper-agent? The VPN goes on.")
+	m = press("Yes, restart")
+	if says(m, "xraykeeper-agent was restarted at"); len(s.docker.restarts) != 1 || !strings.Contains(s.docker.restarts[0], "xraykeeper-agent") {
+		t.Fatalf("%q", s.docker.restarts)
+	}
+	// A person stopped it meanwhile.
+	press("Services")
+	press("Restart xray")
+	s.docker.containers["xraykeeper-xray"] = composeContainer(serviceXray, "xraykeeper", "exited", start)
+	if says(press("Yes, restart"), "xray is stopped or not on this server", "xraykeeper doctor main"); len(s.docker.restarts) != 1 {
+		t.Fatalf("%q", s.docker.restarts)
+	}
+	says(press("Help"), "help", "Restart VPN, Restart server", "after 2 min")
+
+	// Without links there are numbers and no names, also when somebody presses an old button.
+	press("Back")
+	press("People and links")
+	person := chat.message("main").button(t, "anna · 25 %")
+	s.phone.Links, s.root.Config.Links = false, false
+	chat.pressAs(42, 42, "private", chat.message("main").id, person)
+	chat.pass(20*time.Second, s)
+	chat.pass(questionFor, s)
+	if m = chat.message("main"); buttons(m) != "Status|Services|Traffic|Help|Restart VPN|Restart server" {
+		t.Fatal(buttons(m))
+	}
+	if m = press("Traffic"); !strings.Contains(m.text, "In all: 6.0 GB (↓ 5.0 GB, ↑ 1.0 GB)") || strings.Contains(m.text, "anna") || strings.Contains(m.text, "Today") {
+		t.Fatalf("%q", m.text)
+	}
+	for _, do := range []string{OrderTraffic, OrderPeople, OrderLink} {
+		if got := s.root.do(t.Context(), Order{ID: randomID(), At: chat.now, Do: do}); got.Result != OrderOff {
+			t.Fatalf("%s: %+v", do, got)
+		}
+	}
+	if got := s.root.do(t.Context(), Order{ID: randomID(), At: chat.now, Do: OrderRestartOne, Service: 99}); got.Result != OrderFailed || len(s.docker.restarts) != 1 {
+		t.Fatalf("%+v", got)
+	}
+	// Nothing is known yet.
+	press("Back")
+	s.facts = nil
+	says(press("Services"), "Nothing is known yet")
+	press("Back")
+	says(press("Traffic"), "Nothing is known")
 }
 
 func TestALinkNeverStaysInTheChat(t *testing.T) {

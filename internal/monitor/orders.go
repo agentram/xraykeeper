@@ -19,7 +19,13 @@ const (
 	OrderRestartServer = "restart-server"
 	OrderPeople        = "people"
 	OrderLink          = "link"
+	OrderTraffic       = "traffic"
+	OrderRestartOne    = "restart-service"
 )
+
+// orderServices are the services that can be restarted one by one. An order has only the place in this list, which
+// is inside buttons that are in chats already, so the places stay.
+var orderServices = []string{serviceXray, serviceHAProxy, serviceAgent, serviceWeb, serviceDelivery}
 
 // orderLimits are how often root does something. They are guesses; root counts, not the service.
 var orderLimits = map[string]struct {
@@ -30,6 +36,8 @@ var orderLimits = map[string]struct {
 	OrderRestartVPN:    {3, time.Hour},
 	OrderPeople:        {200, 24 * time.Hour},
 	OrderLink:          {30, 24 * time.Hour},
+	OrderTraffic:       {200, 24 * time.Hour},
+	OrderRestartOne:    {6, time.Hour},
 }
 
 const (
@@ -49,6 +57,10 @@ type Order struct {
 	// Page is a page of people, and Person one of them; see personNumber.
 	Page   uint32 `json:"page,omitempty"`
 	Person uint32 `json:"person,omitempty"`
+	// Attention leaves only the people who need it on the pages.
+	Attention bool `json:"attention,omitempty"`
+	// Service is a place in orderServices.
+	Service uint32 `json:"service,omitempty"`
 }
 
 // How an order ended.
@@ -76,6 +88,11 @@ type Answer struct {
 	Page   uint32   `json:"page,omitempty"`
 	Pages  uint32   `json:"pages,omitempty"`
 	People []Person `json:"people,omitempty"`
+	// Attention is how many people need it.
+	Attention int `json:"attention,omitempty"`
+	// The traffic of today and in all.
+	Today *Use `json:"today,omitempty"`
+	Total *Use `json:"total,omitempty"`
 	// The link of one person.
 	Link *PersonLink `json:"link,omitempty"`
 }
@@ -161,7 +178,7 @@ func (o Orderer) take(path string) (Order, error) {
 }
 
 func (o Orderer) do(ctx context.Context, order Order) Answer {
-	people := order.Do == OrderPeople || order.Do == OrderLink
+	people := order.Do == OrderPeople || order.Do == OrderLink || order.Do == OrderTraffic
 	if !o.Config.Remote || people && !o.Config.Links {
 		return Answer{Result: OrderOff}
 	}
@@ -214,9 +231,13 @@ func (o Orderer) do(ctx context.Context, order Order) Answer {
 	case OrderRestartServer:
 		return Answer{Result: o.restartServer(ctx)}
 	case OrderPeople:
-		return o.People.page(ctx, order.Page)
+		return o.People.page(ctx, order.Page, order.Attention)
 	case OrderLink:
 		return o.People.link(ctx, order.Person)
+	case OrderTraffic:
+		return o.People.traffic(ctx)
+	case OrderRestartOne:
+		return Answer{Result: o.restartOnly(ctx, order.Service)}
 	}
 	return Answer{Result: OrderFailed}
 }
@@ -233,31 +254,53 @@ func (o Orderer) dockerIsDown(ctx context.Context) bool {
 	return Collector{Answer: logTimeout, Systemctl: o.Systemctl}.dockerIsDown(ctx)
 }
 
+// restartOnly restarts one service.
+func (o Orderer) restartOnly(ctx context.Context, place uint32) string {
+	if int(place) >= len(orderServices) {
+		return OrderFailed
+	}
+	result, _ := o.restartService(ctx, o.docker(), orderServices[place])
+	return result
+}
+
+// restartService restarts a service that is ours and runs. here is false when this server does not have it.
+func (o Orderer) restartService(ctx context.Context, client *http.Client, service string) (result string, here bool) {
+	details, err := o.find(ctx, client, service)
+	var status statusError
+	switch {
+	case errors.Is(err, errNotOurs), errors.As(err, &status) && status == http.StatusNotFound:
+		return OrderStopped, false
+	case errors.Is(err, errStopped):
+		return OrderStopped, true
+	case errors.Is(err, errNotUp):
+		return OrderNotUp, true
+	case err != nil:
+		o.Logger.Error("restart", "service", service, "error", err)
+		return OrderFailed, true
+	case o.restartNow(ctx, client, service, details).Result != Repaired:
+		return OrderFailed, true
+	}
+	return OrderDone, true
+}
+
 // restartVPN restarts what people are connected to: Xray, and HAProxy on an entry server. What a person
 // stopped stays stopped. It is done only when everything that belongs to this server was restarted.
 func (o Orderer) restartVPN(ctx context.Context) string {
 	client := o.docker()
 	restarted, stopped, notUp := 0, 0, 0
 	for _, service := range []string{serviceXray, serviceHAProxy} {
-		details, err := o.find(ctx, client, service)
-		var status statusError
+		result, here := o.restartService(ctx, client, service)
 		switch {
-		case errors.Is(err, errNotOurs), errors.As(err, &status) && status == http.StatusNotFound:
-			continue // not a part of this server
-		case errors.Is(err, errStopped):
+		case !here:
+		case result == OrderStopped:
 			stopped++
-			continue
-		case errors.Is(err, errNotUp):
+		case result == OrderNotUp:
 			notUp++
-			continue
-		case err != nil:
-			o.Logger.Error("restart", "service", service, "error", err)
+		case result == OrderFailed:
 			return OrderFailed
+		default:
+			restarted++
 		}
-		if o.restartNow(ctx, client, service, details).Result != Repaired {
-			return OrderFailed
-		}
-		restarted++
 	}
 	switch {
 	case restarted > 0 && stopped+notUp > 0:

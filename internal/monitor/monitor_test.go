@@ -340,7 +340,9 @@ func TestCollect(t *testing.T) {
 		case "/metrics":
 			_, _ = io.WriteString(w, "xraykeeper_agent_user_quota_percent{email=\"anna@example.com\"} 5\nxraykeeper_agent_traffic_allowance_bytes 1e+12\nxraykeeper_agent_traffic_allowance_used_bytes 5e+11\n"+
 				"xraykeeper_agent_runtime_operations_total{operation=\"add\",result=\"error\"} 2\nxraykeeper_agent_runtime_operations_total{operation=\"add\",result=\"success\"} 9\n"+
-				"xraykeeper_agent_quota_blocked_users 3\nxraykeeper_agent_users_expiring_2d 1\n")
+				"xraykeeper_agent_quota_blocked_users 3\nxraykeeper_agent_users_expiring_2d 1\nxraykeeper_agent_quota_users_over_80 4\nxraykeeper_agent_users_active 2\n"+
+				"xraykeeper_agent_user_effective_enabled{email=\"anna@example.com\",expiry_date=\"none\"} 1\nxraykeeper_agent_user_effective_enabled{email=\"boris@example.com\",expiry_date=\"none\"} 0\n"+
+				"xraykeeper_agent_user_total_traffic_bytes{direction=\"uplink\",email=\"anna@example.com\"} 1\nxraykeeper_agent_user_total_traffic_bytes{direction=\"downlink\",email=\"anna@example.com\"} 2\nxraykeeper_agent_user_total_traffic_bytes{direction=\"total\",email=\"anna@example.com\"} 3\n")
 		case "/ha/status":
 			if r.Header.Get("Authorization") != "Bearer "+token {
 				w.WriteHeader(http.StatusUnauthorized)
@@ -401,9 +403,9 @@ func TestCollect(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := `{"at":"2027-01-10T12:00:00Z","installed":true,"docker_works":true,` +
-		`"containers":[{"service":"haproxy"},{"service":"xray","problem":"keeps restarting"},{"service":"xraykeeper-agent"},{"service":"xraykeeper-web","problem":"is missing"}],` +
+		`"containers":[{"service":"haproxy","started":"2027-01-10T11:00:00Z"},{"service":"xray","problem":"keeps restarting","started":"2027-01-10T11:59:50Z"},{"service":"xraykeeper-agent","started":"2027-01-10T11:00:00Z"},{"service":"xraykeeper-web","problem":"is missing"}],` +
 		`"agent":{"answers":true,"xray_answers":true,"change_errors":2},"traffic":{"allowance_bytes":1000000000000,"used_bytes":500000000000},` +
-		`"backends":{"usable":1,"all":3},"connections":{"count":7,"limit":100},"people":{"blocked":3,"ending":1},"target":"example.com:443",` +
+		`"backends":{"usable":1,"all":3},"connections":{"count":7,"limit":100},"people":{"blocked":3,"ending":1},"numbers":{"all":2,"access":0,"active":2,"blocked":3,"near":4,"ending":1,"up":1,"down":2},"target":"example.com:443",` +
 		`"answers":{"docker":true,"haproxy":true,"xray":true,"xraykeeper-agent":true}}`
 	if string(raw) != want {
 		t.Fatalf("facts\n%s\nwant\n%s", raw, want)

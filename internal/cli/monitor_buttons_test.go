@@ -38,7 +38,7 @@ func TestMonitorOnOffersTheButtonsOnce(t *testing.T) {
 	b := newFalseBot(t, f)
 	offered, answer := 0, "no"
 	ask = func(_ io.Writer, question string) string {
-		if strings.Contains(question, "Buttons in the chat") {
+		if strings.Contains(question, "A menu in the chat") {
 			offered++
 			return answer
 		}
@@ -126,7 +126,7 @@ func TestButtonsNeedTheChatOfOnePerson(t *testing.T) {
 	}
 	state := monitor.State{Saved: time.Now(), Phone: &monitor.PhoneState{Problem: monitor.PressesWebhook}}
 	*look = strings.Replace(monitorStateOf(t, state), "SYSTEMD=1\n", "SYSTEMD=1\nORDERS=active\nLINKS=1\n", 1)
-	if out, err := f.run(t, "monitor", "status", "main"); err != nil || !strings.Contains(out, "restart the VPN and the server and send links of people") || !strings.Contains(out, "(a webhook)") {
+	if out, err := f.run(t, "monitor", "status", "main"); err != nil || !strings.Contains(out, "restart the VPN and the server, and show people and send their links") || !strings.Contains(out, "(a webhook)") {
 		t.Fatalf("%s, %v", out, err)
 	}
 	if out, err := f.run(t, "monitor", "status", "main", "--json"); err != nil || !strings.Contains(out, `"remote": true`) || !strings.Contains(out, `"links": true`) || !strings.Contains(out, `"buttons_problem": "webhook"`) {

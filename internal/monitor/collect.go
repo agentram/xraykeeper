@@ -276,7 +276,7 @@ func (c Collector) containers(ctx context.Context) ([]Container, error) {
 			}
 			return nil, err
 		}
-		found[service] = Container{Service: service, started: details.State.StartedAt,
+		found[service] = Container{Service: service, Started: details.State.StartedAt,
 			Problem: containerProblem(details.State.Status, details.RestartCount, c.Now().Sub(details.State.StartedAt))}
 	}
 	for _, service := range c.services() {
@@ -349,7 +349,7 @@ func (c Collector) agent(ctx context.Context, env map[string]string, facts *Fact
 	}
 }
 
-// metrics reads a few numbers. The others name people, so they are passed over line by line.
+// metrics reads a few numbers. Others name people: of them only the sums are kept, line by line.
 func metrics(ctx context.Context, client *http.Client, base string, facts *Facts) {
 	response, err := get(ctx, client, base+"/metrics", "")
 	if err != nil {
@@ -357,11 +357,17 @@ func metrics(ctx context.Context, client *http.Client, base string, facts *Facts
 	}
 	defer response.Body.Close()
 	const failed = "xraykeeper_agent_runtime_operations_total{"
-	values, errorsSeen := map[string]float64{}, 0.0
+	values, errorsSeen, numbers := map[string]float64{}, 0.0, Numbers{}
 	scanner := bufio.NewScanner(io.LimitReader(response.Body, 64<<20))
 	for scanner.Scan() {
 		name, value, _ := strings.Cut(scanner.Text(), " ")
 		ours := strings.HasPrefix(name, "xraykeeper_agent_") && !strings.Contains(name, "{")
+		if strings.HasPrefix(name, "xraykeeper_agent_user_") && !ours {
+			if number, err := strconv.ParseFloat(strings.TrimSpace(value), 64); err == nil {
+				numbers.add(strings.TrimPrefix(name, "xraykeeper_agent_user_"), number)
+			}
+			continue
+		}
 		if !ours && (!strings.HasPrefix(name, failed) || !strings.Contains(name, `result="error"`)) {
 			continue
 		}
@@ -386,6 +392,26 @@ func metrics(ctx context.Context, client *http.Client, base string, facts *Facts
 	}
 	if all("quota_blocked_users", "users_expiring_2d") {
 		facts.People = &People{Blocked: int(values["quota_blocked_users"]), Ending: int(values["users_expiring_2d"])}
+	}
+	if facts.People != nil && all("quota_users_over_80", "users_active") {
+		numbers.Blocked, numbers.Ending = facts.People.Blocked, facts.People.Ending
+		numbers.Access = max(0, numbers.Access-numbers.Blocked) // the agent counts a blocked person as one with access
+		numbers.Near, numbers.Active = int(values["quota_users_over_80"]), int(values["users_active"])
+		facts.Numbers = &numbers
+	}
+}
+
+// add counts one line of a person.
+func (n *Numbers) add(name string, value float64) {
+	switch {
+	case strings.HasPrefix(name, "effective_enabled{"):
+		n.All++
+		n.Access += int(value)
+	case !strings.HasPrefix(name, "total_traffic_bytes{"):
+	case strings.Contains(name, `direction="uplink"`):
+		n.Up += value
+	case strings.Contains(name, `direction="downlink"`):
+		n.Down += value
 	}
 }
 

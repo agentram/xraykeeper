@@ -43,7 +43,7 @@ var texts = map[string]Text{
 	"DELIVERY_UNAVAILABLE":           {"no server delivers subscriptions", "Turn it on: `xraykeeper server delivery <server> --enable`."},
 	"DELIVERY_HELD":                  {"the workspace came from a copy, so its subscriptions are not sent to the server until you confirm it", "Check that the copy has everybody: `xraykeeper user list`. Then run `xraykeeper subscription sync`."},
 	"DELIVERY_HOST_ACTIVE":           {"this server delivers subscriptions", "Turn that off first: `xraykeeper server delivery <server> --disable`."},
-	"SUBSCRIPTION_NO_READY_PROFILES": {"no server can give this user a profile", "Check that the user is enabled, not expired and within the traffic limit, and that a server is deployed and answers: `xraykeeper user show --username <user>`."},
+	"SUBSCRIPTION_NO_READY_PROFILES": {"no server can give this user a profile", "Check that a server is part of the subscriptions, `xraykeeper server subscription <server>` and then `xraykeeper deploy <server>`, and that the user has access there: `xraykeeper user show --server <server> --username <user>`."},
 	"SUBSCRIPTION_NODE_UNAVAILABLE":  {"some servers did not answer; their last published profiles were kept", "Run `xraykeeper subscription sync` when they answer."},
 	"SUBSCRIPTION_USER_NOT_FOUND":    {"no server has this user", "Check the name: `xraykeeper user list`."},
 	"ADDRESS_CHOICE_REQUIRED":        {"the user has a subscription, and nobody said whether its address stays", "Add `--new-address` when somebody else got the address or a phone is lost, or `--keep-address` when not."},

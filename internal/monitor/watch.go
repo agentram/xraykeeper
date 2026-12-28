@@ -49,6 +49,9 @@ type Watcher struct {
 func (w *Watcher) Run(ctx context.Context) {
 	ticker := time.NewTicker(Every)
 	defer ticker.Stop()
+	if w.Phone != nil {
+		w.Phone.Facts = func() *Facts { return w.facts }
+	}
 	w.Round(ctx)
 	for {
 		var phone <-chan time.Time

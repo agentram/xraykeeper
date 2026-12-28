@@ -73,8 +73,8 @@ without a token the server only looks. The bot is for all servers.
 The server also restarts a service of XrayKeeper that runs but does not answer, three times in six hours at
 most. It never restarts itself. --no-repair turns that off, --repair turns it on again.
 
---remote puts buttons into your chat with the bot that restart the VPN or the server. With --links they also send
-the link of a person, so names and links pass through Telegram. Both are off by default.
+--remote puts a menu into your chat with the bot: status, services, traffic, and restarts. With --links it also shows the
+people and sends their links, so names and links pass through Telegram. Both are off by default.
 
 On a server with Prometheus and Grafana it shows a plan and asks before it takes their place: they go only after
 the new monitoring has sent a message. --dry-run shows the plan and changes nothing.
@@ -141,9 +141,9 @@ or --set xray-for=5m; --set disk=default takes the change back. The limits are:
 type buttonOptions struct{ remote, noRemote, links, noLinks bool }
 
 func (o *buttonOptions) register(cmd *cobra.Command) {
-	cmd.Flags().BoolVar(&o.remote, "remote", false, "Buttons in the chat that restart the VPN or the server")
+	cmd.Flags().BoolVar(&o.remote, "remote", false, "A menu in the chat: status, services, traffic, restarts")
 	cmd.Flags().BoolVar(&o.noRemote, "no-remote", false, "No buttons in the chat (the default), after --remote")
-	cmd.Flags().BoolVar(&o.links, "links", false, "With --remote: a button that sends the link and QR code of a person")
+	cmd.Flags().BoolVar(&o.links, "links", false, "With --remote: also the people, with link and QR code")
 	cmd.Flags().BoolVar(&o.noLinks, "no-links", false, "No links through the chat (the default), after --links")
 }
 
@@ -492,7 +492,7 @@ func (a *App) wantsButtons(servers []model.Server, first map[int64]bool, connect
 		}
 		asked = asked || !settings.Remote && (connected || first[srv.ID])
 	}
-	return asked && askYes(a.output(), "Buttons in the chat can restart the VPN or the whole server when you have only your phone. Whoever can open\nyour Telegram can press them too. Turn them on?")
+	return asked && askYes(a.output(), "A menu in the chat shows the state and restarts the VPN or the whole server when you have only your phone. Whoever can open\nyour Telegram can press them too. Turn them on?")
 }
 
 // askHeartbeat asks once for the address of the signs of life.
@@ -1039,9 +1039,9 @@ func (row monitorStatus) text() string {
 		fmt.Fprintf(&b, "  A service that hangs is not restarted; `xraykeeper monitor on %s --repair` changes that.\n", row.Server)
 	}
 	if row.Remote {
-		what := "restart the VPN and the server"
+		what := "show the state and restart the VPN and the server"
 		if row.Links {
-			what += " and send links of people"
+			what += ", and show people and send their links"
 		}
 		fmt.Fprintf(&b, "  Buttons in the chat %s; `xraykeeper monitor on %s --no-remote` turns them off.\n", what, row.Server)
 		if why := monitor.PressesText(row.ButtonsProblem); why != "" {

@@ -105,33 +105,37 @@ For a script or a group: `monitor on --all --token-file <file> --chat-id <number
 
 ### Buttons in the chat
 
-When you have only your phone, the bot can restart the VPN or the whole server, and send a person the link again. Both
-are off until you turn them on:
+When you have only your phone, the bot has a menu: the state and the numbers of each server, restarts, and the people with
+their links. It is off until you turn it on:
 
 ```bash
-./xraykeeper monitor on --all --remote             # restart the VPN or the server
-./xraykeeper monitor on --all --remote --links     # also links and QR codes
-./xraykeeper monitor on --all --no-remote          # all buttons off; --no-links: only the links
+./xraykeeper monitor on --all --remote             # state, services, traffic, restarts
+./xraykeeper monitor on --all --remote --links     # also people, links and QR codes
+./xraykeeper monitor on --all --no-remote          # all buttons off; --no-links: only the people
 ```
 
 Servers that still have the old bot with the same token take presses away from the others, so replace the monitoring on
 all of them first.
 
-Every server then has one message in the chat that shows its state and changes in place. Pin it, so you find it when it
-matters. If it is gone, a new one comes within an hour, or at once with `monitor test`.
+Every server then has one message in the chat that shows its state and changes in place. It moves to the end of the chat
+when the server sends something. If it is gone, a new one comes within an hour, or at once with `monitor test`.
 
 | Button | What happens | At most |
 |---|---|---|
-| Status | the open problems, looked up now | |
+| Status | open problems, services, people, who needs attention, traffic | |
+| Services | what runs and since when; restarts one service, and asks first | 6 times an hour |
+| Traffic | in all, and the allowance of the month. With `--links` also today, and who used the most | 200 times a day |
+| People and links | with `--links`: access, end and traffic of each person, and who needs attention: blocked, from 80 % of the limit on, or the access ends within 2 days or ended in the last 7. A name opens the person, and from there comes the link with the QR code | 200 pages and 30 links a day |
 | Restart VPN | asks first; restarts Xray, and HAProxy on an entry server. Connections break for a few seconds | 3 times an hour |
 | Restart server | asks first; the message says when the server is back | once an hour |
-| Links | the people of this server; a press on a name sends the link and the QR code | 30 links a day |
 
-- An answer takes up to 15 seconds, the next ones about 4. The question ends after 2 minutes, and each "Yes" works once.
+- An answer takes up to 15 seconds, the next ones about 4. Every screen goes back to the state after 2 minutes, a question
+  ends then too, and each "Yes" works once.
+- Numbers are up to a minute old.
 - Only your own chat with the bot counts. Buttons do not work in a group.
 - What a person stopped stays stopped. Nothing is restarted during a deploy, an update, a return to a backup or an
   installation of packages.
-- `xraykeeper-agent` has to work for the links; the restarts work without it.
+- `xraykeeper-agent` has to work for the people and the traffic; the restarts work without it.
 - When the settings of this computer and of the server differ, the bot sends no plain link and asks for a deploy.
 - The link is the subscription when this computer knows its address and the server delivers it. Otherwise it is the plain
   link, and the message says so. Copying the subscriptions to the server renews the addresses there.
@@ -140,8 +144,8 @@ matters. If it is gone, a new one comes within an hour, or at once with `monitor
 in Telegram. Somebody with only the token of the bot cannot press or make buttons, because every server signs them with a
 key of its own, but can read what is pressed and write as the bot.
 
-**What Telegram sees.** With `--links`, the names of the people and the links that you ask for pass through Telegram, which
-can read messages of bots. The message with a link is deleted after 10 minutes, and before the bot is changed or the
+**What Telegram sees.** Without `--links` only numbers. With it, the names of the people with their access and traffic, and
+the links that you ask for, pass through Telegram, which can read messages of bots. The message with a link is deleted after 10 minutes, and before the bot is changed or the
 monitoring is removed. When Telegram cannot be reached at that moment, the command says that a link stays. What the phone or
 Telegram kept is not deleted. The link itself goes on working. `xraykeeper user new-link` ends one that got into wrong hands.
 

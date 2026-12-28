@@ -20,7 +20,14 @@ const (
 	buttonRestartVPN
 	buttonRestartServer
 	buttonPeople
-	buttonPerson
+	buttonPerson // sends the link
+	buttonServices
+	buttonTraffic
+	buttonAskService
+	buttonRestartService
+	buttonHelp
+	buttonAttention // a page of the people who need it
+	buttonCard
 )
 
 // The parts of the data of a button: the server, what it does, for what, until when, and the code. Telegram

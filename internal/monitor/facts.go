@@ -72,6 +72,7 @@ type Facts struct {
 	Connections *Connections `json:"connections,omitempty"`
 	Certificate *Certificate `json:"certificate,omitempty"`
 	People      *People      `json:"people,omitempty"`
+	Numbers     *Numbers     `json:"numbers,omitempty"`
 	// Target is the site that REALITY shows to strangers, as host:port.
 	Target string `json:"target,omitempty"`
 	// Answers says which services answer; one that is missing is not known.
@@ -84,8 +85,8 @@ type Facts struct {
 type Container struct {
 	Service string `json:"service"`
 	Problem string `json:"problem,omitempty"`
-
-	started time.Time
+	// Started is when it was started last.
+	Started time.Time `json:"started,omitzero"`
 }
 
 // Agent is what xraykeeper-agent says about itself and about Xray.
@@ -94,6 +95,18 @@ type Agent struct {
 	XrayAnswers bool `json:"xray_answers"`
 	// ChangeErrors counts what failed when the agent changed users in Xray, since the agent started.
 	ChangeErrors *float64 `json:"change_errors,omitempty"`
+}
+
+// Numbers are what the chat shows about the people. They name nobody.
+type Numbers struct {
+	All     int     `json:"all"`
+	Access  int     `json:"access"`
+	Active  int     `json:"active"` // had traffic when the agent counted last
+	Blocked int     `json:"blocked"`
+	Near    int     `json:"near"` // from 80 % of their limit on, also the blocked ones
+	Ending  int     `json:"ending"`
+	Up      float64 `json:"up"`
+	Down    float64 `json:"down"`
 }
 
 // People are numbers for a message, never names.

@@ -49,7 +49,10 @@ const (
 )
 
 // orderWait is how long an answer of root can take. The unit has 5 minutes, see internal/deploy.
-var orderWait = map[string]time.Duration{OrderRestartVPN: 6 * time.Minute, OrderRestartServer: 10 * time.Minute, OrderPeople: 30 * time.Second, OrderLink: 30 * time.Second}
+var orderWait = map[string]time.Duration{
+	OrderRestartVPN: 6 * time.Minute, OrderRestartOne: 6 * time.Minute, OrderRestartServer: 10 * time.Minute,
+	OrderPeople: 30 * time.Second, OrderLink: 30 * time.Second, OrderTraffic: 30 * time.Second,
+}
 
 // PhoneState is what the service remembers about the buttons. It has no names and no links.
 type PhoneState struct {
@@ -120,6 +123,7 @@ type Phone struct {
 	Answers string // the folder with the answers of root
 	Boot    func() string
 	Now     func() time.Time
+	Facts   func() *Facts // what is known about this server, or nil
 
 	next, quickUntil time.Time
 	webhookUntil     time.Time // until then nobody asks for presses, because another program gets them
@@ -128,6 +132,7 @@ type Phone struct {
 	wait       time.Duration
 	failed     bool  // in this step
 	view       *view // what the message shows instead of the state
+	page       pageOfPeople
 	looked     time.Time
 	shown      string
 	shownAt    time.Time
@@ -136,7 +141,13 @@ type Phone struct {
 	order      *Order // written after the message says so
 }
 
-// view is a question or a page of people. It is only in memory.
+// pageOfPeople is the last list, as long as somebody looks at it. It is only in memory.
+type pageOfPeople struct {
+	Answer
+	attention bool
+}
+
+// view is a question or another screen. It is only in memory.
 type view struct {
 	text  string
 	rows  [][]key
@@ -322,13 +333,13 @@ func (p *Phone) pressed(d *PhoneState, s *Sender, b button, id string, now time.
 	if d.Waiting != nil && b.do != buttonStatus {
 		return "The server still works on the last order."
 	}
-	if !p.Links && (b.do == buttonPeople || b.do == buttonPerson) {
+	if names := []byte{buttonPeople, buttonAttention, buttonCard, buttonPerson}; !p.Links && slices.Contains(names, b.do) {
 		return "Links are off on this server."
 	}
-	question := func(yes byte, text string) {
+	question := func(yes byte, arg uint32, text string) {
 		until := now.Add(questionFor)
 		p.view = &view{text: s.Label + ": " + text, until: until, rows: [][]key{{
-			{"Yes, restart", p.Key.data(s.ChatID, button{do: yes, arg: randomNumber(), end: seconds(until)})},
+			{"Yes, restart", p.Key.data(s.ChatID, button{do: yes, arg: arg, end: seconds(until)})},
 			{"No", p.Key.data(s.ChatID, button{do: buttonStatus})},
 		}}}
 	}
@@ -341,21 +352,46 @@ func (p *Phone) pressed(d *PhoneState, s *Sender, b button, id string, now time.
 	case buttonStatus:
 		p.view, p.looked, d.News = nil, now, ""
 	case buttonAskVPN:
-		question(buttonRestartVPN, "restart the VPN? All connections end for a few seconds, and the apps connect again.")
+		question(buttonRestartVPN, randomNumber(), "restart the VPN? All connections end for a few seconds, and the apps connect again.")
 	case buttonAskServer:
-		question(buttonRestartServer, "restart the whole server? The VPN is off until it is back. If it does not come back, only the panel of the provider helps.")
-	case buttonRestartVPN, buttonRestartServer:
+		question(buttonRestartServer, randomNumber(), "restart the whole server? The VPN is off until it is back. If it does not come back, only the panel of the provider helps.")
+	case buttonAskService:
+		if int(b.arg) >= len(orderServices) {
+			return "This is not known here."
+		}
+		// The place, and a number that makes every question another one.
+		question(buttonRestartService, b.arg|randomNumber()<<8, "restart "+orderServices[b.arg]+"? "+restartMeans[orderServices[b.arg]])
+	case buttonRestartVPN, buttonRestartServer, buttonRestartService:
 		if d.handled(id) {
 			return "This was ordered already."
 		}
 		d.Handled = append(d.Handled, Handled{ID: id, Until: now.Add(pressKept).UTC()})
-		do := OrderRestartVPN
-		if b.do == buttonRestartServer {
-			do = OrderRestartServer
+		switch b.do {
+		case buttonRestartVPN:
+			order(Order{ID: id, Do: OrderRestartVPN})
+		case buttonRestartServer:
+			order(Order{ID: id, Do: OrderRestartServer})
+		default:
+			order(Order{ID: id, Do: OrderRestartOne, Service: b.arg & 0xff})
 		}
-		order(Order{ID: id, Do: do})
-	case buttonPeople:
-		order(Order{ID: randomID(), Do: OrderPeople, Page: b.arg})
+	case buttonServices:
+		p.view = p.services(s, now)
+	case buttonHelp:
+		p.view = &view{text: s.Label + ": " + p.help(), until: now.Add(questionFor), rows: [][]key{{p.back(s)}}}
+	case buttonTraffic:
+		if p.Links {
+			order(Order{ID: randomID(), Do: OrderTraffic})
+		} else {
+			p.view = p.traffic(s, Answer{}, now)
+		}
+	case buttonPeople, buttonAttention:
+		order(Order{ID: randomID(), Do: OrderPeople, Page: b.arg, Attention: b.do == buttonAttention})
+	case buttonCard:
+		at := slices.IndexFunc(p.page.People, func(one Person) bool { return one.Number == b.arg })
+		if at < 0 {
+			return "Open the list again."
+		}
+		p.view = p.card(s, p.page.People[at], now)
 	case buttonPerson:
 		order(Order{ID: randomID(), Do: OrderLink, Person: b.arg})
 	}
@@ -429,13 +465,15 @@ func away(d time.Duration) string {
 
 func (p *Phone) take(ctx context.Context, state *State, s *Sender, waiting Waiting, answer Answer, now time.Time, save func() kept) {
 	d := state.Phone
-	if waiting.Do == OrderRestartVPN || waiting.Do == OrderRestartServer {
+	if waiting.Do == OrderRestartVPN || waiting.Do == OrderRestartOne || waiting.Do == OrderRestartServer {
 		d.Move = MoveQuiet
 	}
 	switch {
 	case answer.Result == OrderTooMany:
 		limit := orderLimits[waiting.Do]
 		d.News = fmt.Sprintf("That is allowed %s in %s, so nothing was done.", times(limit.times), short(limit.within))
+	case waiting.Do == OrderRestartOne && answer.Result != OrderDone && serviceNews[answer.Result] != "":
+		d.News = serviceOf(waiting) + serviceNews[answer.Result] + " Next: " + commandFor(s, doctorCommand)
 	case answer.Result != OrderDone:
 		if d.News = orderNews[answer.Result]; d.News == "" {
 			d.News = "That did not work."
@@ -451,8 +489,13 @@ func (p *Phone) take(ctx context.Context, state *State, s *Sender, waiting Waiti
 		}
 	case waiting.Do == OrderRestartVPN:
 		d.News = "The VPN was restarted at " + clock(now) + "."
+	case waiting.Do == OrderRestartOne:
+		d.News = serviceOf(waiting) + " was restarted at " + clock(now) + "."
 	case waiting.Do == OrderPeople:
-		p.view = p.list(s, answer, now)
+		p.page = pageOfPeople{answer, waiting.Attention}
+		p.view = p.list(s, now)
+	case waiting.Do == OrderTraffic:
+		p.view = p.traffic(s, answer, now)
 	case waiting.Do == OrderLink && answer.Link != nil:
 		d.News = p.sendLink(ctx, state, s, *answer.Link, now, save)
 	}
@@ -467,31 +510,6 @@ func times(n int) string {
 		return "once"
 	}
 	return strconv.Itoa(n) + " times"
-}
-
-// list shows a page of people.
-func (p *Phone) list(s *Sender, answer Answer, now time.Time) *view {
-	v := &view{text: s.Label + ": whose link?", until: now.Add(questionFor)}
-	if len(answer.People) == 0 {
-		v.text = s.Label + ": nobody is on this server."
-	}
-	if answer.Pages > 1 {
-		v.text += fmt.Sprintf(" Page %d of %d.", answer.Page+1, answer.Pages)
-	}
-	end := seconds(v.until)
-	for _, person := range answer.People {
-		v.rows = append(v.rows, []key{{person.Name, p.Key.data(s.ChatID, button{do: buttonPerson, arg: person.Number, end: end})}})
-	}
-	var last []key
-	if answer.Page > 0 {
-		last = append(last, key{"◀", p.Key.data(s.ChatID, button{do: buttonPeople, arg: answer.Page - 1})})
-	}
-	last = append(last, key{"Close", p.Key.data(s.ChatID, button{do: buttonStatus})})
-	if answer.Page+1 < answer.Pages {
-		last = append(last, key{"▶", p.Key.data(s.ChatID, button{do: buttonPeople, arg: answer.Page + 1})})
-	}
-	v.rows = append(v.rows, last)
-	return v
 }
 
 // sendLink sends the link with its QR code. The message comes first without them, and its number is saved: an answer
@@ -644,6 +662,9 @@ func (p *Phone) text(state *State, s *Sender) string {
 	case d.Waiting != nil && d.Waiting.Do == OrderRestartVPN:
 		b.WriteString("the VPN restarts now.")
 		return b.String()
+	case d.Waiting != nil && d.Waiting.Do == OrderRestartOne:
+		b.WriteString(serviceOf(*d.Waiting) + " restarts now.")
+		return b.String()
 	case d.Waiting != nil:
 		b.WriteString("one moment.")
 		return b.String()
@@ -659,6 +680,9 @@ func (p *Phone) text(state *State, s *Sender) string {
 			break
 		}
 		b.WriteString(line)
+	}
+	if !p.looked.IsZero() {
+		b.WriteString(p.numbers())
 	}
 	if state.Phone.News != "" {
 		b.WriteString("\n\n" + state.Phone.News)
@@ -679,11 +703,14 @@ func (p *Phone) text(state *State, s *Sender) string {
 // order runs there are none.
 func (p *Phone) keys(chat string) [][]key {
 	one := func(text string, do byte) key { return key{text, p.Key.data(chat, button{do: do})} }
-	rows := [][]key{{one("Status", buttonStatus)}, {one("Restart VPN", buttonAskVPN), one("Restart server", buttonAskServer)}}
+	second := []key{one("Help", buttonHelp)}
 	if p.Links {
-		rows[0] = append(rows[0], one("Links", buttonPeople))
+		second = []key{one("People and links", buttonPeople), one("Help", buttonHelp)}
 	}
-	return rows
+	return [][]key{
+		{one("Status", buttonStatus), one("Services", buttonServices), one("Traffic", buttonTraffic)}, second,
+		{one("Restart VPN", buttonAskVPN), one("Restart server", buttonAskServer)},
+	}
 }
 
 // show brings the message in the chat up to date. A new one is sent when the old one is gone or has to move.
@@ -691,6 +718,9 @@ func (p *Phone) show(ctx context.Context, state *State, s *Sender, now time.Time
 	d := state.Phone
 	if p.view != nil && !now.Before(p.view.until) {
 		p.view = nil
+	}
+	if p.view == nil {
+		p.page = pageOfPeople{}
 	}
 	if !p.looked.IsZero() && now.Sub(p.looked) >= questionFor {
 		p.looked = time.Time{}
