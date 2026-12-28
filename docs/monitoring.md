@@ -114,6 +114,9 @@ are off until you turn them on:
 ./xraykeeper monitor on --all --no-remote          # all buttons off; --no-links: only the links
 ```
 
+Servers that still have the old bot with the same token take presses away from the others, so replace the monitoring on
+all of them first.
+
 Every server then has one message in the chat that shows its state and changes in place. Pin it, so you find it when it
 matters. If it is gone, a new one comes within an hour, or at once with `monitor test`.
 

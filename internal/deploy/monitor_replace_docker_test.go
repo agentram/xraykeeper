@@ -81,8 +81,8 @@ func TestTheOldMonitoringGoesAndComesBack(t *testing.T) {
 		pkg := s.monitorPackage(monitor.Config{Label: "main"})
 		const timer = "test -e " + conntrackTimer
 		// Version 2.4.0 has the same compose file and the same command without the writer of the connection numbers.
-		up240 := strings.Replace(buildMonitoringUpCommand(), installConntrackWriter()+"; ", "", 1)
-		if up240 == buildMonitoringUpCommand() || strings.Contains(up240, "conntrack") {
+		up240 := strings.NewReplacer(installConntrackWriter()+"; ", "", refuseBesideMonitor, "").Replace(buildMonitoringUpCommand())
+		if up240 == buildMonitoringUpCommand() || strings.Contains(up240, "conntrack") || strings.Contains(up240, "small monitoring") {
 			t.Fatal(up240)
 		}
 		s.sh(up240)
@@ -140,6 +140,7 @@ func TestTheOldMonitoringGoesAndComesBack(t *testing.T) {
 
 			// A deploy does not start it again, and the new monitoring goes on.
 			s.sh(buildDeployUpCommand())
+			s.sh("! (" + buildMonitoringUpCommand() + ")")
 			if look := s.look(); len(look.OldStack) != 0 || !look.Runs {
 				t.Fatalf("%+v", look)
 			}
