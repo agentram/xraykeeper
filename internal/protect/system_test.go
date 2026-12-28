@@ -25,6 +25,10 @@ func TestSettings(t *testing.T) {
 		"swap, already set":             {parse(t, bare, "SWAPPINESS=60", "SWAPPINESS=100"), Options{}, SettingSwappiness, Ready, "is 100"},
 		"swap, 60 by somebody":          {parse(t, bare, "SYSCTL_READ=1", "SYSCTL_READ=1\nSYSCTL=/etc/sysctl.conf vm.swappiness 60"), Options{}, SettingSwappiness, Ready, "/etc/sysctl.conf"},
 		"swap of a container":           {parse(t, bare, "ROOT=1", "ROOT=1\nCONTAINER=1"), Options{}, SettingSwappiness, Kept, "belongs to the provider"},
+		"new server, speed":             {parse(t, bare), Options{}, SettingCongestion, Planned, "bbr instead of cubic"},
+		"speed, already set":            {parse(t, bare, "CONGESTION=cubic", "CONGESTION=bbr"), Options{}, SettingCongestion, Ready, "is bbr"},
+		"speed, cubic by somebody":      {parse(t, bare, "SYSCTL_READ=1", "SYSCTL_READ=1\nSYSCTL=/etc/sysctl.conf net.ipv4.tcp_congestion_control cubic"), Options{}, SettingCongestion, Ready, "/etc/sysctl.conf"},
+		"speed, a kernel without BBR":   {parse(t, bare, "BBR=1\n", ""), Options{}, SettingCongestion, Kept, "no BBR"},
 		"new server, greeting":          {parse(t, bare), Options{}, SettingGreeting, Planned, "open problems"},
 		"greeting, news of Ubuntu":      {parse(t, bare, "GREETING=none", "GREETING=1\nMOTD_NEWS=1"), Options{}, SettingGreeting, Planned, "no news of Ubuntu"},
 		"greeting is there":             {parse(t, bare, "GREETING=none", "GREETING=1"), Options{}, SettingGreeting, Ready, "shows the state"},
@@ -111,7 +115,7 @@ func TestPreparedServerMissesOneSetting(t *testing.T) {
 		t.Errorf("%+v", check)
 	}
 	done := parse(t, prepared, "KERNEL_PANIC=0", "KERNEL_PANIC=10")
-	if check := done.Checks()[5]; check.Status != "pass" || NewPlan(done, Options{Skip: []string{SettingGreeting}}).Step(PartSystem).State != Ready {
+	if check := done.Checks()[5]; check.Status != "pass" || NewPlan(done, Options{Skip: []string{SettingGreeting, SettingCongestion}}).Step(PartSystem).State != Ready {
 		t.Errorf("after the change: %+v", check)
 	}
 	// What cannot change here is no warning.
