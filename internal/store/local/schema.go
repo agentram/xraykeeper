@@ -36,8 +36,13 @@ const (
 	groupsSchemaVersion = 4
 	groupsSchemaRelease = model.GroupsRelease
 
+	// An older release would deploy Hysteria2 without its obfuscation, and nobody could connect with the
+	// links that people have. The first server with a password gives this number.
+	obfsSchemaVersion = 5
+	obfsSchemaRelease = model.ObfuscationRelease
+
 	// schemaSupported is the highest number that this program can use.
-	schemaSupported = groupsSchemaVersion
+	schemaSupported = obfsSchemaVersion
 )
 
 // CodeWorkspaceNewer is the stable code of NewerWorkspaceError for XrayKeeper Desk.
@@ -65,23 +70,38 @@ func (s *Store) MarkMoved(ctx context.Context) error {
 	return s.stampSchema(ctx, movedSchemaVersion, movedSchemaRelease)
 }
 
-// markProfiles comes before the server is saved: a mark without the profile does no harm.
-func (s *Store) markProfiles(ctx context.Context, srv *model.Server) error {
-	if !srv.UsesNewProfiles() {
-		return nil
+// serverSchema returns the number and the release that a workspace with this server needs, or 0.
+func serverSchema(srv model.Server) (number int, release string) {
+	switch {
+	case srv.Hysteria2Obfs != "":
+		return obfsSchemaVersion, obfsSchemaRelease
+	case srv.UsesNewProfiles():
+		return profilesSchemaVersion, profilesSchemaRelease
 	}
-	return s.stampSchema(ctx, profilesSchemaVersion, profilesSchemaRelease)
+	return 0, ""
 }
 
-// ClosesToOlder reports whether saving this server keeps programs before model.NewProfilesRelease away
-// from a workspace that they can open now.
-func (s *Store) ClosesToOlder(ctx context.Context, srv model.Server) (bool, error) {
-	if !srv.UsesNewProfiles() {
-		return false, nil
+// markServer comes before the server is saved: a mark without the server does no harm.
+func (s *Store) markServer(ctx context.Context, srv *model.Server) error {
+	number, release := serverSchema(*srv)
+	if number == 0 {
+		return nil
+	}
+	return s.stampSchema(ctx, number, release)
+}
+
+// ClosesToOlder returns the first release that can open the workspace after this server is saved, when
+// programs before it can open the workspace now. Otherwise it is empty.
+func (s *Store) ClosesToOlder(ctx context.Context, srv model.Server) (string, error) {
+	number, release := serverSchema(srv)
+	if number == 0 {
+		return "", nil
 	}
 	var found int
-	err := s.db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&found)
-	return found < profilesSchemaVersion, err
+	if err := s.db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&found); err != nil || found >= number {
+		return "", err
+	}
+	return release, nil
 }
 
 // checkSchema refuses a database that only a newer program may use.

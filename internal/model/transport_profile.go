@@ -136,6 +136,9 @@ var transportProfiles = []TransportProfile{
 // NewProfilesRelease is the first release that knows XHTTP + REALITY, XHTTP + TLS and Hysteria2.
 const NewProfilesRelease = "2.3.0"
 
+// ObfuscationRelease is the first release that knows the obfuscation of Hysteria2.
+const ObfuscationRelease = "2.7.0"
+
 // hysteria2Xray is the first Xray that closes the open connections of a removed Hysteria2 user.
 const hysteria2Xray = "26.12.22"
 

@@ -193,6 +193,7 @@ func (s *Store) migrate(ctx context.Context) error {
 		`ALTER TABLE servers ADD COLUMN country_manual INTEGER NOT NULL DEFAULT 0;`,
 		`ALTER TABLE users ADD COLUMN quota_day INTEGER NOT NULL DEFAULT 0;`,
 		`ALTER TABLE users ADD COLUMN renewal TEXT NOT NULL DEFAULT '';`,
+		`ALTER TABLE servers ADD COLUMN hysteria2_obfs TEXT NOT NULL DEFAULT '';`,
 	}
 	for _, stmt := range optionalMigrations {
 		if _, err := s.db.ExecContext(ctx, stmt); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column name") {

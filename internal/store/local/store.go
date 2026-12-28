@@ -20,6 +20,8 @@ type Store struct {
 	cleanup func()
 	// noCountry marks a read-only workspace without the country columns of servers.
 	noCountry bool
+	// noObfs marks one without the obfuscation password of Hysteria2.
+	noObfs bool
 	// noDelivery marks one without the table of the servers that deliver subscriptions.
 	noDelivery bool
 	// noLimits marks a read-only workspace without the traffic month and the renewal of users.

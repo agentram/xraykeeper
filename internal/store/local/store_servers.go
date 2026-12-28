@@ -28,7 +28,7 @@ func normalizeServerForStorage(srv *model.Server) {
 
 // AddServer inserts a new server record and assigns its ID.
 func (s *Store) AddServer(ctx context.Context, srv *model.Server) error {
-	if err := s.markProfiles(ctx, srv); err != nil {
+	if err := s.markServer(ctx, srv); err != nil {
 		return err
 	}
 	return addServer(ctx, s.db, srv)
@@ -51,6 +51,10 @@ func addServer(ctx context.Context, db execer, srv *model.Server) error {
 	if err != nil {
 		return err
 	}
+	hysteria2Obfs, err := encryptSensitiveField(srv.Hysteria2Obfs)
+	if err != nil {
+		return err
+	}
 	now := util.NowUTC().Format(time.RFC3339)
 	res, err := db.ExecContext(ctx, `
 		INSERT INTO servers (
@@ -58,13 +62,13 @@ func addServer(ctx context.Context, db execer, srv *model.Server) error {
 			ssh_strict_host_key, xray_version, reality_private_key, reality_public_key,
 			reality_short_ids, reality_server_name, reality_target, reality_min_client_version, vless_client_encryption,
 			vless_server_decryption, primary_profile, enabled_profiles,
-			proxy_preset, proxy_service_uuid, enabled, created_at, updated_at, country, country_manual
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			proxy_preset, proxy_service_uuid, enabled, created_at, updated_at, country, country_manual, hysteria2_obfs
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`, srv.Name, srv.Role, srv.Host, srv.Domain, srv.SSHUser, srv.SSHPort, srv.SSHIdentityFile, srv.SSHKnownHostsFile,
 		boolToInt(srv.SSHStrictHostKey), srv.XrayVersion, realityPrivateKey, srv.RealityPublicKey,
 		srv.RealityShortIDs, srv.RealityServerName, srv.RealityTarget, srv.RealityMinClientVersion, vlessClientEncryption,
 		vlessServerDecryption, srv.PrimaryProfile, srv.EnabledProfiles,
-		srv.ProxyPreset, srv.ProxyServiceUUID, boolToInt(srv.Enabled), now, now, srv.Country, boolToInt(srv.CountryManual))
+		srv.ProxyPreset, srv.ProxyServiceUUID, boolToInt(srv.Enabled), now, now, srv.Country, boolToInt(srv.CountryManual), hysteria2Obfs)
 	if err != nil {
 		return err
 	}
@@ -95,7 +99,11 @@ func (s *Store) UpdateServer(ctx context.Context, srv *model.Server) error {
 	if err != nil {
 		return err
 	}
-	if err := s.markProfiles(ctx, srv); err != nil {
+	hysteria2Obfs, err := encryptSensitiveField(srv.Hysteria2Obfs)
+	if err != nil {
+		return err
+	}
+	if err := s.markServer(ctx, srv); err != nil {
 		return err
 	}
 	now := util.NowUTC().Format(time.RFC3339)
@@ -105,13 +113,13 @@ func (s *Store) UpdateServer(ctx context.Context, srv *model.Server) error {
 			ssh_strict_host_key=?, xray_version=?, reality_private_key=?, reality_public_key=?,
 			reality_short_ids=?, reality_server_name=?, reality_target=?, reality_min_client_version=?, vless_client_encryption=?,
 			vless_server_decryption=?, primary_profile=?, enabled_profiles=?,
-			proxy_preset=?, proxy_service_uuid=?, enabled=?, updated_at=?
+			proxy_preset=?, proxy_service_uuid=?, enabled=?, updated_at=?, hysteria2_obfs=?
 		WHERE id=?
 	`, srv.Role, srv.Host, srv.Domain, srv.SSHUser, srv.SSHPort, srv.SSHIdentityFile, srv.SSHKnownHostsFile,
 		boolToInt(srv.SSHStrictHostKey), srv.XrayVersion, realityPrivateKey, srv.RealityPublicKey,
 		srv.RealityShortIDs, srv.RealityServerName, srv.RealityTarget, srv.RealityMinClientVersion, vlessClientEncryption,
 		vlessServerDecryption, srv.PrimaryProfile, srv.EnabledProfiles,
-		srv.ProxyPreset, srv.ProxyServiceUUID, boolToInt(srv.Enabled), now, srv.ID)
+		srv.ProxyPreset, srv.ProxyServiceUUID, boolToInt(srv.Enabled), now, hysteria2Obfs, srv.ID)
 	if err != nil {
 		return err
 	}
@@ -160,7 +168,7 @@ func (s *Store) selectServers() string {
 		ssh_strict_host_key, xray_version, reality_private_key, reality_public_key, reality_short_ids,
 		reality_server_name, reality_target, reality_min_client_version, vless_client_encryption, vless_server_decryption,
 		primary_profile, enabled_profiles,
-		proxy_preset, proxy_service_uuid, enabled, created_at, updated_at, last_deploy_at, ` + s.countryColumns() + `, ` + s.deliveryColumn() + ` FROM servers`
+		proxy_preset, proxy_service_uuid, enabled, created_at, updated_at, last_deploy_at, ` + s.countryColumns() + `, ` + s.deliveryColumn() + `, ` + s.obfsColumn() + ` FROM servers`
 }
 
 func (s *Store) deliveryColumn() string {
@@ -168,6 +176,14 @@ func (s *Store) deliveryColumn() string {
 		return "0"
 	}
 	return "EXISTS (SELECT 1 FROM delivery_hosts WHERE server_id=servers.id)"
+}
+
+// obfsColumn reads as off in a read-only workspace that an older version created.
+func (s *Store) obfsColumn() string {
+	if s.noObfs {
+		return "''"
+	}
+	return "hysteria2_obfs"
 }
 
 // countryColumns read as unset in a read-only workspace that an older version created.

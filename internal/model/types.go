@@ -30,35 +30,37 @@ type SSHConfig struct {
 }
 
 type Server struct {
-	ID                      int64      `json:"id"`
-	Name                    string     `json:"name"`
-	Role                    string     `json:"role"`
-	Host                    string     `json:"host"`
-	Domain                  string     `json:"domain"`
-	Country                 string     `json:"country,omitempty"`
-	CountryManual           bool       `json:"country_manual,omitempty"` // the operator chose Country, also when empty
-	SSHUser                 string     `json:"ssh_user"`
-	SSHPort                 int        `json:"ssh_port"`
-	SSHIdentityFile         string     `json:"ssh_identity_file"`
-	SSHKnownHostsFile       string     `json:"ssh_known_hosts_file"`
-	SSHStrictHostKey        bool       `json:"ssh_strict_host_key"`
-	XrayVersion             string     `json:"xray_version"`
-	RealityPrivateKey       string     `json:"reality_private_key"`
-	RealityPublicKey        string     `json:"reality_public_key"`
-	RealityShortIDs         string     `json:"reality_short_ids"`
-	RealityServerName       string     `json:"reality_server_name"`
-	RealityTarget           string     `json:"reality_target"`
-	RealityMinClientVersion string     `json:"reality_min_client_version"`
-	VLESSClientEncryption   string     `json:"vless_client_encryption"`
-	VLESSServerDecryption   string     `json:"vless_server_decryption"`
-	PrimaryProfile          string     `json:"primary_profile"`
-	EnabledProfiles         string     `json:"enabled_profiles"`
-	ProxyPreset             string     `json:"proxy_preset"`
-	ProxyServiceUUID        string     `json:"proxy_service_uuid"`
-	Enabled                 bool       `json:"enabled"`
-	CreatedAt               time.Time  `json:"created_at"`
-	UpdatedAt               time.Time  `json:"updated_at"`
-	LastDeployAt            *time.Time `json:"last_deploy_at,omitempty"`
+	ID                      int64  `json:"id"`
+	Name                    string `json:"name"`
+	Role                    string `json:"role"`
+	Host                    string `json:"host"`
+	Domain                  string `json:"domain"`
+	Country                 string `json:"country,omitempty"`
+	CountryManual           bool   `json:"country_manual,omitempty"` // the operator chose Country, also when empty
+	SSHUser                 string `json:"ssh_user"`
+	SSHPort                 int    `json:"ssh_port"`
+	SSHIdentityFile         string `json:"ssh_identity_file"`
+	SSHKnownHostsFile       string `json:"ssh_known_hosts_file"`
+	SSHStrictHostKey        bool   `json:"ssh_strict_host_key"`
+	XrayVersion             string `json:"xray_version"`
+	RealityPrivateKey       string `json:"reality_private_key"`
+	RealityPublicKey        string `json:"reality_public_key"`
+	RealityShortIDs         string `json:"reality_short_ids"`
+	RealityServerName       string `json:"reality_server_name"`
+	RealityTarget           string `json:"reality_target"`
+	RealityMinClientVersion string `json:"reality_min_client_version"`
+	VLESSClientEncryption   string `json:"vless_client_encryption"`
+	VLESSServerDecryption   string `json:"vless_server_decryption"`
+	// Hysteria2Obfs is the Salamander password of the profile hysteria2; empty means no obfuscation.
+	Hysteria2Obfs    string     `json:"hysteria2_obfs,omitempty"`
+	PrimaryProfile   string     `json:"primary_profile"`
+	EnabledProfiles  string     `json:"enabled_profiles"`
+	ProxyPreset      string     `json:"proxy_preset"`
+	ProxyServiceUUID string     `json:"proxy_service_uuid"`
+	Enabled          bool       `json:"enabled"`
+	CreatedAt        time.Time  `json:"created_at"`
+	UpdatedAt        time.Time  `json:"updated_at"`
+	LastDeployAt     *time.Time `json:"last_deploy_at,omitempty"`
 	// Delivers is set when the server delivers subscriptions. The store reads it from a table of its own
 	// and never saves it with the server.
 	Delivers bool `json:"-"`

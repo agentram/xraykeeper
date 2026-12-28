@@ -194,17 +194,17 @@ func (a *App) newServerProfileSwitchCmd() *cobra.Command {
 	}
 }
 
-// warnOlderPrograms says before a new profile is saved that there is no way back to an older release. It
+// warnOlderPrograms says before a server is saved with something new that there is no way back to an older release. It
 // refuses a server that cannot be saved first, so the warning never comes for nothing.
 func (a *App) warnOlderPrograms(srv model.Server) error {
 	if err := srv.Validate(); err != nil {
 		return err
 	}
-	closes, err := a.store.ClosesToOlder(a.ctx, srv)
-	if err != nil || !closes {
+	release, err := a.store.ClosesToOlder(a.ctx, srv)
+	if err != nil || release == "" {
 		return err
 	}
-	a.say(srv.Name, "from now on this workspace opens only in XrayKeeper %[1]s or later, also after the profile is turned off. The command line and XrayKeeper Desk before %[1]s refuse it, so update them on every computer that uses it", model.NewProfilesRelease)
+	a.say(srv.Name, "from now on this workspace opens only in XrayKeeper %[1]s or later, also after you turn this off again. The command line and XrayKeeper Desk before %[1]s refuse it, so update them on every computer that uses it", release)
 	return nil
 }
 

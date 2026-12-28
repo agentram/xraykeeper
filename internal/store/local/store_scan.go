@@ -20,7 +20,7 @@ func scanServer(row scanner) (*model.Server, error) {
 		&strict, &srv.XrayVersion, &srv.RealityPrivateKey, &srv.RealityPublicKey, &srv.RealityShortIDs,
 		&srv.RealityServerName, &srv.RealityTarget, &srv.RealityMinClientVersion, &srv.VLESSClientEncryption, &srv.VLESSServerDecryption,
 		&srv.PrimaryProfile, &srv.EnabledProfiles,
-		&srv.ProxyPreset, &srv.ProxyServiceUUID, &enabled, &created, &updated, &lastDeploy, &srv.Country, &srv.CountryManual, &srv.Delivers,
+		&srv.ProxyPreset, &srv.ProxyServiceUUID, &enabled, &created, &updated, &lastDeploy, &srv.Country, &srv.CountryManual, &srv.Delivers, &srv.Hysteria2Obfs,
 	); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
@@ -56,6 +56,9 @@ func scanServer(row scanner) (*model.Server, error) {
 		return nil, err
 	}
 	srv.VLESSServerDecryption = vlessServerDecryption
+	if srv.Hysteria2Obfs, err = decryptSensitiveField(srv.Hysteria2Obfs); err != nil {
+		return nil, err
+	}
 	return srv, nil
 }
 

@@ -55,11 +55,13 @@ func OpenReadOnly(ctx context.Context, dataDir string) (*Store, error) {
 	hasCountry, err := s.hasColumn(ctx, "servers", "country_manual")
 	hasLimits, limitsErr := s.hasColumn(ctx, "users", "renewal")
 	hasDelivery, deliveryErr := s.tableExists(ctx, "delivery_hosts")
-	if err = errors.Join(err, limitsErr, deliveryErr); err != nil {
+	hasObfs, obfsErr := s.hasColumn(ctx, "servers", "hysteria2_obfs")
+	if err = errors.Join(err, limitsErr, deliveryErr, obfsErr); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
 	s.noCountry, s.noLimits, s.noDelivery = !hasCountry, !hasLimits, !hasDelivery
+	s.noObfs = !hasObfs
 	return s, nil
 }
 
@@ -104,15 +106,18 @@ func (s *Store) GetClientServer(ctx context.Context, id int64) (*model.Server, e
 	var srv model.Server
 	var enabled int
 	err := s.db.QueryRowContext(ctx, `SELECT id,name,role,host,domain,enabled,reality_public_key,reality_short_ids,
-		reality_server_name,primary_profile,enabled_profiles,vless_client_encryption,`+s.countryColumns()+` FROM servers WHERE id=?`, id).Scan(
+		reality_server_name,primary_profile,enabled_profiles,vless_client_encryption,`+s.countryColumns()+`,`+s.obfsColumn()+` FROM servers WHERE id=?`, id).Scan(
 		&srv.ID, &srv.Name, &srv.Role, &srv.Host, &srv.Domain, &enabled, &srv.RealityPublicKey, &srv.RealityShortIDs,
-		&srv.RealityServerName, &srv.PrimaryProfile, &srv.EnabledProfiles, &srv.VLESSClientEncryption, &srv.Country, &srv.CountryManual)
+		&srv.RealityServerName, &srv.PrimaryProfile, &srv.EnabledProfiles, &srv.VLESSClientEncryption, &srv.Country, &srv.CountryManual, &srv.Hysteria2Obfs)
 	if err != nil {
 		return nil, err
 	}
 	srv.Enabled = enabled == 1
 	srv.VLESSClientEncryption, err = decryptSensitiveField(srv.VLESSClientEncryption)
 	if err != nil {
+		return nil, err
+	}
+	if srv.Hysteria2Obfs, err = decryptSensitiveField(srv.Hysteria2Obfs); err != nil {
 		return nil, err
 	}
 	return &srv, nil

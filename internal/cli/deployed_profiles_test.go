@@ -325,7 +325,7 @@ func TestHysteria2NeedsAnXrayThatDisconnectsRemovedPeople(t *testing.T) {
 
 // An older program cannot open the workspace again, whatever happens to the profile later.
 func TestFirstNewProfileWarnsBeforeItIsSaved(t *testing.T) {
-	const warning = "opens only in XrayKeeper 2.3.0 or later, also after the profile is turned off"
+	const warning = "opens only in XrayKeeper 2.3.0 or later, also after you turn this off again"
 	app := newTestAppWithServer(t, false)
 	if out := profileCommand(t, app, "enable", "main", "plain-xhttp"); strings.Contains(out, warning) {
 		t.Errorf("a warning for a profile that older programs know:\n%s", out)
