@@ -371,7 +371,8 @@ xraykeeper server backend attach --proxy <proxy> --backend <second>
 xraykeeper server ha-apply <proxy>
 ```
 
-Between the steps one backend carries the traffic of both.
+Between the steps one backend carries the traffic of both. Each `ha-apply` restarts Xray on the servers one after
+another, so a page can fail to load once or twice; apps connect again by themselves.
 
 After upgrading to 1.18.4, run `ha-apply` once for each proxy before deploying a
 detached backend: earlier versions did not record which backends a proxy routes

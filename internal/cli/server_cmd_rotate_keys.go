@@ -125,7 +125,7 @@ func (a *App) refusePoolKeys(srv model.Server) error {
 	if err != nil || len(entries) == 0 {
 		return err
 	}
-	return fmt.Errorf("%s is behind an entry server, and all servers there have the same key. Take it out first; docs/ha.md has the order without an interruption", srv.Name)
+	return fmt.Errorf("%s is behind an entry server, and all servers there have the same key. Take it out first; docs/ha.md has the order that keeps the links of the pool", srv.Name)
 }
 
 func (a *App) newServerKeys(srv model.Server) (model.WaitingSettings, error) {
