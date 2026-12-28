@@ -43,7 +43,7 @@ class Bot(http.server.BaseHTTPRequestHandler):
             queue = load("queue", [])
             if os.path.exists("press"):
                 os.rename("press", "taken"); data = open("taken").read().strip()
-                queue.append({"at": time.time(), "callback_query": {"id": str(time.time()), "from": {"id": 42}, "data": data, "message": {"message_id": chat[0]["message_id"], "chat": {"id": 42, "type": "private"}}}})
+                queue.append({"at": time.time(), "callback_query": {"id": str(time.time()), "from": {"id": 42}, "data": data, "message": {"message_id": [m for m in chat if (m.get("reply_markup") or {}).get("inline_keyboard")][-1]["message_id"], "chat": {"id": 42, "type": "private"}}}})
                 store("queue", queue)
             result = [q for q in queue if time.time() - q["at"] < 150]
         elif method.startswith("send"):
@@ -78,11 +78,21 @@ func (s *systemdServer) chat() []falseMessage {
 	return chat
 }
 
+// buttons is the message with the buttons, which stands below a link.
+func (s *systemdServer) buttons() (found falseMessage) {
+	for _, one := range s.chat() {
+		if len(one.Markup.Keys) > 0 {
+			found = one
+		}
+	}
+	return found
+}
+
 // said waits until the message with the buttons has a text.
 func (s *systemdServer) said(text string) {
 	s.t.Helper()
 	for deadline := time.Now().Add(90 * time.Second); time.Now().Before(deadline); time.Sleep(time.Second) {
-		if chat := s.chat(); len(chat) > 0 && strings.Contains(chat[0].Text, text) {
+		if strings.Contains(s.buttons().Text, text) {
 			return
 		}
 	}
@@ -91,7 +101,7 @@ func (s *systemdServer) said(text string) {
 
 func (s *systemdServer) press(text string) {
 	s.t.Helper()
-	for _, row := range s.chat()[0].Markup.Keys {
+	for _, row := range s.buttons().Markup.Keys {
 		for _, one := range row {
 			if one.Text == text {
 				s.sh("echo '" + one.Data + "' > /root/bot/press.new && mv /root/bot/press.new /root/bot/press")
@@ -175,7 +185,7 @@ printf '[Service]\nBindReadOnlyPaths=/run/boot_id:/proc/sys/kernel/random/boot_i
 		s.said("Access: on")
 		s.press("Send the link and QR code")
 		s.said("The link was sent.")
-		if chat := s.chat(); len(chat) != 2 || chat[1].Picture == 0 || !strings.Contains(chat[1].Text, "vless://00000000-0000-4000-8000-000000000001@192.0.2.10:443?") {
+		if chat := s.chat(); len(chat) != 2 || chat[0].Picture == 0 || !strings.Contains(chat[0].Text, "vless://00000000-0000-4000-8000-000000000001@192.0.2.10:443?") {
 			t.Fatalf("%+v", chat)
 		}
 		s.sh("touch -d '-2 minutes' " + monitor.AnswersDir + "/*.json")
@@ -215,7 +225,7 @@ printf '[Service]\nBindReadOnlyPaths=/run/boot_id:/proc/sys/kernel/random/boot_i
 		}
 		s.wait("systemd", 60*time.Second, "systemctl is-system-running | grep -Eq 'running|degraded'")
 		s.said("The server was restarted at")
-		t.Log(s.chat()[0].Text)
+		t.Log(s.buttons().Text)
 		// The press is still in the queue. Without its memory the service orders again, and root refuses.
 		// Only that press: an older one would come first and keep the service busy.
 		s.sh("cd /root/bot && python3 -c 'import json; q = json.load(open(\"queue\"))[-1:]; json.dump(q, open(\"queue\", \"w\"))'")
