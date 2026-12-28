@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -116,6 +117,23 @@ func (a *App) ensureVLESSEncryptionForServer(target *model.Server) error {
 	client, server, err := a.generateVLESSEncryptionPair(*target)
 	if err != nil {
 		return err
+	}
+	servers, err := a.store.ListServers(a.ctx)
+	if err != nil {
+		return err
+	}
+	if slices.ContainsFunc(servers, func(s model.Server) bool {
+		return s.ID != target.ID && strings.TrimSpace(s.VLESSClientEncryption) != ""
+	}) {
+		// Older programs want the same pair on all servers and refuse to work without it.
+		next := *target
+		next.Waiting = &model.WaitingSettings{}
+		if err := a.warnOlderPrograms(next); err != nil {
+			return err
+		}
+		if err := a.store.CloseToOlder(a.ctx, next); err != nil {
+			return err
+		}
 	}
 	if err := a.store.SetVLESSEncryptionForServers(a.ctx, []int64{target.ID}, client, server); err != nil {
 		return fmt.Errorf("store the VLESS Encryption key pair: %w", err)

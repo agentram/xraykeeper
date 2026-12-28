@@ -174,6 +174,22 @@ func TestHysteria2Refusals(t *testing.T) {
 	}
 }
 
+// TestInboundsListenOnTheChosenPorts: links, Docker and the firewall use the port of the server.
+func TestInboundsListenOnTheChosenPorts(t *testing.T) {
+	for profile, tag := range map[string]string{model.TransportProfileRealityTCPVision: "vless-reality", model.TransportProfilePlainXHTTP: "vless-xhttp-plain",
+		model.TransportProfileVLESSEncXHTTP: "vless-xhttp-vlessenc", model.TransportProfileXHTTPReality: "vless-xhttp-reality", model.TransportProfileHysteria2: "hysteria2"} {
+		srv, err := (model.Server{Role: model.ServerRoleVPN, SSHPort: 22, PrimaryProfile: profile, EnabledProfiles: profile}).WithProfilePort(profile, 23517)
+		if err != nil {
+			t.Fatal(err)
+		}
+		spec := newProfilesSpec(profile)
+		spec.ProfilePorts, spec.VLESSServerDecryption = srv.ProfilePorts, "mlkem768x25519plus.native.600s."+strings.Repeat("S", 512)
+		if got := renderInbounds(t, spec)[tag]["port"]; got != float64(23517) {
+			t.Errorf("%s listens on %v", profile, got)
+		}
+	}
+}
+
 func TestLinksOfNewProfiles(t *testing.T) {
 	in := LinkInput{Address: "vpn.example.net", UUID: "11111111-1111-1111-1111-111111111111", ServerName: "target.example.net", Password: "public", ShortID: "abcd", Label: "alice", SpiderX: "/a"}
 	in.Profile = model.TransportProfileXHTTPReality

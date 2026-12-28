@@ -61,6 +61,7 @@ func (l linkFiles) write(a *App, people []string) error {
 		if rows[i], err = a.usersByName(srv.ID); err != nil {
 			return err
 		}
+		a.noteInterrupted(srv)
 	}
 	taken := map[string]bool{}
 	files := []linkFile{}

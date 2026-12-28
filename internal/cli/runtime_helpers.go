@@ -67,6 +67,9 @@ func (a *App) deployServer(srv model.Server, bootstrap bool) (err error) {
 	// What waits for a deploy comes with this one, and is in place once it is recorded.
 	waited := srv.Waiting
 	srv = srv.AfterDeploy()
+	if err := srv.Validate(); err != nil {
+		return fmt.Errorf("nothing was changed on %s: %w", srv.Name, err)
+	}
 	settingsHash, hashErr := a.store.DeploySettingsHash(a.ctx, srv)
 	if hashErr != nil {
 		a.log().Warn("deploy state not recorded", "server", srv.Name, "error", hashErr)

@@ -211,8 +211,21 @@ func TestEnsureVLESSEncryptionForServerGeneratesOncePerServer(t *testing.T) {
 	if err := app.ensureVLESSEncryptionForServer(first); err != nil {
 		t.Fatalf("first ensure: %v", err)
 	}
+	closed := func() bool {
+		release, err := app.store.ClosesToOlder(app.ctx, model.Server{Waiting: &model.WaitingSettings{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return release == ""
+	}
+	if closed() {
+		t.Error("one pair keeps older programs away")
+	}
 	if err := app.ensureVLESSEncryptionForServer(second); err != nil {
 		t.Fatalf("second ensure: %v", err)
+	}
+	if !closed() {
+		t.Error("an older program opens a workspace with two pairs and refuses every change")
 	}
 	if err := app.ensureVLESSEncryptionForServer(second); err != nil || calls != 2 {
 		t.Fatalf("generator calls = %d, want one for each server: %v", calls, err)

@@ -789,6 +789,10 @@ func (a *App) renewMonitor(srv model.Server) {
 	if a.dryRun {
 		return // nothing answers in a preview
 	}
+	// The deploy can have brought other keys and ports, and the links of the bot are made with them.
+	if now, err := a.store.GetServerByID(a.ctx, srv.ID); err == nil {
+		srv = *now
+	}
 	settings, err := a.store.MonitorSettings(a.ctx, srv.ID)
 	if err != nil || !settings.On {
 		if err != nil {

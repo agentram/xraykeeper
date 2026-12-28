@@ -447,7 +447,7 @@ func buildProfileInbounds(spec Spec, realitySettings map[string]any) []any {
 			}
 			out = append(out, inbound)
 		case model.TransportProfileHysteria2:
-			out = append(out, hysteria2Inbound(spec, plainUsers))
+			out = append(out, hysteria2Inbound(spec, port(profile), plainUsers))
 		}
 	}
 	return out
@@ -478,7 +478,7 @@ func tlsSettings(spec Spec, alpn ...string) map[string]any {
 
 // hysteria2Inbound answers a stranger with the page of the TLS profile, or with the default page
 // when the web service does not run. With obfuscation a stranger gets no answer at all.
-func hysteria2Inbound(spec Spec, users []map[string]any) map[string]any {
+func hysteria2Inbound(spec Spec, port int, users []map[string]any) map[string]any {
 	clients := make([]map[string]any, 0, len(users))
 	for _, user := range users {
 		clients = append(clients, map[string]any{"auth": user["id"], "email": user["email"]})
@@ -501,7 +501,7 @@ func hysteria2Inbound(spec Spec, users []map[string]any) map[string]any {
 	if spec.Hysteria2Obfs != "" {
 		stream["finalmask"] = clientcfg.Salamander(spec.Hysteria2Obfs)
 	}
-	inbound := vlessInbound("hysteria2", 443, nil, stream)
+	inbound := vlessInbound("hysteria2", port, nil, stream)
 	inbound["protocol"] = "hysteria"
 	inbound["settings"] = map[string]any{"version": 2, "clients": clients}
 	return inbound

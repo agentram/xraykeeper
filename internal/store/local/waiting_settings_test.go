@@ -79,3 +79,24 @@ func TestWaitingSettingsMoveWithTheRecordOfTheDeploy(t *testing.T) {
 		t.Error("a later wish was lost")
 	}
 }
+
+func TestTheSecretKeyMustOpenTheObfuscation(t *testing.T) {
+	t.Setenv("XRAYKEEPER_SECRET_KEY", "")
+	resetSecretKeyCacheForTests()
+	t.Cleanup(resetSecretKeyCacheForTests)
+	s, err := Open(t.Context(), filepath.Join(t.TempDir(), "data"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	srv := addTestServer(t, s, "main", "192.0.2.1")
+	if err := s.CheckSecrets(t.Context(), ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`UPDATE servers SET hysteria2_obfs=? WHERE id=?`, encryptedFieldPrefix+"x", srv.ID); err != nil {
+		t.Fatal(err)
+	}
+	if s.CheckSecrets(t.Context(), "") == nil {
+		t.Error("an encrypted password passes without a key")
+	}
+}

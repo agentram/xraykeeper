@@ -61,6 +61,12 @@ func ValidatePool(backends []model.Server) error {
 			return fmt.Errorf("vpn backend %s has %s on port %d, and an entry server reaches it only on 443/tcp: run `xraykeeper server profile port %s %s 443` and deploy it", backend.Name, model.TransportProfileRealityTCPVision, port, backend.Name, model.TransportProfileRealityTCPVision)
 		}
 	}
+	// The next deploy, which can be part of the same operation, must not break the pool.
+	for _, backend := range backends {
+		if after := backend.AfterDeploy(); after.MainPort() != 443 || after.RealityPrivateKey != backend.RealityPrivateKey || after.RealityShortIDs != backend.RealityShortIDs {
+			return fmt.Errorf("new keys or another port wait for the next deploy of vpn backend %s: run `xraykeeper deploy %s` first, or take them back with `xraykeeper server rotate-keys %s --cancel` or `xraykeeper server profile port %s %s 443`", backend.Name, backend.Name, backend.Name, backend.Name, model.TransportProfileRealityTCPVision)
+		}
+	}
 	base := backends[0]
 	var issues []string
 	for _, backend := range backends[1:] {

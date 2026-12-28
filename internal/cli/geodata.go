@@ -50,8 +50,10 @@ func (a *App) ensureDownloadedAsset(ctx context.Context, url, standard, dst stri
 
 func (a *App) downloadGeodata(ctx context.Context, url, standard, dst string, lastSize int64) error {
 	want, err := geodataChecksum(ctx, url)
-	if errors.Is(err, errNoChecksum) && url != standard {
-		a.log().Warn("a list of addresses comes without a checksum", "file", filepath.Base(dst))
+	if err != nil && url != standard {
+		// Storage answers in many ways for a file that it does not have.
+		a.log().Warn("a list of addresses comes without a checksum", "file", filepath.Base(dst), "reason", err)
+		want = ""
 	} else if err != nil {
 		return fmt.Errorf("read the checksum of %s: %w", url, err)
 	}
@@ -76,7 +78,7 @@ func (a *App) downloadGeodata(ctx context.Context, url, standard, dst string, la
 	if size == 0 {
 		return fmt.Errorf("%s is empty", url)
 	}
-	if lastSize > 0 && (size > lastSize*geodataSizeFactor || size*geodataSizeFactor < lastSize) {
+	if url == standard && lastSize > 0 && (size > lastSize*geodataSizeFactor || size*geodataSizeFactor < lastSize) {
 		return fmt.Errorf("%s has %d bytes now and had %d before, which looks like a damaged list. If the publisher changed it on purpose, delete %s and deploy again", url, size, lastSize, dst)
 	}
 	return os.Rename(f.Name(), dst)

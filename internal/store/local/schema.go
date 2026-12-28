@@ -100,6 +100,11 @@ func (s *Store) ClosesToOlder(ctx context.Context, srv model.Server) (string, er
 	return release, nil
 }
 
+// CloseToOlder keeps programs away that cannot keep this server.
+func (s *Store) CloseToOlder(ctx context.Context, srv model.Server) error {
+	return s.markServer(ctx, &srv)
+}
+
 // checkSchema refuses a database that only a newer program may use.
 func (s *Store) checkSchema(ctx context.Context) error {
 	var found int

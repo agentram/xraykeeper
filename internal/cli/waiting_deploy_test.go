@@ -1,0 +1,95 @@
+package cli
+
+import (
+	"errors"
+	"strings"
+	"testing"
+
+	"xraykeeper/internal/model"
+)
+
+// newKeysWait prepares new keys for the main server and returns it as it is now.
+func (f *updateFixture) newKeysWait(t *testing.T) model.Server {
+	t.Helper()
+	srv := f.server(t, f.main.ID)
+	waits := srv.WaitForKeys(model.WaitingSettings{RealityPrivateKey: "private-two", RealityPublicKey: "public-two", RealityShortIDs: "abcd0002", AgentToken: "token-two"})
+	if err := f.app.store.UpdateServer(f.app.ctx, &waits); err != nil {
+		t.Fatal(err)
+	}
+	return srv
+}
+
+func (f *updateFixture) stillWaits(t *testing.T, was model.Server) {
+	t.Helper()
+	is := f.server(t, was.ID)
+	if is.RealityPrivateKey != was.RealityPrivateKey || is.AgentToken != was.AgentToken || !is.Waiting.Keys() {
+		t.Errorf("the keys moved: new ones wait %v", is.Waiting.Keys())
+	}
+}
+
+// TestOnlyADeployBringsNewKeys: people lose their links by it, so other commands leave the new keys alone.
+func TestOnlyADeployBringsNewKeys(t *testing.T) {
+	clearSettingVariables(t)
+	f := newUpdateFixture(t).installed()
+	was := f.newKeysWait(t)
+	if _, err := f.run(t, "update", "apply", "main"); err == nil || f.commands(t, f.main, upCommand) != 0 {
+		t.Fatalf("the update brought what waits: %v", err)
+	}
+	f.app.remoteHTTPHook = func(srv model.Server, method, url string, body any) ([]byte, error) {
+		if srv.ID == was.ID && strings.Contains(url, "/runtime/user/") {
+			return nil, errors.New("xray refuses the user")
+		}
+		return f.remoteHTTP(srv, method, url, body)
+	}
+	ups := f.commands(t, f.main, upCommand)
+	out, err := f.run(t, "user", "add", "--username", "newcomer")
+	if f.commands(t, f.main, upCommand) == ups {
+		t.Fatalf("no deploy after the refusal: %v\n%s", err, out)
+	}
+	f.stillWaits(t, was)
+	if state, _ := f.state(t, was.ID); state != model.DeployPending {
+		t.Errorf("after the change of a user: %s", state)
+	}
+
+	f.app.remoteHTTPHook = f.remoteHTTP
+	if out, err := f.run(t, "deploy", "main"); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if is := f.server(t, was.ID); is.RealityPrivateKey != "private-two" || is.Waiting != nil {
+		t.Error("the deploy did not bring the new keys")
+	}
+}
+
+// TestReturnThatFailsKeepsTheFormerKeys: the deploy was recorded, its check failed, and the server did not
+// answer after the return to the backup.
+func TestReturnThatFailsKeepsTheFormerKeys(t *testing.T) {
+	clearSettingVariables(t)
+	f := newUpdateFixture(t).installed()
+	was := f.newKeysWait(t)
+	f.broken[f.main.Host] = true
+	f.app.remoteHTTPHook = func(srv model.Server, method, url string, body any) ([]byte, error) {
+		if srv.ID == was.ID && f.commands(t, f.main, "sudo tar -xzf") > 0 {
+			return nil, errors.New("the agent does not answer")
+		}
+		return f.remoteHTTP(srv, method, url, body)
+	}
+	if _, err := f.run(t, "deploy", "main"); err == nil || !strings.Contains(err.Error(), "the return to the backup failed too") {
+		t.Fatalf("err = %v", err)
+	}
+	f.stillWaits(t, was)
+	if state, _ := f.state(t, was.ID); state != model.DeployUnknown {
+		t.Errorf("nobody knows what the server runs, and the state is %s", state)
+	}
+	users, err := f.app.store.ListUsers(f.app.ctx, was.ID)
+	if err != nil || len(users) == 0 {
+		t.Fatal(users, err)
+	}
+	_, stderr, err := captureStdoutStderr(t, func() error {
+		_, err := f.app.store.GetServerByID(f.app.ctx, was.ID)
+		f.app.noteInterrupted(f.server(t, was.ID))
+		return err
+	})
+	if err != nil || !strings.Contains(stderr, "the last deploy of main did not end") {
+		t.Errorf("no warning beside a link: %q, %v", stderr, err)
+	}
+}

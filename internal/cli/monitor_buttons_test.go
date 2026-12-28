@@ -154,6 +154,11 @@ func TestLinkOfTheButtonIsTheOneOfUserLink(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv := f.server(t, f.main.ID)
+	srv.EnabledProfiles += "," + model.TransportProfileHysteria2
+	srv.PrimaryProfile, srv.Domain, srv.XrayVersion, srv.Hysteria2Obfs = model.TransportProfileHysteria2, "vpn.example.test", "26.12.22", "synthetic"
+	if err := f.app.store.UpdateServer(t.Context(), &srv); err != nil {
+		t.Fatal(err)
+	}
 	users, err := f.app.store.ListUsers(t.Context(), srv.ID)
 	if err != nil || len(users) == 0 {
 		t.Fatalf("%v, %v", users, err)

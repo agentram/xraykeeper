@@ -105,6 +105,8 @@ func TestValidateDeliveryHost(t *testing.T) {
 		"no port":   {Name: "e", Domain: "vpn.example.test", RealityTarget: "www.example.net", EnabledProfiles: model.TransportProfileRealityTCPVision},
 		"same name": {Name: "f", Domain: "www.example.net", RealityTarget: "www.example.net:443", RealityServerName: "www.Example.net", EnabledProfiles: model.TransportProfileRealityTCPVision},
 		"IP domain": {Name: "c", Domain: "192.0.2.10", EnabledProfiles: model.TransportProfileTLSSelfSNIWeb},
+		"8443":      {Name: "g", Domain: "vpn.example.test", RealityTarget: "www.example.net:443", EnabledProfiles: model.TransportProfileRealityTCPVision, ProfilePorts: "main=8443"},
+		"moves":     {Name: "h", Domain: "vpn.example.test", RealityTarget: "www.example.net:443", EnabledProfiles: model.TransportProfileRealityTCPVision, Waiting: &model.WaitingSettings{Ports: new(model.ProfilePorts("main=8443"))}},
 		"no domain": {Name: "d", EnabledProfiles: model.TransportProfileTLSSelfSNIWeb},
 	} {
 		if validateDeliveryHost(srv) == nil {

@@ -4,15 +4,12 @@ import (
 	"fmt"
 	"net/netip"
 	"net/url"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 
 	"xraykeeper/internal/model"
 )
-
-var dnsHostName = regexp.MustCompile(`^([a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z][a-zA-Z0-9-]*$`)
 
 // CheckDNSServer accepts what Xray takes as a DNS server without a scheme, and encrypted DNS over HTTPS such
 // as https://9.9.9.9/dns-query.
@@ -24,9 +21,9 @@ func CheckDNSServer(server string) error {
 	if err != nil || u.Scheme != "https" {
 		return fmt.Errorf("DNS server %q must be an address or start with https://", server)
 	}
-	host := u.Hostname()
-	if _, err := netip.ParseAddr(host); err != nil && !dnsHostName.MatchString(host) {
-		return fmt.Errorf("DNS server %q has no valid address after https://", server)
+	if _, err := netip.ParseAddr(u.Hostname()); err != nil {
+		// Xray would have to look the name up first, and can ask this server for it.
+		return fmt.Errorf("DNS server %q needs an IP address after https://, not a name", server)
 	}
 	if port := u.Port(); port != "" {
 		if n, err := strconv.ParseUint(port, 10, 16); err != nil || n == 0 {

@@ -3,6 +3,7 @@ package model
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func portServer(profiles string, ports ProfilePorts) Server {
@@ -31,6 +32,7 @@ func TestProfilePorts(t *testing.T) {
 		"REALITY on a port of a fallback": {profiles: vision + "," + plain, profile: vision, port: 13179, refused: "same port 13179/tcp"},
 		"the port of SSH":                 {profiles: vision, profile: plain, port: 22, refused: "another use"},
 		"the port of the certificate":     {profiles: vision, profile: vision, port: 80, refused: "another use"},
+		"a port inside the container":     {profiles: vision, profile: vision, port: 8444, refused: "another use"},
 		"not a port":                      {profiles: vision, profile: plain, port: 70000, refused: "from 1 to 65535"},
 	} {
 		srv := portServer(tc.profiles, "")
@@ -60,6 +62,14 @@ func TestProfilePorts(t *testing.T) {
 	entry.Role = ServerRoleProxy
 	if _, err := entry.WithProfilePort(vision, 8443); err == nil {
 		t.Error("an entry server leaves 443/tcp")
+	}
+	// The server that the next deploy makes has to work too.
+	now := time.Now()
+	moves := portServer(vision, "")
+	moves.LastDeployAt = &now
+	moves = moves.WaitForPorts("main=8443").WithProfileChange(ProfileEnable, tls)
+	if err := moves.Validate(); err == nil || !strings.Contains(err.Error(), "after the next deploy: "+tls+" works only on 443/tcp") {
+		t.Errorf("TLS while REALITY leaves 443: %v", err)
 	}
 	for _, bad := range []ProfilePorts{"x", "main", "main=0", "main=70000", "main=1,main=2", "unknown=5", "main=1,"} {
 		if bad.Validate() == nil {

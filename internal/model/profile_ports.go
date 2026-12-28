@@ -98,7 +98,10 @@ const firstRandomPort, lastRandomPort = 10000, 32767
 
 // reservedPorts belong to XrayKeeper itself or are the old common ports of the XHTTP profiles, which tell
 // a stranger what runs there.
-var reservedPorts = []int{80, 10085, 13179, 13180, 15443}
+var reservedPorts = append([]int{13179, 13180}, takenPorts...)
+
+// takenPorts have another use on the server or inside the container of Xray.
+var takenPorts = []int{80, 8444, 8445, 10085, 15443}
 
 // RandomPort chooses a port that is not in taken and has no use of its own on a server.
 func RandomPort(taken ...int) (int, error) {
@@ -147,7 +150,7 @@ func (s Server) WithProfilePort(profile string, port int) (Server, error) {
 	if key == mainPort && port != 443 && s.Delivers {
 		return s, fmt.Errorf("%s delivers subscriptions on 443/tcp, so %s stays there", s.Name, profile)
 	}
-	if meta.Network() == "tcp" && port != usual && (port == s.SSHPort || slices.Contains(reservedPorts[:2], port) || port == reservedPorts[4]) {
+	if meta.Network() == "tcp" && port != usual && (port == s.SSHPort || slices.Contains(takenPorts, port)) {
 		return s, fmt.Errorf("port %d/tcp has another use on the server", port)
 	}
 	after := s

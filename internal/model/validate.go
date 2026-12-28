@@ -106,6 +106,8 @@ func (s Server) Validate() error {
 		errs = append(errs, err.Error())
 	} else if err := s.checkPorts(); err != nil {
 		errs = append(errs, err.Error())
+	} else if err := s.AfterDeploy().checkPorts(); err != nil {
+		errs = append(errs, "after the next deploy: "+err.Error())
 	}
 	if s.IsTransportProfileEnabled(TransportProfileVLESSEncXHTTP) {
 		if role != ServerRoleVPN {

@@ -48,6 +48,8 @@ func TestGeodataIsCheckedBeforeItIsUsed(t *testing.T) {
 		"no checksum of a publisher": {body: good, refused: "no checksum"},
 		"old copy without checksum":  {last: good, body: good + "b", want: good},
 		"own address, no checksum":   {body: good, standard: "https://lists.example.test/geoip.dat", want: good},
+		"own address, a page of it":  {body: good, sums: "<html>", standard: "https://lists.example.test/geoip.dat", want: good},
+		"own address, other size":    {last: good, body: good[:100], standard: "https://lists.example.test/geoip.dat", want: good[:100]},
 		"own address, wrong one":     {body: good, sums: sum("x"), standard: "https://lists.example.test/geoip.dat", refused: "does not match"},
 		"a page in place of it":      {body: good, sums: "<html>", refused: "no SHA-256 checksum"},
 		"empty":                      {sums: sum(""), refused: "is empty"},

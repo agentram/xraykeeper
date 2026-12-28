@@ -71,8 +71,7 @@ your users look up. An address that starts with `https://` is asked with encrypt
 ./xraykeeper deploy <server>
 ```
 
-- Write the full address with its path, and better an IP address than a name: the name itself would be looked up
-  without encryption.
+- Write the full address with its path, and an IP address instead of a name.
 - In our test of 40 sites, three times each, a lookup took 14 ms with and without encryption (median). Only the first
   one after a start of Xray took longer, about 100 ms instead of 20 to 30 ms.
 - Port 443 to the DNS server must be open. Xray does not go back to unencrypted lookups by itself.

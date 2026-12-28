@@ -92,7 +92,7 @@ func TestPrivateAddressesOnAnEntryServer(t *testing.T) {
 
 func TestPrivateDNSServerStaysReachable(t *testing.T) {
 	for server, private := range map[string]bool{"9.9.9.9": false, "10.0.0.53": true, "172.17.0.1": true, "localhost": true, "2620:fe::fe": false, "fd00::53": true,
-		"https://9.9.9.9/dns-query": false, "https://10.0.0.53/dns-query": true, "https://dns.example.net/dns-query": true} {
+		"https://9.9.9.9/dns-query": false, "https://10.0.0.53/dns-query": true} {
 		spec := privateSpec("26.12.22")
 		spec.ThreatDNSServers = []string{"9.9.9.9", server}
 		config := renderMap(t, spec)
@@ -121,8 +121,8 @@ func TestEntryServerCanResolveNames(t *testing.T) {
 
 func TestCheckDNSServer(t *testing.T) {
 	for server, good := range map[string]bool{
-		"9.9.9.9": true, "localhost": true, "https://9.9.9.9/dns-query": true, "https://dns.example.net/dns-query": true,
-		"https://dns.example.net:8443/dns-query": true, "https://[2620:fe::fe]/dns-query": true,
+		"9.9.9.9": true, "localhost": true, "https://9.9.9.9/dns-query": true, "https://9.9.9.9:8443/dns-query": true,
+		"https://dns.example.net/dns-query": false, "https://dns.example.net:8443/dns-query": false, "https://[2620:fe::fe]/dns-query": true,
 		"https://9.9.9.9": false, "https://9.9.9.9/": false, "https:///dns-query": false, "http://9.9.9.9/dns-query": false,
 		"tcp://9.9.9.9": false, "https+local://9.9.9.9/dns-query": false, "https://user@9.9.9.9/dns-query": false,
 		"https://9.9.9.9:0/dns-query": false, "https://9.9.9.9/dns-query?key=1": false, "https://bad host/dns-query": false,

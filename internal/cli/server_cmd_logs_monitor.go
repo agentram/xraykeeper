@@ -250,6 +250,11 @@ func (a *App) newServerMonitorTelegramSetupCmd() *cobra.Command {
 					return err
 				}
 			}
+			if srv.Waiting != nil {
+				// Nobody expects from a bot that the links of people change.
+				a.say(srv.Name, "%s still wait for `xraykeeper deploy %s`", strings.Join(srv.Waiting.Names(), " and "), srv.Name)
+				srv.Waiting = nil
+			}
 			if err := a.initOrDeployServer(*srv, false); err != nil {
 				return err
 			}

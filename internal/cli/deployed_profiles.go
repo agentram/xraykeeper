@@ -2,9 +2,12 @@ package cli
 
 import (
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
 
 	"xraykeeper/internal/model"
+	"xraykeeper/internal/util"
 	"xraykeeper/internal/xraycfg"
 )
 
@@ -53,12 +56,43 @@ func (c serverConfig) hasKeys(srv model.Server) bool {
 		if key, ok := reality["privateKey"].(string); ok && xraycfg.NormalizeRealityKey(key) != xraycfg.NormalizeRealityKey(srv.RealityPrivateKey) {
 			return false
 		}
+		if ids, ok := reality["shortIds"].([]any); ok && !sameShortIDs(ids, srv.RealityShortIDs) {
+			return false
+		}
+		// This path is made from the key, also on a server without REALITY.
+		if inbound["tag"] == "vless-xhttp-tls" {
+			xhttp, _ := stream["xhttpSettings"].(map[string]any)
+			if path, ok := xhttp["path"].(string); ok && path != xraycfg.XHTTPPath(model.TransportProfileXHTTPTLS, srv.RealityPublicKey) {
+				return false
+			}
+		}
 		settings, _ := inbound["settings"].(map[string]any)
 		if key, ok := settings["decryption"].(string); ok && key != "" && key != "none" && key != srv.VLESSServerDecryption {
 			return false
 		}
 	}
 	return true
+}
+
+func sameShortIDs(running []any, saved string) bool {
+	var got []string
+	for _, id := range running {
+		got = append(got, fmt.Sprint(id))
+	}
+	want := util.ParseCSV(saved)
+	slices.Sort(got)
+	slices.Sort(want)
+	return slices.Equal(got, want)
+}
+
+// noteInterrupted says beside a link that the server can run other keys or ports than the link has.
+func (a *App) noteInterrupted(srv model.Server) {
+	if srv.Waiting == nil || srv.LastDeployAt == nil {
+		return
+	}
+	if state, err := a.store.ServerDeployState(a.ctx, srv.ID); err == nil && state.Deploy == model.DeployUnknown {
+		a.note("warning: the last deploy of %[1]s did not end, so %[1]s can run other keys or ports than this link has: run `xraykeeper deploy %[1]s`, then make the link again", srv.Name)
+	}
 }
 
 // withProfiles returns the server with other profiles, or as it is without any.

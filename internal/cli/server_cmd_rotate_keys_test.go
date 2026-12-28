@@ -123,6 +123,12 @@ func TestInterruptedNewKeys(t *testing.T) {
 		t.Fatalf("the server still has the old keys: %v", err)
 	}
 	next := srv.AfterDeploy()
+	before := f.server.files["xray/config.json"]
+	f.server.files["xray/config.json"] = strings.ReplaceAll(before, srv.RealityShortIDs, next.RealityShortIDs)
+	if _, err := f.live(); err == nil {
+		t.Error("another short ID is not noticed")
+	}
+	f.server.files["xray/config.json"] = before
 	f.server.files["xray/config.json"] = strings.ReplaceAll(f.server.files["xray/config.json"], srv.RealityPrivateKey, next.RealityPrivateKey)
 	if _, err := f.live(); err == nil || !strings.Contains(err.Error(), "other keys than this workspace") {
 		t.Fatalf("a change of users would bring the old keys back: %v", err)
@@ -189,6 +195,14 @@ func TestKeysOfAPool(t *testing.T) {
 		if err := attach(name); err != nil {
 			t.Fatal(err)
 		}
+	}
+	// A server that was in a pool before has the service user already.
+	if err := errors.Join(app.store.DeleteProxyBackend(app.ctx, entry.ID, saved("fresh").ID), func() error {
+		again := saved("fresh")
+		again.RealityPrivateKey = "another"
+		return app.store.UpdateServer(app.ctx, &again)
+	}(), attach("fresh")); err != nil {
+		t.Fatal(err)
 	}
 	if saved("fresh").RealityPrivateKey != keys["one"] {
 		t.Error("a new server did not take the key of the pool")

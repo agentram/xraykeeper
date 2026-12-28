@@ -125,7 +125,8 @@ type Peoples struct {
 func LinkServer(srv model.Server) model.Server {
 	return model.Server{Name: srv.Name, Role: srv.Role, Host: srv.Host, Domain: srv.Domain, Country: srv.Country,
 		RealityPublicKey: srv.RealityPublicKey, RealityShortIDs: srv.RealityShortIDs, RealityServerName: srv.RealityServerName,
-		VLESSClientEncryption: srv.VLESSClientEncryption, PrimaryProfile: srv.PrimaryProfile, EnabledProfiles: srv.EnabledProfiles, ProfilePorts: srv.ProfilePorts}
+		VLESSClientEncryption: srv.VLESSClientEncryption, PrimaryProfile: srv.PrimaryProfile, EnabledProfiles: srv.EnabledProfiles, ProfilePorts: srv.ProfilePorts,
+		Hysteria2Obfs: srv.Hysteria2Obfs}
 }
 
 // PersonKey names a person in the file with the addresses of subscriptions: the fingerprint of the ID, as in the

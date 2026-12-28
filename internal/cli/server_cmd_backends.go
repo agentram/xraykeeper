@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/spf13/cobra"
 
@@ -58,6 +59,9 @@ func (a *App) newServerBackendAttachCmd() *cobra.Command {
 			// Validate the pool with the service UUIDs the attachment would assign,
 			// and save nothing unless it is compatible.
 			assigned := planBackendProxyServiceUUID(*backend, existingBackends)
+			if !slices.ContainsFunc(assigned, func(s model.Server) bool { return s.ID == backend.ID }) {
+				assigned = append(assigned, *backend) // it can have taken the keys of the pool
+			}
 			withUUID := func(server model.Server) model.Server {
 				for _, changed := range assigned {
 					if changed.ID == server.ID {

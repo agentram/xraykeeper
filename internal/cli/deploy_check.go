@@ -267,7 +267,11 @@ func (a *App) rollback(lease context.Context, what string, srv model.Server, poi
 			return nil, err
 		}
 	}
-	if err := a.store.ClearDeploySettings(a.ctx, srv.ID); err != nil {
+	// So do its keys and ports: when the return fails, links must not name those of the failed deploy as the
+	// present ones. What the server runs stays unknown until the return worked.
+	unknown := point.deployed
+	unknown.Settings = ""
+	if err := a.store.RestoreDeployRecord(a.ctx, srv.ID, unknown); err != nil {
 		return nil, err
 	}
 	// The entry of the backup routes to the servers from before.

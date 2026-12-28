@@ -866,6 +866,8 @@ func (a *App) applyPendingUsers(srv model.Server) error {
 			return fmt.Errorf("%s did not take the change of %s: %w; `xraykeeper deploy %s` applies it and restarts the connections", srv.Name, userNames(failed), cause, srv.Name)
 		}
 		a.log().Warn("runtime user change failed, running deploy fallback", "server", srv.Name, "username", userNames(failed), "error", cause)
+		// Nobody expects new keys or ports from a change of a user: they go on waiting for their own deploy.
+		srv.Waiting = nil
 		a.deployForUser = true
 		defer func() { a.deployForUser = false }()
 		if err := a.initOrDeployServer(srv, false); err != nil {
