@@ -23,7 +23,7 @@ permissions: {}
 jobs:
   resolve:
     name: Resolve Release
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: read
@@ -32,6 +32,7 @@ jobs:
       version: ${{ steps.resolve.outputs.version }}
       mode: ${{ steps.resolve.outputs.mode }}
       evidence: ${{ steps.evidence.outputs.evidence }}
+      macos: ${{ steps.evidence.outputs.macos }}
 
     steps:
       - name: Checkout
@@ -118,9 +119,9 @@ jobs:
           echo "version=${target_version}" >> "$GITHUB_OUTPUT"
           echo "mode=${mode}" >> "$GITHUB_OUTPUT"
 
-      # A release reuses the release-candidate run of the same tree instead of
-      # repeating the Docker matrix; without one, the matrix runs before publishing.
-      - name: Find release-candidate evidence
+      # A release reuses the checks that a pull request passed with the same tree: the Docker matrix, and the trial of
+      # the archives on macOS. What is missing runs before publishing.
+      - name: Find the checks of the same tree
         id: evidence
         if: ${{ steps.resolve.outputs.mode != 'skip' }}
         env:
@@ -128,24 +129,23 @@ jobs:
         run: |
           set -euo pipefail
           tree="$(git rev-parse 'HEAD^{tree}')"
-          # Count only successful release-candidate runs of this repository's own branches:
-          # a pull request from a fork runs its own copy of the workflow.
-          runs="$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts?name=rc-evidence-${tree}&per_page=100" \
-            --jq '.artifacts[] | select(.expired == false and .workflow_run.head_repository_id == .workflow_run.repository_id) | .workflow_run.id')"
-          count=0
-          for run in ${runs}; do
-            run_state="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run}" --jq '"\(.path) \(.conclusion)"')"
-            if [ "${run_state}" = ".github/workflows/release-candidate.yml success" ]; then
-              count=$((count + 1))
-            fi
-          done
-          if [ "${count}" -gt 0 ]; then
-            echo "release-candidate evidence found for tree ${tree}"
-            echo "evidence=found" >> "$GITHUB_OUTPUT"
-          else
-            echo "no release-candidate evidence for tree ${tree}; the Docker matrix runs now"
-            echo "evidence=missing" >> "$GITHUB_OUTPUT"
-          fi
+          # Count only successful runs of this repository's own branches: a pull request from a fork runs its own copy
+          # of the workflow.
+          find_run() {
+            local output="$1" artifact="$2-${tree}" workflow="$3" run
+            for run in $(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts?name=${artifact}&per_page=100" \
+              --jq '.artifacts[] | select(.expired == false and .workflow_run.head_repository_id == .workflow_run.repository_id) | .workflow_run.id'); do
+              if [ "$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run}" --jq '"\(.path) \(.conclusion)"')" = "${workflow} success" ]; then
+                echo "${artifact} found"
+                echo "${output}=found" >> "$GITHUB_OUTPUT"
+                return
+              fi
+            done
+            echo "no ${artifact}, so this check runs now"
+            echo "${output}=missing" >> "$GITHUB_OUTPUT"
+          }
+          find_run evidence rc-evidence .github/workflows/release-candidate.yml
+          find_run macos tried-files .github/workflows/release-files.yml
 
   release-candidate:
     name: Release Candidate
@@ -164,12 +164,14 @@ jobs:
     permissions:
       contents: read
     uses: ./.github/workflows/release-files.yml
+    with:
+      macos: ${{ needs.resolve.outputs.macos != 'found' }}
 
   # GitHub signs which workflow and commit made these files. The job runs nothing of this repository, because it
   # is the only one that can sign.
   attest:
     name: Attest the files
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: files
     if: ${{ !cancelled() && needs.files.result == 'success' && needs.files.outputs.tried == 'yes' }}
     timeout-minutes: 10
@@ -197,7 +199,7 @@ jobs:
 
   publish:
     name: Publish Release
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs:
       - resolve
       - files

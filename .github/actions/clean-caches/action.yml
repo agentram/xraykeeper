@@ -1,0 +1,30 @@
+name: Clean the caches
+description: >-
+  GitHub keeps 10 GB of caches for a repository and then drops the oldest, useful or not. This deletes the ones of
+  closed pull requests, and the ones that nobody used for two days and that have a newer copy or no open branch.
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        set -euo pipefail
+        gh api --paginate "repos/$GITHUB_REPOSITORY/actions/caches?per_page=100" --jq '.actions_caches[]' | jq -s . > "$RUNNER_TEMP/caches.json"
+        open="$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls?state=open&per_page=100" --jq '.[].number' | jq -s .)"
+        jq -r --argjson open "$open" '
+          def name: .key | sub("-[0-9a-f]{16,}.*$"; "");
+          def idle: now - (.last_accessed_at | sub("\\.[0-9]+"; "") | fromdate) > 2 * 86400;
+          . as $all | .[] | . as $cache | select(
+            if .ref | startswith("refs/pull/") then (.ref | split("/")[2] | tonumber) as $pull | $open | index($pull) | not
+            elif .ref != "refs/heads/main" then idle
+            else idle and any($all[]; .ref == $cache.ref and name == ($cache | name) and .created_at > $cache.created_at) end)
+          | "\(.id) \(.size_in_bytes)"' "$RUNNER_TEMP/caches.json" > "$RUNNER_TEMP/old"
+        while read -r id _; do
+          gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/caches/$id" || echo "cache $id is gone already"
+        done < "$RUNNER_TEMP/old"
+        {
+          jq -r '"\(length) caches, \(map(.size_in_bytes) | add // 0 | . / 1e6 | floor) MB"' "$RUNNER_TEMP/caches.json"
+          awk '{ n++; size += $2 } END { printf "deleted %d, %d MB\n", n, size / 1e6 }' "$RUNNER_TEMP/old"
+        } | tee -a "$GITHUB_STEP_SUMMARY"
