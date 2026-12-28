@@ -1,9 +1,7 @@
 package xraycfg
 
 import (
-	"net/netip"
 	"slices"
-	"strings"
 
 	"xraykeeper/internal/defaults"
 	"xraykeeper/internal/model"
@@ -53,7 +51,7 @@ func blockPrivate(outbound map[string]any, xrayVersion string) map[string]any {
 // entry this would also change which sites go directly.
 func privateRules(spec Spec) (rules []any, domainStrategy string) {
 	tags := profileInboundTags(spec.EnabledProfiles)
-	if hasPrivateDNS(spec) {
+	if needsDNSOutbound(spec) {
 		rules = append(rules, map[string]any{"type": "field", "inboundTag": []string{dnsTag}, "outboundTag": dnsTag})
 	}
 	rules = append(rules, map[string]any{"type": "field", "inboundTag": tags, "ip": privateAddresses, "outboundTag": "block"})
@@ -69,17 +67,6 @@ func privateRules(spec Spec) (rules []any, domainStrategy string) {
 
 // dnsTag marks the DNS queries of Xray itself and the outbound for them.
 const dnsTag = "dns"
-
-// hasPrivateDNS reports whether the operator chose a DNS server that can be on a private address. Xray may
-// reach it, so its queries get an outbound without the filter.
-func hasPrivateDNS(spec Spec) bool {
-	return FiltersTraffic(spec.SecurityProfile) && slices.ContainsFunc(spec.ThreatDNSServers, func(server string) bool {
-		addr, err := netip.ParseAddr(strings.TrimSpace(server))
-		return err != nil || slices.ContainsFunc(privateAddresses, func(private string) bool {
-			return netip.MustParsePrefix(private).Contains(addr.Unmap())
-		})
-	})
-}
 
 // DropPrivate takes the parts out of a configuration that close private addresses, and reports whether
 // it had them. What stays is what a version before 2.4 writes.

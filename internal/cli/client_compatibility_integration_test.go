@@ -237,6 +237,10 @@ func TestClientCoreCompatibility(t *testing.T) {
 		if core == "mihomo-old-link" {
 			core, link = "mihomo", strings.Replace(link, "&support-x25519mlkem768=true", "", 1)
 		}
+		if core == "link-without-obfuscation" {
+			core = "xray-link"
+			link, _, _ = strings.Cut(link, "&obfs=")
+		}
 		var config []byte
 		var command []string
 		if format, ok := strings.CutSuffix(core, "-profile"); ok {
@@ -360,6 +364,20 @@ func TestClientCoreCompatibility(t *testing.T) {
 	for _, core := range []string{"xray", "native", "sing-box", "mihomo-profile"} {
 		t.Run("next-to-new-profiles/"+core, func(t *testing.T) { check(t, core, "firefox", true) })
 	}
+	obfuscationCmd := app.serverCmd()
+	obfuscationCmd.SetArgs([]string{"profile", "obfuscation", "main", "on"})
+	if _, _, err := captureStdoutStderr(t, obfuscationCmd.Execute); err != nil {
+		t.Fatal(err)
+	}
+	renderServer("default", true)
+	mustCompatibilityDocker(t, "restart", serverContainer)
+	linkProfile = model.TransportProfileHysteria2
+	for _, core := range []string{"xray-link", "xray-profile", "mihomo-profile", "native", "sing-box"} {
+		t.Run("obfuscation/"+core, func(t *testing.T) { check(t, core, "", true) })
+	}
+	t.Run("obfuscation/link-without-it-refused", func(t *testing.T) { check(t, "link-without-obfuscation", "", false) })
+	linkProfile = ""
+	t.Run("obfuscation/next-to-it", func(t *testing.T) { check(t, "xray", "firefox", true) })
 	// A person who loses access must not go on with a connection that is open already.
 	t.Run(model.TransportProfileHysteria2+"/removal-ends-an-open-connection", func(t *testing.T) {
 		current, err := app.store.GetServerByName(app.ctx, "main")
@@ -670,11 +688,15 @@ func compatibilityClientConfig(t *testing.T, core, link string) ([]byte, []strin
 	}
 	switch core {
 	case "sing-box-hysteria2":
+		outbound := map[string]any{"type": "hysteria2", "server": u.Hostname(), "server_port": 443, "password": u.User.Username(),
+			"tls": map[string]any{"enabled": true, "server_name": q.Get("sni"), "alpn": []string{"h3"}}}
+		if q.Get("obfs") != "" {
+			outbound["obfs"] = map[string]any{"type": q.Get("obfs"), "password": q.Get("obfs-password")}
+		}
 		config = map[string]any{
-			"log":      map[string]any{"level": "warn"},
-			"inbounds": []any{map[string]any{"type": "socks", "listen": "0.0.0.0", "listen_port": 1080}},
-			"outbounds": []any{map[string]any{"type": "hysteria2", "server": u.Hostname(), "server_port": 443, "password": u.User.Username(),
-				"tls": map[string]any{"enabled": true, "server_name": q.Get("sni"), "alpn": []string{"h3"}}}},
+			"log":       map[string]any{"level": "warn"},
+			"inbounds":  []any{map[string]any{"type": "socks", "listen": "0.0.0.0", "listen_port": 1080}},
+			"outbounds": []any{outbound},
 		}
 		command = []string{"run", "-c", "/config.json"}
 	case "xray-link":

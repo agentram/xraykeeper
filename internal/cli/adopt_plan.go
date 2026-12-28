@@ -62,6 +62,7 @@ var (
 	adoptedAddressForm  = regexp.MustCompile(`^[\p{L}\p{M}\p{N}._:\[\]-]{1,255}$`)
 	adoptedKeyForm      = regexp.MustCompile(`^[A-Za-z0-9+/_=-]{1,64}$`)
 	adoptedShortIDsForm = regexp.MustCompile(`^[0-9a-fA-F]{0,16}(,[0-9a-fA-F]{0,16})*$`)
+	adoptedObfsForm     = regexp.MustCompile(`^[A-Za-z0-9_-]{22,64}$`)
 	adoptedChangeForm   = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 	adoptedUserIDForm   = regexp.MustCompile(`^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$`)
 )
@@ -94,6 +95,14 @@ type adoptedConfig struct {
 				ShortIDs    []string `json:"shortIds"`
 				MinVersion  string   `json:"minClientVer"`
 			} `json:"realitySettings"`
+			FinalMask struct {
+				UDP []struct {
+					Type     string `json:"type"`
+					Settings struct {
+						Password string `json:"password"`
+					} `json:"settings"`
+				} `json:"udp"`
+			} `json:"finalmask"`
 		} `json:"streamSettings"`
 	} `json:"inbounds"`
 	Outbounds []struct {
@@ -124,6 +133,21 @@ func (c adoptedConfig) realityTarget(target string) string {
 	for _, inbound := range c.Inbounds {
 		if inbound.Tag == xraycfg.RealityTargetTag {
 			return net.JoinHostPort(inbound.Settings.Address, inbound.Settings.Port.String())
+		}
+	}
+	return ""
+}
+
+// obfuscation returns the Salamander password of Hysteria2.
+func (c adoptedConfig) obfuscation() string {
+	for _, inbound := range c.Inbounds {
+		if profile, ok := model.TransportProfileByInboundTag(inbound.Tag); !ok || profile.Name != model.TransportProfileHysteria2 {
+			continue
+		}
+		for _, mask := range inbound.StreamSettings.FinalMask.UDP {
+			if mask.Type == "salamander" {
+				return mask.Settings.Password
+			}
 		}
 	}
 	return ""
@@ -320,6 +344,10 @@ func (p *adoptPlan) readKeys(config adoptedConfig, link linkSettings) error {
 			}
 			srv.VLESSServerDecryption, srv.VLESSClientEncryption = inbound.Settings.Decryption, client
 		}
+	}
+	srv.Hysteria2Obfs = config.obfuscation()
+	if err := checkAdopted("obfuscation password of Hysteria2", srv.Hysteria2Obfs, adoptedObfsForm); err != nil {
+		return err
 	}
 	if len(profiles) == 0 {
 		return errors.New("the configuration on the server has no connection method of XrayKeeper")

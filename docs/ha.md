@@ -119,6 +119,13 @@ Current built-in presets:
   - direct IPs: `geoip:cn`, `geoip:private`
   - geodata defaults: Loyalsoldier `v2ray-rules-dat` geosite/geoip release feeds
 
+A deploy refreshes lists that are older than a day on your computer. A new list is used only when it matches the
+SHA-256 checksum that the publisher puts beside it and has not suddenly halved or doubled. Otherwise the last good copy
+stays in use, the log says why, and `doctor` warns when that copy is older than three days. The checksum finds a damaged
+file, not a publisher who changed it on purpose. When a big change is right, delete the file that the message names and
+deploy again. A list from an address of your own (`XRAYKEEPER_PROXY_GEOSITE_URL`, `XRAYKEEPER_PROXY_GEOIP_URL`) may come
+without a checksum.
+
 Future presets can be added without changing the `proxy` role model itself.
 
 ## How presets determine local destinations

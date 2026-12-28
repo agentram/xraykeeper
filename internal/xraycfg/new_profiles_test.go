@@ -147,8 +147,17 @@ func TestHysteria2Inbound(t *testing.T) {
 		}
 	}
 	stream = jsonText(t, renderInbounds(t, newProfilesSpec("tls", "hy2"))["hysteria2"]["streamSettings"])
-	if !strings.Contains(stream, `"masquerade":{"type":"proxy","url":"http://xraykeeper-web:8080"}`) {
+	if !strings.Contains(stream, `"masquerade":{"type":"proxy","url":"http://xraykeeper-web:8080"}`) || strings.Contains(stream, "finalmask") {
 		t.Fatalf("stream = %s", stream)
+	}
+	spec := newProfilesSpec("tcp", "hy2")
+	spec.Hysteria2Obfs = "synthetic"
+	got := renderInbounds(t, spec)
+	if stream = jsonText(t, got["hysteria2"]["streamSettings"]); !strings.Contains(stream, `"finalmask":{"udp":[{"settings":{"password":"synthetic"},"type":"salamander"}]}`) {
+		t.Fatalf("no obfuscation: %s", stream)
+	}
+	if strings.Contains(jsonText(t, got["vless-reality"]), "finalmask") {
+		t.Fatal("another profile is obfuscated too")
 	}
 }
 
@@ -181,6 +190,11 @@ func TestLinksOfNewProfiles(t *testing.T) {
 	}
 	in.Profile, in.ServerName = model.TransportProfileHysteria2, "vpn.example.net"
 	want = "hysteria2://11111111-1111-1111-1111-111111111111@vpn.example.net:443/?sni=vpn.example.net&alpn=h3#alice"
+	if got := BuildVLESSLink(in); got != want {
+		t.Fatalf("link = %s, want %s", got, want)
+	}
+	in.Obfs = "synthetic"
+	want = strings.Replace(want, "#alice", "&obfs=salamander&obfs-password=synthetic#alice", 1)
 	if got := BuildVLESSLink(in); got != want {
 		t.Fatalf("link = %s, want %s", got, want)
 	}

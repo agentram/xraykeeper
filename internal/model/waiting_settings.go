@@ -2,7 +2,7 @@ package model
 
 import "encoding/json"
 
-// WaitingSettings are the keys and ports of a server that its next deploy brings. Links and subscriptions
+// WaitingSettings are the keys, ports and the obfuscation of a server that its next deploy brings. Links and subscriptions
 // use the ones that the server has now, so that nobody gets a link that does not work yet. An empty field
 // stays as it is.
 type WaitingSettings struct {
@@ -13,6 +13,8 @@ type WaitingSettings struct {
 	VLESSClientEncryption string        `json:"vless_client_encryption,omitempty"`
 	VLESSServerDecryption string        `json:"vless_server_decryption,omitempty"`
 	AgentToken            string        `json:"agent_token,omitempty"`
+	// Hysteria2Obfs is the password of the obfuscation, empty to turn it off.
+	Hysteria2Obfs *string `json:"hysteria2_obfs,omitempty"`
 }
 
 // Keys reports whether other keys wait, and not only ports.
@@ -60,6 +62,9 @@ func (s Server) AfterDeploy() Server {
 	if w.AgentToken != "" {
 		s.AgentToken = w.AgentToken
 	}
+	if w.Hysteria2Obfs != nil {
+		s.Hysteria2Obfs = *w.Hysteria2Obfs
+	}
 	return s
 }
 
@@ -77,6 +82,20 @@ func (s Server) WaitForPorts(ports ProfilePorts) Server {
 	})
 }
 
+// WaitForObfuscation saves the password, or none, for the next deploy, or at once on a server that is not deployed.
+func (s Server) WaitForObfuscation(next string) Server {
+	if s.LastDeployAt == nil {
+		s.Hysteria2Obfs = next
+		return s.waitFor(func(w *WaitingSettings) { w.Hysteria2Obfs = nil })
+	}
+	return s.waitFor(func(w *WaitingSettings) {
+		w.Hysteria2Obfs = &next
+		if s.Hysteria2Obfs == next {
+			w.Hysteria2Obfs = nil
+		}
+	})
+}
+
 // WaitForKeys saves keys for the next deploy, or at once on a server that is not deployed.
 func (s Server) WaitForKeys(keys WaitingSettings) Server {
 	if s.LastDeployAt == nil {
@@ -88,14 +107,15 @@ func (s Server) WaitForKeys(keys WaitingSettings) Server {
 		return s
 	}
 	return s.waitFor(func(w *WaitingSettings) {
-		keys.Ports = w.Ports
+		ports, obfs := w.Ports, w.Hysteria2Obfs
 		*w = keys
+		w.Ports, w.Hysteria2Obfs = ports, obfs
 	})
 }
 
-// WithoutWaitingKeys drops the keys that wait, and keeps the ports.
+// WithoutWaitingKeys drops the keys that wait, and keeps the rest.
 func (s Server) WithoutWaitingKeys() Server {
-	return s.waitFor(func(w *WaitingSettings) { *w = WaitingSettings{Ports: w.Ports} })
+	return s.waitFor(func(w *WaitingSettings) { *w = WaitingSettings{Ports: w.Ports, Hysteria2Obfs: w.Hysteria2Obfs} })
 }
 
 func (s Server) waitFor(change func(*WaitingSettings)) Server {

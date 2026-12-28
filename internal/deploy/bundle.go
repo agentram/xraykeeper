@@ -109,7 +109,7 @@ func (in *Input) applyDefaults() {
 	in.NodeExporterImage = defaultString(in.NodeExporterImage, defaults.DefaultNodeExporterImage)
 	in.CAdvisorImage = defaultString(in.CAdvisorImage, defaults.DefaultCAdvisorImage)
 	in.GrafanaAdminUser = defaultString(in.GrafanaAdminUser, "xraykeeper")
-	in.GrafanaAdminPassword = defaultString(in.GrafanaAdminPassword, "change-me-now")
+	in.GrafanaAdminPassword = defaultString(in.GrafanaAdminPassword, DefaultGrafanaPassword)
 	in.GrafanaPort = defaultString(in.GrafanaPort, "3000")
 	in.TelegramClientsPDFPath = defaultString(in.TelegramClientsPDFPath, "/opt/xraykeeper-telegram-bot/assets/clients.pdf")
 	in.TelegramClientsPDFSource = defaultString(in.TelegramClientsPDFSource, "docs/clients.pdf")
@@ -324,6 +324,7 @@ func RenderBundle(in Input) (*Bundle, error) {
 		RealityTarget:           in.Server.RealityTarget,
 		RealityMinClientVersion: in.Server.RealityMinClientVersion,
 		VLESSServerDecryption:   in.Server.VLESSServerDecryption,
+		Hysteria2Obfs:           in.Server.Hysteria2Obfs,
 		ServiceUsers:            append([]xraycfg.ServiceUser(nil), in.ServiceUsers...),
 		ProxyRelay:              in.ProxyRelay,
 		SecurityProfile:         in.SecurityProfile,

@@ -1,12 +1,14 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/jedib0t/go-pretty/v6/table"
 	"github.com/spf13/cobra"
@@ -25,7 +27,8 @@ func (a *App) updateCmd() *cobra.Command {
 		Long: `Show which servers are behind this XrayKeeper release. Nothing is changed.
 
 The command reads every enabled server over SSH and asks GitHub for the newest
-XrayKeeper release; --offline skips the question to GitHub.`,
+XrayKeeper release and the newest stable Xray; --offline skips the questions to
+GitHub. A newer Xray is only named: it comes with a later XrayKeeper release.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			servers, err := a.store.ListServers(a.ctx)
@@ -42,14 +45,12 @@ XrayKeeper release; --offline skips the question to GitHub.`,
 			if err != nil {
 				return err
 			}
-			report := updateReport{CLI: version.Current(), Command: installedPackageCommand(), Servers: states}
+			report := updateReport{CLI: version.Current(), Xray: defaults.DefaultXrayVersion, Command: installedPackageCommand(), Servers: states}
 			if report.Waiting, err = a.waitingNames(); err != nil {
 				return err
 			}
 			if !offline {
-				if report.Latest, err = latestRelease(a.ctx); err != nil {
-					report.LatestError = "the newest release could not be read from GitHub"
-				}
+				report.askGitHub(a.ctx)
 			}
 			if jsonOutput {
 				raw, err := json.MarshalIndent(report, "", "  ")
@@ -66,7 +67,7 @@ XrayKeeper release; --offline skips the question to GitHub.`,
 			return nil
 		},
 	}
-	cmd.Flags().BoolVar(&offline, "offline", false, "Do not ask GitHub for the newest XrayKeeper release")
+	cmd.Flags().BoolVar(&offline, "offline", false, "Do not ask GitHub for the newest XrayKeeper and Xray releases")
 	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Print the report as JSON")
 	cmd.AddCommand(a.updateApplyCmd())
 	return cmd
@@ -125,9 +126,30 @@ type updateReport struct {
 	CLI         string         `json:"cli"`
 	Latest      string         `json:"latest_release,omitempty"`
 	LatestError string         `json:"latest_release_error,omitempty"`
-	Command     string         `json:"update_command,omitempty"` // of the package manager, when one installed this CLI
+	Xray        string         `json:"xray"`                        // of this release
+	LatestXray  string         `json:"latest_xray,omitempty"`       // the newest stable one
+	XrayError   string         `json:"latest_xray_error,omitempty"` // LatestXray could not be read
+	Command     string         `json:"update_command,omitempty"`    // of the package manager, when one installed this CLI
 	Servers     []serverUpdate `json:"servers"`
 	Waiting     []string       `json:"waiting_servers,omitempty"` // adopted, and not accepted yet
+}
+
+// askGitHub reads the newest releases. A failed question is a note in the report, not an error.
+func (r *updateReport) askGitHub(ctx context.Context) {
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		var err error
+		if r.Latest, err = latestRelease(ctx, latestReleaseURL); err != nil {
+			r.Latest, r.LatestError = "", "the newest release could not be read from GitHub"
+		}
+	})
+	wg.Go(func() {
+		var err error
+		if r.LatestXray, err = latestRelease(ctx, latestXrayURL); err != nil {
+			r.LatestXray, r.XrayError = "", "The newest Xray release could not be read from GitHub"
+		}
+	})
+	wg.Wait()
 }
 
 // packageCommand names the update command of the package manager that installed the program at path.
@@ -192,6 +214,11 @@ func (r updateReport) text() string {
 		b.WriteString(", the newest release.\n")
 	default:
 		b.WriteString(".\n")
+	}
+	if order, ok := defaults.CompareVersions(r.Xray, r.LatestXray); ok && order < 0 {
+		fmt.Fprintf(&b, "Xray %s is out; this release installs %s. A later XrayKeeper release brings the new one after its tests.\n", r.LatestXray, r.Xray)
+	} else if r.XrayError != "" {
+		fmt.Fprintf(&b, "%s.\n", r.XrayError)
 	}
 	if len(r.Servers) == 0 {
 		b.WriteString("There are no enabled servers.\n")

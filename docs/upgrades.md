@@ -41,7 +41,11 @@ order without changes. Ctrl-C stops the update; a server in the middle of it ret
 first.
 
 Once a month is enough. Update sooner when `xraykeeper update` or `xraykeeper doctor` shows a line with
-`security`, or the release notes say so.
+`security`, or the release notes say so. `doctor` finds these problems in a list inside the program. It
+names the date of the list and warns when the list is older than 90 days: then update XrayKeeper itself.
+
+`xraykeeper update` also names a newer stable Xray when there is one. It installs nothing: the new Xray comes
+with a later XrayKeeper release. `--offline` asks GitHub for nothing.
 
 ### Disk space
 
@@ -347,6 +351,10 @@ From 2.4.0 on a server remembers the release that deployed it. An older version 
 
 XrayKeeper Desk has a version of XrayKeeper inside, so update it together with the server. With `--allow-older-version`, a version before 2.6.0 also takes the subscriptions away from a REALITY server: it does not know the page of the server, and the subscriptions stop when Xray starts again. A deploy with 2.6.0 brings them back.
 
+### Back to 2.6 or earlier
+
+A workspace in which the [obfuscation of Hysteria2](transports.md#obfuscation) was turned on opens only in 2.7.0 or later, also after you turn it off. Go back only with a backup of the workspace from before that. Without it nothing stands in the way.
+
 ### Back to 2.3 or earlier
 
 A workspace with a [group](cli.md#groups) opens only in 2.4.0 or later, also after you remove the group. Go back only with a backup of the workspace from before the first one. Earlier versions give every server to everybody, so remove the people by hand where they should have no access.
@@ -470,7 +478,8 @@ make e2e-tools
 Read the upstream release notes, add the entry to `CHANGELOG.md`, bump `VERSION` and open the pull
 request. Release out of turn only for a security problem on a public port or a production fault. If
 an update fixes such a problem, add it to `internal/defaults/known_problems.go`, so that `update`
-and `doctor` name the servers that still run the affected version.
+and `doctor` name the servers that still run the affected version. Set `KnownProblemsDate` in that file at
+every update release, also when the list stays the same.
 
 Images are pinned as `tag@digest`. The digest names the list of platforms, so it fits amd64 and arm64.
 `check` reports a new build of the same tag as well, and `update` writes the new digest and adds the old

@@ -105,15 +105,18 @@ func (s *Store) GetClientServer(ctx context.Context, id int64) (*model.Server, e
 	var srv model.Server
 	var enabled int
 	err := s.db.QueryRowContext(ctx, `SELECT id,name,role,host,domain,enabled,reality_public_key,reality_short_ids,
-		reality_server_name,primary_profile,enabled_profiles,vless_client_encryption,`+s.countryColumns()+`,`+s.portsColumn()+` FROM servers WHERE id=?`, id).Scan(
+		reality_server_name,primary_profile,enabled_profiles,vless_client_encryption,`+s.countryColumns()+`,`+s.portsColumn()+`,`+s.obfsColumn()+` FROM servers WHERE id=?`, id).Scan(
 		&srv.ID, &srv.Name, &srv.Role, &srv.Host, &srv.Domain, &enabled, &srv.RealityPublicKey, &srv.RealityShortIDs,
-		&srv.RealityServerName, &srv.PrimaryProfile, &srv.EnabledProfiles, &srv.VLESSClientEncryption, &srv.Country, &srv.CountryManual, &srv.ProfilePorts)
+		&srv.RealityServerName, &srv.PrimaryProfile, &srv.EnabledProfiles, &srv.VLESSClientEncryption, &srv.Country, &srv.CountryManual, &srv.ProfilePorts, &srv.Hysteria2Obfs)
 	if err != nil {
 		return nil, err
 	}
 	srv.Enabled = enabled == 1
 	srv.VLESSClientEncryption, err = decryptSensitiveField(srv.VLESSClientEncryption)
 	if err != nil {
+		return nil, err
+	}
+	if srv.Hysteria2Obfs, err = decryptSensitiveField(srv.Hysteria2Obfs); err != nil {
 		return nil, err
 	}
 	return &srv, nil

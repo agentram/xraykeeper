@@ -169,6 +169,8 @@ func (f *updateFixture) remoteExec(cfg ssh.Config, _ time.Duration, cmd string) 
 		return ssh.Result{Stdout: "none\n"}, nil
 	case cmd == serverSettingsCommand():
 		return ssh.Result{Stdout: plainSettingsAnswer}, nil
+	case cmd == deploy.NewGrafanaPasswordCommand():
+		return ssh.Result{Stdout: "GRAFANA_PASSWORD_END\n"}, nil // Grafana ran here before
 	case cmd == serverConfigCommand():
 		return ssh.Result{Stdout: f.config() + "\n" + serverConfigEnd + "\n"}, nil
 	case cmd == runtimeVersionsCommand:
@@ -709,6 +711,12 @@ func TestUpdateOverview(t *testing.T) {
 	old := latestReleaseURL
 	latestReleaseURL = server.URL
 	t.Cleanup(func() { latestReleaseURL = old })
+	xray := "v99.2.0"
+	xrayServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprintf(w, `{"tag_name":%q}`, xray) }))
+	defer xrayServer.Close()
+	oldXray := latestXrayURL
+	latestXrayURL = xrayServer.URL
+	t.Cleanup(func() { latestXrayURL = oldXray })
 	f.exec = func(host, cmd string) (string, bool) {
 		if cmd != runtimeVersionsCommand || host != f.main.Host {
 			return "", false
@@ -719,7 +727,7 @@ func TestUpdateOverview(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"99.1.0 is available", "26.7.28 -> " + defaults.DefaultXrayVersion, "security: main: grafana", "MPTCP is on for the public port", "main: the host waits for a restart", "xraykeeper update apply main", "xraykeeper update apply --all"} {
+	for _, want := range []string{"99.1.0 is available", "Xray 99.2.0 is out; this release installs " + defaults.DefaultXrayVersion, "26.7.28 -> " + defaults.DefaultXrayVersion, "security: main: grafana", "MPTCP is on for the public port", "main: the host waits for a restart", "xraykeeper update apply main", "xraykeeper update apply --all"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in:\n%s", want, out)
 		}
@@ -727,14 +735,19 @@ func TestUpdateOverview(t *testing.T) {
 	if strings.Contains(out, "private/app") {
 		t.Error("the report names a container that is not part of XrayKeeper")
 	}
-	release = "not a version"
-	if out, err = f.run(t, "update"); err != nil || !strings.Contains(out, "could not be read from GitHub") {
+	release, xray = "not a version", "v"+defaults.DefaultXrayVersion
+	if out, err = f.run(t, "update"); err != nil || !strings.Contains(out, "the newest release could not be read from GitHub") || strings.Contains(out, "is out;") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	xray = "main"
+	if out, err = f.run(t, "update"); err != nil || !strings.Contains(out, "The newest Xray release could not be read from GitHub.") {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	server.Close()
+	xrayServer.Close()
 	out, err = f.run(t, "update", "--offline", "--json")
 	var report updateReport
-	if err != nil || json.Unmarshal([]byte(out), &report) != nil || len(report.Servers) != 4 || report.Servers[0].State != updateAvailable || report.LatestError != "" {
+	if err != nil || json.Unmarshal([]byte(out), &report) != nil || len(report.Servers) != 4 || report.Servers[0].State != updateAvailable || report.LatestError != "" || report.XrayError != "" || report.LatestXray != "" {
 		t.Fatalf("%v\n%s", err, out)
 	}
 }
@@ -805,8 +818,21 @@ func TestMPTCPCheckIgnoresTheResolverOfDocker(t *testing.T) {
 	}
 }
 
+func TestKnownProblemsHaveADate(t *testing.T) {
+	day, err := time.Parse(time.DateOnly, defaults.KnownProblemsDate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if defaults.KnownProblemsOld(day.AddDate(0, 0, 90)) || !defaults.KnownProblemsOld(day.AddDate(0, 0, 91)) {
+		t.Error("the list must be old after 90 days")
+	}
+}
+
 func TestDoctorWarnsAboutVersionsAndRestart(t *testing.T) {
 	a := newTestAppWithServer(t, false)
+	day, _ := time.Parse(time.DateOnly, defaults.KnownProblemsDate)
+	listDay = func() time.Time { return day }
+	t.Cleanup(func() { listDay = time.Now })
 	for out, want := range map[string]doctor.Status{
 		"IMAGE_xraykeeper-xray=" + defaults.DefaultXrayImage(""):                        doctor.StatusPass,
 		"IMAGE_xraykeeper-prometheus=prom/prometheus:v3.15.0":                           doctor.StatusWarn,
@@ -816,6 +842,15 @@ func TestDoctorWarnsAboutVersionsAndRestart(t *testing.T) {
 		a.remoteExecHook = func(ssh.Config, time.Duration, string) (ssh.Result, error) { return ssh.Result{Stdout: out}, nil }
 		if got := a.checkVersions(nil, ssh.Config{}, model.Server{Name: "main"}); got.Status != want {
 			t.Errorf("%s: %s (%s), want %s", out, got.Status, got.Message, want)
+		} else if want == doctor.StatusPass && !strings.Contains(got.Message, defaults.KnownProblemsDate) {
+			t.Errorf("the list has no date: %s", got.Message)
 		}
+	}
+	listDay = func() time.Time { return day.AddDate(1, 0, 0) }
+	a.remoteExecHook = func(ssh.Config, time.Duration, string) (ssh.Result, error) {
+		return ssh.Result{Stdout: "IMAGE_xraykeeper-xray=" + defaults.DefaultXrayImage("")}, nil
+	}
+	if got := a.checkVersions(nil, ssh.Config{}, model.Server{Name: "main"}); got.Status != doctor.StatusWarn || !strings.Contains(got.Message, "is old") {
+		t.Errorf("an old list: %s (%s)", got.Status, got.Message)
 	}
 }

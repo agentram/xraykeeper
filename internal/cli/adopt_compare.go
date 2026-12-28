@@ -266,6 +266,7 @@ func (p *adoptPlan) compareConfig(target adoptTarget, liveRaw, nextRaw []byte) e
 	if err := json.Unmarshal(liveRaw, &withRules); err != nil || !xraycfg.DropPrivate(withRules) {
 		hidePrivateRules(before, after)
 	}
+	hideTorrentOutbound(before, after)
 	paths := map[string]bool{}
 	diffSettings("", before, after, paths)
 	for _, path := range slices.Sorted(maps.Keys(paths)) {
@@ -275,6 +276,30 @@ func (p *adoptPlan) compareConfig(target adoptTarget, liveRaw, nextRaw []byte) e
 		p.differ("setting %s%s", path, settingHint(path))
 	}
 	return nil
+}
+
+// hideTorrentOutbound leaves out the outbound of its own that version 2.7 has for blocked BitTorrent: a
+// server of an older version blocks the same connections with the common one.
+func hideTorrentOutbound(before, after any) {
+	own := func(item any) bool {
+		outbound, _ := item.(map[string]any)
+		return outbound["tag"] == xraycfg.TorrentOutboundTag
+	}
+	live, _ := before.(map[string]any)
+	next, _ := after.(map[string]any)
+	outbounds, _ := live["outbounds"].([]any)
+	if slices.ContainsFunc(outbounds, own) {
+		return
+	}
+	outbounds, _ = next["outbounds"].([]any)
+	next["outbounds"] = slices.DeleteFunc(outbounds, own)
+	routing, _ := next["routing"].(map[string]any)
+	rules, _ := routing["rules"].([]any)
+	for _, item := range rules {
+		if rule, _ := item.(map[string]any); rule["outboundTag"] == xraycfg.TorrentOutboundTag {
+			rule["outboundTag"] = "block"
+		}
+	}
 }
 
 // hidePrivateRules leaves out what version 2.4 adds to every server: the closed private addresses and

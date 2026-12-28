@@ -199,6 +199,7 @@ func (s *Store) migrate(ctx context.Context) error {
 		`ALTER TABLE servers ADD COLUMN agent_token TEXT NOT NULL DEFAULT '';`,
 		`ALTER TABLE servers ADD COLUMN waiting_settings TEXT NOT NULL DEFAULT '';`,
 		`ALTER TABLE users ADD COLUMN renewal TEXT NOT NULL DEFAULT '';`,
+		`ALTER TABLE servers ADD COLUMN hysteria2_obfs TEXT NOT NULL DEFAULT '';`,
 	}
 	for _, stmt := range optionalMigrations {
 		if _, err := s.db.ExecContext(ctx, stmt); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column name") {

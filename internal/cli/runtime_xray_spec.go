@@ -43,6 +43,7 @@ func (a *App) buildXraySpec(srv model.Server, users []model.User) (xraycfg.Spec,
 		RealityTarget:           srv.RealityTarget,
 		RealityMinClientVersion: srv.RealityMinClientVersion,
 		VLESSServerDecryption:   srv.VLESSServerDecryption,
+		Hysteria2Obfs:           srv.Hysteria2Obfs,
 		SecurityProfile:         securityProfile,
 		ThreatDNSServers:        threatDNSServers,
 		LimitFallbackUpload:     fallbackUpload,
@@ -121,8 +122,8 @@ func (s deploySettings) threatDNSServers() ([]string, error) {
 		return nil, fmt.Errorf("%s must contain at least one DNS server", setThreatDNS)
 	}
 	for _, server := range servers {
-		if strings.Contains(server, "://") {
-			return nil, fmt.Errorf("%s entry %q must not contain URI scheme", setThreatDNS, server)
+		if err := xraycfg.CheckDNSServer(server); err != nil {
+			return nil, fmt.Errorf("%s: %w", setThreatDNS, err)
 		}
 	}
 	return servers, nil

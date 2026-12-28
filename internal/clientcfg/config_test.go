@@ -98,10 +98,18 @@ func TestFromLinkHysteria2(t *testing.T) {
 	if string(raw) != want || cfg.Remarks != "alice" {
 		t.Fatalf("outbound = %s", raw)
 	}
+	hidden, err := FromLink(base + "&obfs=salamander&obfs-password=synthetic")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err = json.Marshal(hidden.Outbounds[0]["streamSettings"].(map[string]any)["finalmask"])
+	if err != nil || string(raw) != `{"udp":[{"settings":{"password":"synthetic"},"type":"salamander"}]}` {
+		t.Fatalf("finalmask = %s, %v", raw, err)
+	}
 	for _, link := range []string{
 		"hysteria2://password@vpn.example.net:443/?sni=vpn.example.net&alpn=h3",
 		"hysteria2://11111111-1111-1111-1111-111111111111@vpn.example.net:443/?alpn=h3",
-		base + "&insecure=1", base + "&obfs=salamander",
+		base + "&insecure=1", base + "&obfs=salamander", base + "&obfs-password=synthetic", base + "&obfs=gecko&obfs-password=synthetic",
 	} {
 		if _, err := FromLink(link); err == nil {
 			t.Errorf("accepted %s", link)

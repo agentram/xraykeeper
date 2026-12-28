@@ -48,20 +48,34 @@ func vlessOnly(entries []Entry) []Entry {
 	return slices.DeleteFunc(slices.Clone(entries), func(entry Entry) bool { return !strings.HasPrefix(entry.Link, "vless://") })
 }
 
+// withoutObfs leaves out links of Hysteria2 with obfuscation.
+func withoutObfs(entries []Entry) []Entry {
+	return slices.DeleteFunc(slices.Clone(entries), func(entry Entry) bool {
+		u, err := url.Parse(entry.Link)
+		return err != nil || u.Query().Get("obfs") != ""
+	})
+}
+
 // listFor returns the entries of the plain list. XrayKeeper Tunnel comes with a code, or with a
 // link and "Accept: text/plain". Versions before 0.7.0 refuse a whole list with a link type that they
-// do not know, so a newer one says what it can read: "Accept: text/plain; links=hysteria2".
+// do not know, so a newer one says what it can read: "Accept: text/plain; links=hysteria2", and with
+// "; obfs=salamander" also Hysteria2 with obfuscation.
 func (b Bundle) listFor(r *http.Request) []Entry {
 	entries, accept := b.LinkEntries(), r.Header.Get("Accept")
+	_, params, err := mime.ParseMediaType(accept)
+	knowsHysteria2 := err == nil && params["links"] == "hysteria2"
 	if strings.HasPrefix(r.URL.Path, "/device/") {
 		entries = b.Entries
-	} else if accept != "text/plain" {
-		return entries
+	} else if accept != "text/plain" && !knowsHysteria2 {
+		return entries // another app
 	}
-	if _, params, err := mime.ParseMediaType(accept); err == nil && params["links"] == "hysteria2" {
-		return entries
+	switch {
+	case !knowsHysteria2:
+		return vlessOnly(entries)
+	case params["obfs"] != "salamander":
+		return withoutObfs(entries)
 	}
-	return vlessOnly(entries)
+	return entries
 }
 
 // OmitsPlainXHTTP reports whether the link delivers less than XrayKeeper Tunnel gets.

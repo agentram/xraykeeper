@@ -15,6 +15,7 @@ import (
 	"xraykeeper/internal/model"
 	"xraykeeper/internal/operations"
 	"xraykeeper/internal/progress"
+	"xraykeeper/internal/ssh"
 )
 
 // listed is the main server as Desk gets it.
@@ -53,6 +54,13 @@ func TestServerListTellsDeployedFromWantedProfiles(t *testing.T) {
 		if got.Known != (len(names) > 0) || got.PrimaryProfile != primary || !slices.Equal(list, names) || got.Profiles == nil {
 			t.Errorf("%s: %+v", when, got)
 		}
+	}
+	next := f.app.remoteExecHook
+	f.app.remoteExecHook = func(cfg ssh.Config, timeout time.Duration, cmd string) (ssh.Result, error) {
+		if strings.Contains(cmd, "PORT_LISTEN") {
+			return ssh.Result{Stdout: "PORT_LISTEN=0\nPORT_UFW=allowed\n"}, nil
+		}
+		return next(cfg, timeout, cmd)
 	}
 	// The record of an older release does not name the profiles.
 	expect("nothing changed since the deploy", reality, reality)

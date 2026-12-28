@@ -642,7 +642,16 @@ To get a lighter monitoring instead, see [Replace Prometheus and Grafana](#repla
 ssh -L 3000:127.0.0.1:3000 <ssh-user>@<server-ip>
 ```
 
-Then open `http://127.0.0.1:3000`.
+Then open `http://127.0.0.1:3000` and sign in as `xraykeeper`. A monitoring that starts for the first time with
+XrayKeeper 2.7.0 or later gets a random password. It is in `.env` on the server, and the workspace keeps it for the
+next deploys:
+
+```bash
+sudo grep GRAFANA_ADMIN /opt/xraykeeper/.env
+```
+
+A monitoring that ran before keeps its password. When you never set one, it is `change-me-now`. Change it in Grafana
+under your profile: Grafana reads `.env` only at its first start.
 
 ## Logs
 

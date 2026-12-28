@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // KnownProblem names a security problem that affects XrayKeeper servers and the first version
@@ -12,6 +13,20 @@ import (
 // Raise an entry when an update fixes something that matters for how XrayKeeper uses the image.
 type KnownProblem struct {
 	Repo, FixedIn, Reason string
+}
+
+// KnownProblemsDate is the day when the list was last compared with the upstream releases. Set it at every
+// update release, also when no entry changes.
+const KnownProblemsDate = "2026-12-24"
+
+// knownProblemsAge is a guess: releases come about once a month, so three months mean that this copy of the
+// program was not updated for long. Look at it again after the first half year of releases.
+const knownProblemsAge = 90 * 24 * time.Hour
+
+// KnownProblemsOld reports whether the list is too old to say that a version is safe.
+func KnownProblemsOld(now time.Time) bool {
+	day, err := time.Parse(time.DateOnly, KnownProblemsDate)
+	return err != nil || now.Sub(day) > knownProblemsAge
 }
 
 var KnownProblems = []KnownProblem{

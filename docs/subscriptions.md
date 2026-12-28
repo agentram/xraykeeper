@@ -82,6 +82,7 @@ address, the page asks to copy the address from the browser.
   no other profile answers `406`. The local ports are `10808` (SOCKS) and `10809` (HTTP).
 - XrayKeeper Tunnel for Android gets [Hysteria2](transports.md#hysteria2) from version 0.7.0. Earlier versions, the
   iPhone app and every app that asks for `text/plain` get a list without it. While a delivery server runs a version before 2.3.0, all lists leave it out.
+  With [obfuscation](transports.md#obfuscation) XrayKeeper Tunnel gets a list without it, and the delivery server needs 2.7.0.
 - The Xray format contains Hysteria2 when the server offers it. It is tested with Xray 26.3.27 and later; an app with an Xray that does not know Hysteria2 cannot use this format.
 - An older delivery server ignores the parameter and sends the list.
 

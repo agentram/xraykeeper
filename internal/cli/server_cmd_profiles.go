@@ -22,6 +22,7 @@ func (a *App) newServerProfileCmd() *cobra.Command {
 		a.newServerProfileDisableCmd(),
 		a.newServerProfileSwitchCmd(),
 		a.newServerProfilePortCmd(),
+		a.newServerProfileObfuscationCmd(),
 	)
 	return cmd
 }
@@ -307,7 +308,7 @@ func (a *App) newServerProfileSwitchCmd() *cobra.Command {
 	}
 }
 
-// warnOlderPrograms says before a new profile or port is saved that there is no way back to an older release. It
+// warnOlderPrograms says before a server is saved with something new that there is no way back to an older release. It
 // refuses a server that cannot be saved first, so the warning never comes for nothing.
 func (a *App) warnOlderPrograms(srv model.Server) error {
 	if err := srv.Validate(); err != nil {

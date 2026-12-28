@@ -80,19 +80,30 @@ func FromLink(link string) (Config, error) {
 	return newConfig(u.Fragment, "vless", settings, stream), nil
 }
 
-// fromHysteria2 accepts only the links that xraykeeper makes: a checked certificate and no obfuscation.
+// fromHysteria2 accepts only the links that xraykeeper makes: a checked certificate, and Salamander with
+// its password or no obfuscation.
 func fromHysteria2(u *url.URL, port int, q url.Values) (Config, error) {
 	if q.Get("sni") == "" || q.Get("alpn") != "h3" {
 		return Config{}, fmt.Errorf("incomplete Hysteria2 client parameters")
 	}
-	if q.Get("obfs") != "" || q.Get("insecure") != "" || q.Get("pinSHA256") != "" {
+	obfs, password := q.Get("obfs"), q.Get("obfs-password")
+	if obfs != "" && obfs != "salamander" || (obfs == "") != (password == "") || q.Get("insecure") != "" || q.Get("pinSHA256") != "" {
 		return Config{}, fmt.Errorf("unsupported Hysteria2 client parameters")
 	}
-	return newConfig(u.Fragment, "hysteria", map[string]any{"version": 2, "address": u.Hostname(), "port": port}, map[string]any{
+	stream := map[string]any{
 		"network": "hysteria", "security": "tls",
 		"tlsSettings":      map[string]any{"serverName": q.Get("sni"), "alpn": []string{"h3"}},
 		"hysteriaSettings": map[string]any{"version": 2, "auth": u.User.Username()},
-	}), nil
+	}
+	if password != "" {
+		stream["finalmask"] = Salamander(password)
+	}
+	return newConfig(u.Fragment, "hysteria", map[string]any{"version": 2, "address": u.Hostname(), "port": port}, stream), nil
+}
+
+// Salamander is the "finalmask" of Xray that hides QUIC behind a password. Both sides need the same one.
+func Salamander(password string) map[string]any {
+	return map[string]any{"udp": []any{map[string]any{"type": "salamander", "settings": map[string]any{"password": password}}}}
 }
 
 func newConfig(remarks, protocol string, settings, stream map[string]any) Config {

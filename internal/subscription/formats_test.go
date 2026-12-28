@@ -46,8 +46,9 @@ var (
 const xhttpRealityPath = "/0123456789abcdef"
 
 var (
-	xhttpRealityLink = strings.NewReplacer("type=tcp&flow=xtls-rprx-vision", "type=xhttp&path=%2F0123456789abcdef&mode=auto", "#VPN", "#XHTTP").Replace(visionLink)
-	hysteria2Link    = "hysteria2://11111111-1111-1111-1111-111111111111@vpn.example.test:443/?sni=vpn.example.test&alpn=h3#Hysteria2"
+	xhttpRealityLink  = strings.NewReplacer("type=tcp&flow=xtls-rprx-vision", "type=xhttp&path=%2F0123456789abcdef&mode=auto", "#VPN", "#XHTTP").Replace(visionLink)
+	hysteria2Link     = "hysteria2://11111111-1111-1111-1111-111111111111@vpn.example.test:443/?sni=vpn.example.test&alpn=h3#Hysteria2"
+	hysteria2ObfsLink = "hysteria2://11111111-1111-1111-1111-111111111111@vpn.example.test:443/?sni=vpn.example.test&alpn=h3&obfs=salamander&obfs-password=synthetic#Hidden"
 )
 
 var allProfiles = []Entry{{Link: visionLink, NodeID: 1}, {Link: tlsLink, NodeID: 2}, {Link: encXHTTPLink, NodeID: 1}, {Link: bareLink, NodeID: 1}}
@@ -294,9 +295,9 @@ func TestInfoLimits(t *testing.T) {
 }
 
 func TestNewProfilesInEveryFormat(t *testing.T) {
-	entries := []Entry{{Link: visionLink}, {Link: xhttpRealityLink}, {Link: hysteria2Link}}
+	entries := []Entry{{Link: visionLink}, {Link: xhttpRealityLink}, {Link: hysteria2Link}, {Link: hysteria2ObfsLink}}
 	profiles := activeProfiles(entries, time.Now())
-	if len(profiles) != 3 {
+	if len(profiles) != 4 {
 		t.Fatalf("%d profiles", len(profiles))
 	}
 	xhttp := mihomoProxy("XHTTP", profiles[1].link)
@@ -309,12 +310,21 @@ func TestNewProfilesInEveryFormat(t *testing.T) {
 		t.Errorf("Hysteria2: %s, %v", got, err)
 	}
 
+	hidden, err := plainJSON(mihomoProxy("Hysteria2", profiles[3].link), "")
+	want = strings.Replace(want, `"password"`, `"obfs":"salamander","obfs-password":"synthetic","password"`, 1)
+	if err != nil || string(hidden) != want {
+		t.Errorf("Hysteria2 with obfuscation: %s, %v", hidden, err)
+	}
+
 	raw, err := xrayConfigs(entries, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
+	if got := strings.Count(string(raw), `"finalmask"`); got != 2 { // its own configuration and the automatic choice
+		t.Errorf("%d configurations with obfuscation", got)
+	}
 	var configs []conf.Config
-	if err := json.Unmarshal(raw, &configs); err != nil || len(configs) != 4 {
+	if err := json.Unmarshal(raw, &configs); err != nil || len(configs) != 5 {
 		t.Fatalf("%d configurations, %v", len(configs), err)
 	}
 	for i, config := range configs {
@@ -353,6 +363,15 @@ func TestTunnelAppGetsOnlyKnownLinks(t *testing.T) {
 	}
 	if _, known, _ := decode(path, newTunnel); known != all {
 		t.Fatalf("a version that knows Hysteria2 gets %q", known)
+	}
+	_, hidden := managedFixture(t, store, []Entry{{Link: visionLink}, {Link: hysteria2ObfsLink}}, nil)
+	for accept, want := range map[string]string{
+		"": visionLink + "\n" + hysteria2ObfsLink + "\n", "text/plain": visionLink + "\n", "text/plain; links=hysteria2": visionLink + "\n",
+		"text/plain; links=hysteria2; obfs=salamander": visionLink + "\n" + hysteria2ObfsLink + "\n",
+	} {
+		if _, got, _ := decode(hidden, map[string]string{"Accept": accept}); got != want {
+			t.Errorf("Accept %q gets %q", accept, got)
+		}
 	}
 	_, only := managedFixture(t, store, []Entry{{Link: hysteria2Link}}, nil)
 	if code, _, header := decode(only, tunnel); code != http.StatusNoContent || header.Get("Ovpn-Subscription-State") != "empty" {

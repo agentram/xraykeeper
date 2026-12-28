@@ -41,7 +41,7 @@ func (s *Store) SaveAdopted(ctx context.Context, adopted Adopted) error {
 	if err := s.MarkMoved(ctx); err != nil {
 		return err
 	}
-	if err := s.markProfiles(ctx, adopted.Server); err != nil {
+	if err := s.markServer(ctx, adopted.Server); err != nil {
 		return err
 	}
 	for _, u := range adopted.Users {

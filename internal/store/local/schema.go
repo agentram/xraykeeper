@@ -36,7 +36,7 @@ const (
 	groupsSchemaVersion = 4
 	groupsSchemaRelease = model.GroupsRelease
 
-	// An older release would drop the ports of a server and move its profiles back with the next deploy, and it
+	// An older release would drop the ports and the obfuscation of a server, move its profiles back with the next deploy, and it
 	// wants the same keys on all servers.
 	ownPortsSchemaVersion = 5
 	ownPortsSchemaRelease = model.OwnPortsRelease
@@ -70,8 +70,8 @@ func (s *Store) MarkMoved(ctx context.Context) error {
 	return s.stampSchema(ctx, movedSchemaVersion, movedSchemaRelease)
 }
 
-// markProfiles comes before the server is saved: a mark without the profile does no harm.
-func (s *Store) markProfiles(ctx context.Context, srv *model.Server) error {
+// markServer comes before the server is saved: a mark without the server does no harm.
+func (s *Store) markServer(ctx context.Context, srv *model.Server) error {
 	if number, release := neededSchema(*srv); number != 0 {
 		return s.stampSchema(ctx, number, release)
 	}
@@ -81,7 +81,7 @@ func (s *Store) markProfiles(ctx context.Context, srv *model.Server) error {
 // neededSchema returns the number and the first release that can keep this server, or 0 when all can.
 func neededSchema(srv model.Server) (int, string) {
 	switch {
-	case srv.ProfilePorts != "" || srv.AgentToken != "" || srv.Waiting != nil:
+	case srv.ProfilePorts != "" || srv.Hysteria2Obfs != "" || srv.AgentToken != "" || srv.Waiting != nil:
 		return ownPortsSchemaVersion, ownPortsSchemaRelease
 	case srv.UsesNewProfiles():
 		return profilesSchemaVersion, profilesSchemaRelease

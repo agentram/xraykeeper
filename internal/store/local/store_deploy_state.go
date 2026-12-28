@@ -57,6 +57,10 @@ func (s *Store) RecordDeployOf(ctx context.Context, srv model.Server, used *mode
 	if err != nil {
 		return err
 	}
+	obfs, err := encryptSensitiveField(srv.Hysteria2Obfs)
+	if err != nil {
+		return err
+	}
 	return s.recordRevision(ctx, rev, hash, stillPending, func(tx *sql.Tx) error {
 		var waiting string
 		if err := tx.QueryRowContext(ctx, `SELECT waiting_settings FROM servers WHERE id=?`, srv.ID).Scan(&waiting); err != nil {
@@ -70,8 +74,8 @@ func (s *Store) RecordDeployOf(ctx context.Context, srv model.Server, used *mode
 			waiting = ""
 		}
 		_, err = tx.ExecContext(ctx, `UPDATE servers SET reality_private_key=?, reality_public_key=?, reality_short_ids=?, vless_client_encryption=?,
-			vless_server_decryption=?, agent_token=?, profile_ports=?, waiting_settings=? WHERE id=?`,
-			private, srv.RealityPublicKey, srv.RealityShortIDs, client, server, token, srv.ProfilePorts, waiting, srv.ID)
+			vless_server_decryption=?, agent_token=?, profile_ports=?, hysteria2_obfs=?, waiting_settings=? WHERE id=?`,
+			private, srv.RealityPublicKey, srv.RealityShortIDs, client, server, token, srv.ProfilePorts, obfs, waiting, srv.ID)
 		return err
 	})
 }
@@ -127,7 +131,7 @@ type DeployRecord struct {
 
 // keyColumns are the columns that RecordDeployOf changes.
 var keyColumns = [...]string{"reality_private_key", "reality_public_key", "reality_short_ids", "vless_client_encryption",
-	"vless_server_decryption", "agent_token", "profile_ports", "waiting_settings"}
+	"vless_server_decryption", "agent_token", "profile_ports", "hysteria2_obfs", "waiting_settings"}
 
 // DeployRecord reads the record of the last deploy, for a return to the state before a new one.
 func (s *Store) DeployRecord(ctx context.Context, serverID int64) (DeployRecord, error) {
@@ -250,12 +254,12 @@ func (s *Store) deployedProfiles(ctx context.Context, srv model.Server, deploy s
 	}
 	if primary, enabled := rev.Field("default"), rev.Field("profiles"); primary != "" && enabled != "" {
 		return model.DeployedProfiles{Known: true, Primary: primary, Enabled: strings.Split(enabled, ","), OwnSite: rev.Field("own_site") == "true",
-			Ports: model.ProfilePorts(rev.Field("ports"))}, nil
+			Ports: model.ProfilePorts(rev.Field("ports")), Obfuscation: rev.Field("obfs")}, nil
 	}
 	if deploy != model.DeployCurrent {
 		return model.DeployedProfiles{}, nil
 	}
-	return model.DeployedProfiles{Known: true, Primary: srv.NormalizedPrimaryProfile(), Enabled: srv.NormalizedEnabledProfiles(), Ports: srv.ProfilePorts}, nil
+	return model.DeployedProfiles{Known: true, Primary: srv.NormalizedPrimaryProfile(), Enabled: srv.NormalizedEnabledProfiles(), Ports: srv.ProfilePorts, Obfuscation: srv.ObfuscationMark()}, nil
 }
 
 // ProfileFacts reads what the rules for profiles need besides the server record.

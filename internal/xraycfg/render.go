@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	"xraykeeper/internal/clientcfg"
 	"xraykeeper/internal/deploy/site"
 	"xraykeeper/internal/model"
 )
@@ -28,6 +29,7 @@ type Spec struct {
 	RealityMinClientVersion string
 	RealityPublicKey        string
 	VLESSServerDecryption   string
+	Hysteria2Obfs           string
 	SecurityProfile         string
 	ThreatDNSServers        []string
 	LimitFallbackUpload     *FallbackRateLimit
@@ -255,7 +257,7 @@ func RenderServerJSON(spec Spec) ([]byte, error) {
 			"queryStrategy": "UseIPv4",
 			"servers":       spec.ThreatDNSServers,
 		}
-		if hasPrivateDNS(spec) {
+		if needsDNSOutbound(spec) {
 			dns["tag"] = dnsTag
 			cfg.Outbounds = append(cfg.Outbounds, freedomOutbound(dnsTag))
 		}
@@ -475,7 +477,7 @@ func tlsSettings(spec Spec, alpn ...string) map[string]any {
 }
 
 // hysteria2Inbound answers a stranger with the page of the TLS profile, or with the default page
-// when the web service does not run.
+// when the web service does not run. With obfuscation a stranger gets no answer at all.
 func hysteria2Inbound(spec Spec, users []map[string]any) map[string]any {
 	clients := make([]map[string]any, 0, len(users))
 	for _, user := range users {
@@ -490,12 +492,16 @@ func hysteria2Inbound(spec Spec, users []map[string]any) map[string]any {
 	if includesProfile(spec.EnabledProfiles, model.TransportProfileTLSSelfSNIWeb) {
 		masquerade = map[string]any{"type": "proxy", "url": "http://" + spec.TLSSelfSNIFallbackDest}
 	}
-	inbound := vlessInbound("hysteria2", 443, nil, map[string]any{
+	stream := map[string]any{
 		"network":          "hysteria",
 		"security":         "tls",
 		"tlsSettings":      tlsSettings(spec, "h3"),
 		"hysteriaSettings": map[string]any{"version": 2, "masquerade": masquerade},
-	})
+	}
+	if spec.Hysteria2Obfs != "" {
+		stream["finalmask"] = clientcfg.Salamander(spec.Hysteria2Obfs)
+	}
+	inbound := vlessInbound("hysteria2", 443, nil, stream)
 	inbound["protocol"] = "hysteria"
 	inbound["settings"] = map[string]any{"version": 2, "clients": clients}
 	return inbound
@@ -711,8 +717,8 @@ func ValidateSpec(spec Spec) error {
 			if server == "" {
 				return fmt.Errorf("threat dns servers must not contain empty values")
 			}
-			if strings.Contains(server, "://") {
-				return fmt.Errorf("threat dns server %q must not contain URI scheme", server)
+			if err := CheckDNSServer(server); err != nil {
+				return err
 			}
 		}
 	}
@@ -856,6 +862,7 @@ type LinkInput struct {
 	Fingerprint string
 	SpiderX     string
 	Encryption  string
+	Obfs        string // the Salamander password of Hysteria2
 }
 
 func NormalizeClientFingerprint(raw string) string {
@@ -947,7 +954,11 @@ func BuildVLESSLink(in LinkInput) string {
 			urlEscapeLabel(label),
 		)
 	case model.TransportProfileHysteria2:
-		return fmt.Sprintf("hysteria2://%s@%s/?sni=%s&alpn=h3#%s", in.UUID, endpoint, in.ServerName, urlEscapeLabel(label))
+		obfs := ""
+		if in.Obfs != "" {
+			obfs = "&obfs=salamander&obfs-password=" + url.QueryEscape(in.Obfs)
+		}
+		return fmt.Sprintf("hysteria2://%s@%s/?sni=%s&alpn=h3%s#%s", in.UUID, endpoint, in.ServerName, obfs, urlEscapeLabel(label))
 	}
 	// Keep pbk query key for broad client compatibility. Mihomo leaves the post-quantum key out of
 	// its first packet unless the last parameter asks for it; other clients ignore the parameter.

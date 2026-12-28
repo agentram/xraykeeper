@@ -51,8 +51,10 @@ type Server struct {
 	RealityMinClientVersion string `json:"reality_min_client_version"`
 	VLESSClientEncryption   string `json:"vless_client_encryption"`
 	VLESSServerDecryption   string `json:"vless_server_decryption"`
-	PrimaryProfile          string `json:"primary_profile"`
-	EnabledProfiles         string `json:"enabled_profiles"`
+	// Hysteria2Obfs is the Salamander password of the profile hysteria2; empty means no obfuscation.
+	Hysteria2Obfs   string `json:"hysteria2_obfs,omitempty"`
+	PrimaryProfile  string `json:"primary_profile"`
+	EnabledProfiles string `json:"enabled_profiles"`
 	// ProfilePorts are the ports that differ from the usual ones.
 	ProfilePorts     ProfilePorts `json:"profile_ports,omitempty"`
 	ProxyPreset      string       `json:"proxy_preset"`

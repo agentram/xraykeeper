@@ -23,7 +23,7 @@ func userVersion(t *testing.T, s *Store) int {
 }
 
 func TestSchemaReleaseIsAVersion(t *testing.T) {
-	for _, release := range []string{schemaRelease, movedSchemaRelease, profilesSchemaRelease} {
+	for _, release := range []string{schemaRelease, movedSchemaRelease, profilesSchemaRelease, ownPortsSchemaRelease} {
 		if err := version.Validate(release); err != nil {
 			t.Fatal(err)
 		}

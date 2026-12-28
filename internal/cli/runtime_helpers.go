@@ -304,6 +304,9 @@ func deployedProfilesText(srv model.Server) string {
 	if srv.OwnSiteBehindReality() {
 		text += " own_site=true"
 	}
+	if mark := srv.ObfuscationMark(); mark != "" {
+		text += " obfs=" + mark
+	}
 	return text
 }
 

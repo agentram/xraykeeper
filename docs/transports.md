@@ -127,6 +127,28 @@ XrayKeeper refuses the profile there. `xraykeeper update apply <server>` updates
 Earlier versions of XrayKeeper Tunnel for Android than 0.7.0 and the iPhone app get a list without Hysteria2. With managed subscriptions, deploy the
 server that delivers them with this version first; until then the lists leave Hysteria2 out.
 
+#### Obfuscation
+
+Hysteria2 looks like ordinary HTTP/3. Some networks let UDP through but block QUIC by its look. For them XrayKeeper
+can hide it with Salamander: every packet is mixed with a password, and what is left looks like random data.
+
+```bash
+./xraykeeper server profile obfuscation <server> on
+./xraykeeper deploy <server>
+```
+
+- It is off until you turn it on. Try Hysteria2 without it first: where QUIC works, obfuscation gives nothing.
+- Visitors do not see an ordinary page on `443/udp` any more: without the password the server does not answer. A
+  network that blocks everything it does not know stops the obfuscated packets too.
+- XrayKeeper makes a password for each server, saves it encrypted like the other keys, and puts it into the links, QR
+  codes and all formats of subscriptions. Everybody with a link has it, so it hides the traffic but does not replace
+  the key of a person.
+- Links that people have for Hysteria2 stop working with the next deploy, and again when you turn it `off`.
+  Subscriptions update themselves. Turning it off and on makes a new password.
+- With managed subscriptions, deploy the server that delivers them with 2.7.0 first; until then the lists leave this
+  profile out. XrayKeeper Tunnel does not know the obfuscation yet and gets a list without the profile.
+- After the first time the workspace opens only in XrayKeeper 2.7.0 or later, also when the obfuscation is off again.
+
 ### Plain XHTTP
 
 Since July 2026, apps on Xray refuse VLESS without TLS or VLESS Encryption to a public address, so
@@ -462,7 +484,7 @@ Client support differs by transport and version:
 - XHTTP is newer. Test the exact client and version before sending it broadly. sing-box and apps based on it do not
   support XHTTP.
 - XHTTP + REALITY and XHTTP + TLS are tested with Xray and Mihomo 1.19.35.
-- Hysteria2 is tested with Xray, sing-box 1.14.11 and Mihomo 1.19.35. The oldest tested Xray is 26.3.27.
+- Hysteria2 is tested with Xray, sing-box 1.14.11 and Mihomo 1.19.35, also with obfuscation. Without it the oldest tested Xray is 26.3.27.
 - Plain XHTTP works in XrayKeeper Tunnel. Apps on Xray released since July 2026 import it but refuse to connect.
 - VLESS Encryption + XHTTP requires a client implementation that supports the generated `encryption` parameter. XrayKeeper Tunnel and Mihomo are confirmed; other clients are not yet confirmed.
 - TCP/TLS self-SNI needs a real certificate and a client that supports VLESS TCP TLS with vision flow. It is useful when you want the domain to answer like an ordinary HTTPS endpoint.

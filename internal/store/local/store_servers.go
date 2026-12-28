@@ -28,7 +28,7 @@ func normalizeServerForStorage(srv *model.Server) {
 
 // AddServer inserts a new server record and assigns its ID.
 func (s *Store) AddServer(ctx context.Context, srv *model.Server) error {
-	if err := s.markProfiles(ctx, srv); err != nil {
+	if err := s.markServer(ctx, srv); err != nil {
 		return err
 	}
 	return addServer(ctx, s.db, srv)
@@ -51,7 +51,7 @@ func addServer(ctx context.Context, db execer, srv *model.Server) error {
 	if err != nil {
 		return err
 	}
-	agentToken, waiting, err := encryptOwnKeys(srv)
+	obfs, agentToken, waiting, err := encryptOwnKeys(srv)
 	if err != nil {
 		return err
 	}
@@ -62,13 +62,13 @@ func addServer(ctx context.Context, db execer, srv *model.Server) error {
 			ssh_strict_host_key, xray_version, reality_private_key, reality_public_key,
 			reality_short_ids, reality_server_name, reality_target, reality_min_client_version, vless_client_encryption,
 			vless_server_decryption, primary_profile, enabled_profiles,
-			proxy_preset, proxy_service_uuid, enabled, created_at, updated_at, country, country_manual, profile_ports, agent_token, waiting_settings
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			proxy_preset, proxy_service_uuid, enabled, created_at, updated_at, country, country_manual, profile_ports, agent_token, waiting_settings, hysteria2_obfs
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`, srv.Name, srv.Role, srv.Host, srv.Domain, srv.SSHUser, srv.SSHPort, srv.SSHIdentityFile, srv.SSHKnownHostsFile,
 		boolToInt(srv.SSHStrictHostKey), srv.XrayVersion, realityPrivateKey, srv.RealityPublicKey,
 		srv.RealityShortIDs, srv.RealityServerName, srv.RealityTarget, srv.RealityMinClientVersion, vlessClientEncryption,
 		vlessServerDecryption, srv.PrimaryProfile, srv.EnabledProfiles,
-		srv.ProxyPreset, srv.ProxyServiceUUID, boolToInt(srv.Enabled), now, now, srv.Country, boolToInt(srv.CountryManual), srv.ProfilePorts, agentToken, waiting)
+		srv.ProxyPreset, srv.ProxyServiceUUID, boolToInt(srv.Enabled), now, now, srv.Country, boolToInt(srv.CountryManual), srv.ProfilePorts, agentToken, waiting, obfs)
 	if err != nil {
 		return err
 	}
@@ -99,11 +99,11 @@ func (s *Store) UpdateServer(ctx context.Context, srv *model.Server) error {
 	if err != nil {
 		return err
 	}
-	agentToken, waiting, err := encryptOwnKeys(srv)
+	obfs, agentToken, waiting, err := encryptOwnKeys(srv)
 	if err != nil {
 		return err
 	}
-	if err := s.markProfiles(ctx, srv); err != nil {
+	if err := s.markServer(ctx, srv); err != nil {
 		return err
 	}
 	now := util.NowUTC().Format(time.RFC3339)
@@ -113,13 +113,13 @@ func (s *Store) UpdateServer(ctx context.Context, srv *model.Server) error {
 			ssh_strict_host_key=?, xray_version=?, reality_private_key=?, reality_public_key=?,
 			reality_short_ids=?, reality_server_name=?, reality_target=?, reality_min_client_version=?, vless_client_encryption=?,
 			vless_server_decryption=?, primary_profile=?, enabled_profiles=?,
-			proxy_preset=?, proxy_service_uuid=?, enabled=?, profile_ports=?, agent_token=?, waiting_settings=?, updated_at=?
+			proxy_preset=?, proxy_service_uuid=?, enabled=?, profile_ports=?, agent_token=?, waiting_settings=?, hysteria2_obfs=?, updated_at=?
 		WHERE id=?
 	`, srv.Role, srv.Host, srv.Domain, srv.SSHUser, srv.SSHPort, srv.SSHIdentityFile, srv.SSHKnownHostsFile,
 		boolToInt(srv.SSHStrictHostKey), srv.XrayVersion, realityPrivateKey, srv.RealityPublicKey,
 		srv.RealityShortIDs, srv.RealityServerName, srv.RealityTarget, srv.RealityMinClientVersion, vlessClientEncryption,
 		vlessServerDecryption, srv.PrimaryProfile, srv.EnabledProfiles,
-		srv.ProxyPreset, srv.ProxyServiceUUID, boolToInt(srv.Enabled), srv.ProfilePorts, agentToken, waiting, now, srv.ID)
+		srv.ProxyPreset, srv.ProxyServiceUUID, boolToInt(srv.Enabled), srv.ProfilePorts, agentToken, waiting, obfs, now, srv.ID)
 	if err != nil {
 		return err
 	}
@@ -168,7 +168,7 @@ func (s *Store) selectServers() string {
 		ssh_strict_host_key, xray_version, reality_private_key, reality_public_key, reality_short_ids,
 		reality_server_name, reality_target, reality_min_client_version, vless_client_encryption, vless_server_decryption,
 		primary_profile, enabled_profiles,
-		proxy_preset, proxy_service_uuid, enabled, created_at, updated_at, last_deploy_at, ` + s.countryColumns() + `, ` + s.portsColumn() + `, ` + s.ownKeysColumns() + `, ` + s.deliveryColumn() + ` FROM servers`
+		proxy_preset, proxy_service_uuid, enabled, created_at, updated_at, last_deploy_at, ` + s.countryColumns() + `, ` + s.portsColumn() + `, ` + s.ownKeysColumns() + `, ` + s.obfsColumn() + `, ` + s.deliveryColumn() + ` FROM servers`
 }
 
 func (s *Store) deliveryColumn() string {
@@ -194,12 +194,23 @@ func (s *Store) ownKeysColumns() string {
 	return "agent_token, waiting_settings"
 }
 
-func encryptOwnKeys(srv *model.Server) (token, waiting string, err error) {
+func encryptOwnKeys(srv *model.Server) (obfs, token, waiting string, err error) {
+	if obfs, err = encryptSensitiveField(srv.Hysteria2Obfs); err != nil {
+		return "", "", "", err
+	}
 	if token, err = encryptSensitiveField(srv.AgentToken); err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
 	waiting, err = encryptSensitiveField(srv.Waiting.Encode())
-	return token, waiting, err
+	return obfs, token, waiting, err
+}
+
+// obfsColumn reads as off in a read-only workspace that an older version created.
+func (s *Store) obfsColumn() string {
+	if s.noPorts {
+		return "''"
+	}
+	return "hysteria2_obfs"
 }
 
 // countryColumns read as unset in a read-only workspace that an older version created.
