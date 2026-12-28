@@ -39,6 +39,12 @@ type Server struct {
 	// Deploy is never, unknown (deployed before deploy state was recorded), current or pending.
 	Deploy       string `json:"deploy"`
 	LastDeployAt string `json:"lastDeployAt,omitempty"`
+	// ProfilePorts are the ports of the next deploy that differ from the usual ones.
+	ProfilePorts model.ProfilePorts `json:"profilePorts,omitempty"`
+	// Obfuscated reports that the next deploy leaves Hysteria2 behind its password.
+	Obfuscated bool `json:"obfuscated,omitempty"`
+	// WaitsFor names what is saved for the next deploy: "ports", "keys" and "obfuscation".
+	WaitsFor []string `json:"waitsFor,omitempty"`
 	// Deployed is what the server runs; Profiles and PrimaryProfile are what the next deploy brings.
 	Deployed DeployedProfiles `json:"deployed"`
 	// ProfileOptions says for every profile what stands in the way of a change.

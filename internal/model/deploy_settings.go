@@ -110,8 +110,17 @@ const (
 	DeployPending = "pending"
 )
 
+// NextDeploy says what waits for the next deploy of a server.
+type NextDeploy struct {
+	Ports      ProfilePorts
+	Obfuscated bool
+	Waits      []string // names of WaitingSettings.Names
+}
+
 // ServerDeployState is the deploy and delivery state reported to Desk.
 type ServerDeployState struct {
+	// Next is what the next deploy brings. It has no secrets.
+	Next NextDeploy
 	HasDomain    bool
 	Delivery     bool
 	Subscription string

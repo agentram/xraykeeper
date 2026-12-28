@@ -4,9 +4,13 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
+	"strconv"
 	"strings"
 
 	"xraykeeper/internal/model"
+	"xraykeeper/internal/operations"
+	"xraykeeper/internal/operations/api"
 	"xraykeeper/internal/subscription"
 
 	"github.com/spf13/cobra"
@@ -142,38 +146,9 @@ func (a *App) newServerKeys(srv model.Server) (model.WaitingSettings, error) {
 
 // sayWhoNeedsNewLinks names the people of a server by the way they get its new keys.
 func (a *App) sayWhoNeedsNewLinks(srv model.Server) error {
-	if srv.LastDeployAt == nil {
-		return nil
-	}
-	users, err := a.store.ListUsers(a.ctx, srv.ID)
+	update, links, err := a.whoNeedsNewLinks(srv)
 	if err != nil {
 		return err
-	}
-	var bundles []subscription.Bundle
-	store, err := subscription.Open(a.managedBundleDir())
-	switch {
-	case err == nil:
-		defer store.Close()
-		if bundles, err = store.All(); err != nil {
-			return err
-		}
-	case !errors.Is(err, os.ErrNotExist):
-		return err
-	}
-	var update, links []string
-	for _, u := range users {
-		if !effectiveUserEnabled(u) {
-			continue
-		}
-		subscribed := false
-		for _, b := range bundles {
-			subscribed = subscribed || b.BelongsTo(u.Username, u.UUID)
-		}
-		if subscribed {
-			update = append(update, u.Username)
-		} else {
-			links = append(links, u.Username)
-		}
 	}
 	if len(update) > 0 {
 		a.warn(srv.Name, "after the deploy these people cannot use this server until their app updates the subscription: %s", strings.Join(update, ", "))
@@ -182,4 +157,92 @@ func (a *App) sayWhoNeedsNewLinks(srv model.Server) error {
 		a.warn(srv.Name, "after the deploy these people need a new link: %s", strings.Join(links, ", "))
 	}
 	return nil
+}
+
+// whoNeedsNewLinks splits the people with access to a deployed server: the subscription of the first ones
+// brings the change, and the others need a new link.
+func (a *App) whoNeedsNewLinks(srv model.Server) (update, links []string, err error) {
+	if srv.LastDeployAt == nil {
+		return nil, nil, nil
+	}
+	users, err := a.store.ListUsers(a.ctx, srv.ID)
+	if err != nil {
+		return nil, nil, err
+	}
+	var bundles []subscription.Bundle
+	store, err := subscription.Open(a.managedBundleDir())
+	switch {
+	case err == nil:
+		defer store.Close()
+		if bundles, err = store.All(); err != nil {
+			return nil, nil, err
+		}
+	case !errors.Is(err, os.ErrNotExist):
+		return nil, nil, err
+	}
+	for _, u := range users {
+		if !effectiveUserEnabled(u) {
+			continue
+		}
+		if slices.ContainsFunc(bundles, func(b subscription.Bundle) bool { return b.BelongsTo(u.Username, u.UUID) }) {
+			update = append(update, u.Username)
+		} else {
+			links = append(links, u.Username)
+		}
+	}
+	return update, links, nil
+}
+
+// linkNotes says for a program what new keys, another port or the obfuscation do to the links of people.
+// Nothing comes for a change that no present link has.
+func (a *App) linkNotes(request operations.Request) ([]operations.AccessNote, error) {
+	cancel, _ := strconv.ParseBool(request.Values["cancel"])
+	if len(request.Arguments) == 0 || cancel {
+		return nil, nil
+	}
+	srv, err := a.store.GetServerByName(a.ctx, request.Arguments[0])
+	if err != nil {
+		return nil, err
+	}
+	var notes []operations.AccessNote
+	next := *srv
+	next.Waiting = &model.WaitingSettings{}
+	release, err := a.store.ClosesToOlder(a.ctx, next)
+	if err != nil {
+		return nil, err
+	}
+	if release != "" {
+		notes = append(notes, operations.AccessNote{Code: api.NoteWorkspaceRelease, Release: release,
+			Text: fmt.Sprintf("After this the workspace opens only in XrayKeeper %s or later, on every computer.", release)})
+	}
+	profile := model.TransportProfileHysteria2
+	if request.Action == "server.profile.port" && len(request.Arguments) > 1 {
+		profile = model.NormalizeTransportProfile(request.Arguments[1])
+	}
+	if request.Action != "server.rotate-keys" {
+		state, err := a.store.ServerDeployState(a.ctx, srv.ID)
+		if err != nil {
+			return nil, err
+		}
+		if state.Deployed.Known && !slices.Contains(state.Deployed.Enabled, profile) {
+			return notes, nil
+		}
+	}
+	update, links, err := a.whoNeedsNewLinks(*srv)
+	if err != nil {
+		return nil, err
+	}
+	for _, group := range []struct {
+		code, text string
+		people     []string
+	}{
+		{api.NoteLinksUpdate, "Until their app updates the subscription, these people cannot connect this way: ", update},
+		{api.NoteLinksEnd, "These people need a new link for this: ", links},
+	} {
+		if len(group.people) > 0 {
+			names := group.people[:min(len(group.people), 100)]
+			notes = append(notes, operations.AccessNote{Code: group.code, People: names, PeopleTotal: len(group.people), Text: group.text + strings.Join(names, ", ")})
+		}
+	}
+	return notes, nil
 }

@@ -100,26 +100,32 @@ const firstRandomPort, lastRandomPort = 10000, 32767
 // a stranger what runs there.
 var reservedPorts = []int{80, 10085, 13179, 13180, 15443}
 
+// RandomPort chooses a port that is not in taken and has no use of its own on a server.
+func RandomPort(taken ...int) (int, error) {
+	for {
+		n, err := rand.Int(rand.Reader, big.NewInt(lastRandomPort-firstRandomPort+1))
+		if err != nil {
+			return 0, err
+		}
+		if port := firstRandomPort + int(n.Int64()); !slices.Contains(taken, port) && !slices.Contains(reservedPorts, port) {
+			return port, nil
+		}
+	}
+}
+
 // WithRandomPorts gives the XHTTP profiles without REALITY ports of their own. Those in taken stay free.
 func (s Server) WithRandomPorts(taken ...int) (Server, error) {
-	taken = append(append(slices.Clone(taken), reservedPorts...), s.SSHPort, s.MainPort())
+	taken = append(slices.Clone(taken), s.SSHPort, s.MainPort())
 	for _, profile := range []string{TransportProfilePlainXHTTP, TransportProfileVLESSEncXHTTP} {
 		s.ProfilePorts = s.ProfilePorts.with(profile, 0)
 	}
 	for _, profile := range []string{TransportProfilePlainXHTTP, TransportProfileVLESSEncXHTTP} {
-		for {
-			n, err := rand.Int(rand.Reader, big.NewInt(lastRandomPort-firstRandomPort+1))
-			if err != nil {
-				return s, err
-			}
-			port := firstRandomPort + int(n.Int64())
-			if slices.Contains(taken, port) {
-				continue
-			}
-			taken = append(taken, port)
-			s.ProfilePorts = s.ProfilePorts.with(profile, port)
-			break
+		port, err := RandomPort(taken...)
+		if err != nil {
+			return s, err
 		}
+		taken = append(taken, port)
+		s.ProfilePorts = s.ProfilePorts.with(profile, port)
 	}
 	return s, nil
 }

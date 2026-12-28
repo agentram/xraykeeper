@@ -564,6 +564,24 @@ func (d *deskControl) Prepare(ctx context.Context, request operations.Request) (
 			access = changePlan{notes: change.notes}.preview()
 		}
 	}
+	switch request.Action {
+	case "server.rotate-keys", "server.profile.port", "server.profile.obfuscation":
+		if d.interactive {
+			break // the command itself says it
+		}
+		st, err := local.OpenReadOnly(ctx, d.dataDir)
+		if err != nil {
+			return operations.Plan{}, operations.ErrUnavailable
+		}
+		defer st.Close()
+		notes, err := (&App{ctx: ctx, store: st, dataDir: d.dataDir}).linkNotes(request)
+		if err != nil {
+			return operations.Plan{}, err
+		}
+		if len(notes) > 0 {
+			access = changePlan{notes: notes}.preview()
+		}
+	}
 	if request.Action == protectAction && d.interactive {
 		// Only the server knows the exact plan: the command line shows it before its question, and a
 		// job without the value "yes" returns it.

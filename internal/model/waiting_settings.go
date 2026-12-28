@@ -22,6 +22,21 @@ func (w *WaitingSettings) Keys() bool {
 	return w != nil && (w.RealityPrivateKey != "" || w.VLESSServerDecryption != "" || w.AgentToken != "")
 }
 
+// Names lists for a program what waits, without the values.
+func (w *WaitingSettings) Names() []string {
+	var names []string
+	if w != nil && w.Ports != nil {
+		names = append(names, "ports")
+	}
+	if w.Keys() {
+		names = append(names, "keys")
+	}
+	if w != nil && w.Hysteria2Obfs != nil {
+		names = append(names, "obfuscation")
+	}
+	return names
+}
+
 // Encode returns the stored form, empty when nothing waits.
 func (w *WaitingSettings) Encode() string {
 	if w == nil || *w == (WaitingSettings{}) {

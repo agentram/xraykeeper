@@ -2,13 +2,18 @@ package cli
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"xraykeeper/internal/app"
 	"xraykeeper/internal/model"
+	"xraykeeper/internal/operations"
+	"xraykeeper/internal/operations/api"
 	"xraykeeper/internal/ssh"
 )
 
@@ -247,5 +252,65 @@ func TestPortsWaitForTheDeploy(t *testing.T) {
 	}
 	if _, err := f.command("profile", "port", "old-name", model.TransportProfileRealityTCPVision, "8443"); err != nil {
 		t.Errorf("REALITY on another port: %v", err)
+	}
+}
+
+// TestDeskKnowsWhatWaits: the page gets the ports of the next deploy, what waits and who needs a new link,
+// and no key.
+func TestDeskKnowsWhatWaits(t *testing.T) {
+	f := newAdoptFixture(t)
+	f.install()
+	control := &deskControl{dataDir: f.old, template: &App{ctx: t.Context(), dataDir: f.old, writer: io.Discard}}
+	notes := func(request operations.Request) map[string][]string {
+		t.Helper()
+		plan, err := control.Prepare(t.Context(), request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string][]string{}
+		if plan.Access != nil {
+			for _, note := range plan.Access.NoteDetails {
+				out[note.Code] = note.People
+			}
+		}
+		return out
+	}
+	was, _ := f.state()
+	port := operations.Request{Action: "server.profile.port", Arguments: []string{"old-name", was.NormalizedPrimaryProfile(), "23517"}}
+	for _, request := range []operations.Request{port, {Action: "server.rotate-keys", Arguments: []string{"old-name"}}} {
+		if got := notes(request); !slices.Contains(got[api.NoteLinksEnd], "active") {
+			t.Errorf("%s: %v", request.Action, got)
+		}
+	}
+	if got := notes(operations.Request{Action: "server.profile.obfuscation", Arguments: []string{"old-name", "on"}}); len(got[api.NoteLinksEnd]) > 0 {
+		t.Errorf("nobody has a link of a profile that is off: %v", got)
+	}
+	if got := notes(operations.Request{Action: "server.rotate-keys", Values: map[string]string{"cancel": "true"}, Arguments: []string{"old-name"}}); len(got) > 0 {
+		t.Errorf("taking keys back changes nothing for people: %v", got)
+	}
+	if out, err := f.command("rotate-keys", "old-name"); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	st := f.open(f.old)
+	srv, _ := f.state()
+	srv = srv.WaitForPorts("vless-xhttp-vlessenc=23517")
+	if err := st.UpdateServer(t.Context(), &srv); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	page, err := app.ReadService{DataDir: f.old}.Servers(t.Context(), "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(page)
+	f.noSecrets(string(raw))
+	got := page.Items[0]
+	if got.ProfilePorts != "vless-xhttp-vlessenc=23517" || !slices.Equal(got.WaitsFor, []string{"ports", "keys"}) || got.Obfuscated || got.Deploy != model.DeployPending {
+		t.Errorf("%+v", got)
+	}
+	for _, profile := range got.Deployed.Profiles {
+		if profile.Port == 23517 {
+			t.Errorf("the port is there before the deploy: %+v", got.Deployed)
+		}
 	}
 }

@@ -195,6 +195,9 @@ func (s *Store) ServerDeployState(ctx context.Context, serverID int64) (model.Se
 		return state, err
 	}
 	state.HasDomain = srv.HasDomainName()
+	if state.Next, err = s.nextDeploy(ctx, srv); err != nil {
+		return state, err
+	}
 	if state.Delivery, err = s.optionalFlag(ctx, "delivery_hosts", `SELECT COUNT(*) FROM delivery_hosts WHERE server_id=?`, serverID); err != nil {
 		return state, err
 	}
@@ -243,6 +246,28 @@ func (s *Store) ServerDeployState(ctx context.Context, serverID int64) (model.Se
 		}
 	}
 	return state, nil
+}
+
+// nextDeploy reads what waits. Someone who has no key for the secrets sees only the ports of the server.
+func (s *Store) nextDeploy(ctx context.Context, srv model.Server) (model.NextDeploy, error) {
+	next := model.NextDeploy{Ports: srv.ProfilePorts}
+	if s.noPorts {
+		return next, nil
+	}
+	var obfs, waiting string
+	if err := s.db.QueryRowContext(ctx, `SELECT hysteria2_obfs,waiting_settings FROM servers WHERE id=?`, srv.ID).Scan(&obfs, &waiting); err != nil {
+		return next, err
+	}
+	plain, err := decryptSensitiveField(waiting)
+	if err != nil {
+		return next, nil
+	}
+	if srv.Waiting, err = model.DecodeWaitingSettings(plain); err != nil {
+		return next, err
+	}
+	srv.Hysteria2Obfs = obfs // only whether there is one
+	after := srv.AfterDeploy()
+	return model.NextDeploy{Ports: after.ProfilePorts, Obfuscated: after.ObfuscationMark() != "", Waits: srv.Waiting.Names()}, nil
 }
 
 // deployedProfiles reads the profiles from the record of the last deploy. The record of an older

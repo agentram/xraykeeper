@@ -127,7 +127,7 @@ func (s ReadService) Servers(ctx context.Context, cursor string, limit int) (dto
 		if e != nil {
 			return dto.ServerPage{}, &Error{Code: "WORKSPACE_UNAVAILABLE"}
 		}
-		result.Items = append(result.Items, dto.Server{Deployed: deployedProfiles(state.Deployed), ProfileOptions: srv.ProfileOptions(facts), Backends: backends, ProxyPreset: srv.ProxyPreset, ID: "node-" + strconv.FormatInt(srv.ID, 10), Name: srv.Name,
+		result.Items = append(result.Items, dto.Server{Deployed: deployedProfiles(state.Deployed), ProfileOptions: srv.ProfileOptions(facts), Backends: backends, ProxyPreset: srv.ProxyPreset, ProfilePorts: state.Next.Ports, Obfuscated: state.Next.Obfuscated, WaitsFor: state.Next.Waits, ID: "node-" + strconv.FormatInt(srv.ID, 10), Name: srv.Name,
 			Role: srv.NormalizedRole(), Country: srv.Country, Enabled: srv.Enabled, PrimaryProfile: srv.NormalizedPrimaryProfile(),
 			Profiles: srv.NormalizedEnabledProfiles(), XrayVersion: srv.XrayVersion, Runtime: "not_checked",
 			HasDomain: state.HasDomain, Delivery: state.Delivery, Subscription: state.Subscription, Deploy: state.Deploy, LastDeployAt: state.LastDeployAt})
