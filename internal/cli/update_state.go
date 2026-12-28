@@ -211,7 +211,7 @@ func (a *App) localUpdateState(srv model.Server) (serverUpdate, error) {
 	if err != nil {
 		return u, err
 	}
-	if state.Deploy == model.DeployPending {
+	if state.Deploy == model.DeployPending || srv.Waiting != nil {
 		u.State, u.Note = updatePending, fmt.Sprintf("saved settings are not deployed; run `xraykeeper deploy %s` first", srv.Name)
 	}
 	return u, nil

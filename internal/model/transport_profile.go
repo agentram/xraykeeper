@@ -1,6 +1,9 @@
 package model
 
 import (
+	"crypto/mlkem"
+	"encoding/base64"
+	"errors"
 	"fmt"
 	"slices"
 	"sort"
@@ -35,6 +38,19 @@ func isValidVLESSEncryptionValue(value, prefix string) bool {
 	return strings.HasPrefix(value, prefix) &&
 		strings.TrimSpace(strings.TrimPrefix(value, prefix)) != "" &&
 		!strings.ContainsAny(value, " \t\r\n")
+}
+
+// ClientEncryption computes the half of a VLESS Encryption pair that links need from the half that
+// the server has, as `xray vlessenc` does.
+func ClientEncryption(decryption string) (string, error) {
+	seed, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(strings.TrimSpace(decryption), VLESSEncryptionServerPrefix))
+	if err == nil && IsValidVLESSEncryptionServerValue(decryption) {
+		var key *mlkem.DecapsulationKey768
+		if key, err = mlkem.NewDecapsulationKey768(seed); err == nil {
+			return VLESSEncryptionClientPrefix + base64.RawURLEncoding.EncodeToString(key.EncapsulationKey().Bytes()), nil
+		}
+	}
+	return "", errors.New("the VLESS Encryption key on the server has a form that this version does not know, so links for it cannot be made")
 }
 
 const (

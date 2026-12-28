@@ -282,8 +282,19 @@ func (p Peoples) link(ctx context.Context, number uint32) Answer {
 func (p Peoples) deployed(srv model.Server) bool {
 	var config struct {
 		Inbounds []struct {
-			Tag    string `json:"tag"`
+			Tag      string `json:"tag"`
+			Port     int    `json:"port"`
+			Settings struct {
+				Decryption string `json:"decryption"`
+			} `json:"settings"`
 			Stream struct {
+				Mask *struct {
+					UDP []struct {
+						Settings struct {
+							Key string `json:"password"`
+						} `json:"settings"`
+					} `json:"udp"`
+				} `json:"finalmask"`
 				Reality *struct {
 					Names []string `json:"serverNames"`
 					IDs   []string `json:"shortIds"`
@@ -309,6 +320,21 @@ func (p Peoples) deployed(srv model.Server) bool {
 	for _, inbound := range config.Inbounds {
 		if inbound.Tag == meta.InboundTag {
 			found = inbound.Stream.XHTTP == nil || inbound.Stream.XHTTP.Path == path
+			// XHTTP next to TLS or REALITY has no port of its own: the other profile opens the connection.
+			if profile != model.TransportProfileXHTTPTLS && inbound.Port != 0 && inbound.Port != srv.TransportProfilePort(profile) {
+				found = false
+			}
+			mask := ""
+			if inbound.Stream.Mask != nil && len(inbound.Stream.Mask.UDP) > 0 {
+				mask = inbound.Stream.Mask.UDP[0].Settings.Key
+			}
+			if profile == model.TransportProfileHysteria2 && mask != srv.Hysteria2Obfs {
+				found = false
+			}
+			if profile == model.TransportProfileVLESSEncXHTTP {
+				client, err := model.ClientEncryption(inbound.Settings.Decryption)
+				found = found && err == nil && client == strings.TrimSpace(srv.VLESSClientEncryption)
+			}
 		}
 		if reality := inbound.Stream.Reality; reality != nil && meta.Kind == "reality" {
 			accepts = slices.Contains(reality.Names, srv.RealityServerName) && len(ids) > 0 && slices.Contains(reality.IDs, ids[0]) &&

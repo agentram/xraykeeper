@@ -29,6 +29,16 @@ func returnsToBackup(action string) bool {
 	return false
 }
 
+// leaveWaiting is for a command that deploys but does not say that links change: new keys, ports and the
+// obfuscation go on waiting for `deploy`.
+func (a *App) leaveWaiting(srv *model.Server) {
+	if srv.Waiting == nil {
+		return
+	}
+	a.say(srv.Name, "%s still wait for `xraykeeper deploy %s`", strings.Join(srv.Waiting.Names(), " and "), srv.Name)
+	srv.Waiting = nil
+}
+
 // initOrDeployServer deploys and checks the server before and after. A deploy that breaks a working
 // server returns it to the backup of the same operation. Without such a backup there is nothing to
 // return to: a preview and the first installation.

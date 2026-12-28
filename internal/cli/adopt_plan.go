@@ -3,7 +3,6 @@ package cli
 import (
 	"cmp"
 	"crypto/ecdh"
-	"crypto/mlkem"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -338,7 +337,7 @@ func (p *adoptPlan) readKeys(config adoptedConfig, link linkSettings) error {
 			}
 		}
 		if profile.Name == model.TransportProfileVLESSEncXHTTP {
-			client, err := vlessClientEncryption(inbound.Settings.Decryption)
+			client, err := model.ClientEncryption(inbound.Settings.Decryption)
 			if err != nil {
 				return err
 			}
@@ -388,19 +387,6 @@ func realityPublicKey(private string) (string, error) {
 		}
 	}
 	return "", errors.New("the REALITY key on the server is not readable")
-}
-
-// vlessClientEncryption computes the half of a VLESS Encryption pair that links need from the half that
-// the server has, as `xray vlessenc` does.
-func vlessClientEncryption(decryption string) (string, error) {
-	seed, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(strings.TrimSpace(decryption), model.VLESSEncryptionServerPrefix))
-	if err == nil && model.IsValidVLESSEncryptionServerValue(decryption) {
-		var key *mlkem.DecapsulationKey768
-		if key, err = mlkem.NewDecapsulationKey768(seed); err == nil {
-			return model.VLESSEncryptionClientPrefix + base64.RawURLEncoding.EncodeToString(key.EncapsulationKey().Bytes()), nil
-		}
-	}
-	return "", errors.New("the VLESS Encryption key on the server has a form that this version does not know, so links for it cannot be made")
 }
 
 // readUsers takes the users from the agent. It knows also those without access, whom the configuration

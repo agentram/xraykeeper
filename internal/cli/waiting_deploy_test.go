@@ -8,10 +8,10 @@ import (
 	"xraykeeper/internal/model"
 )
 
-// newKeysWait prepares new keys for the main server and returns it as it is now.
-func (f *updateFixture) newKeysWait(t *testing.T) model.Server {
+// newKeysWait prepares new keys for a server and returns it as it is now.
+func (f *updateFixture) newKeysWait(t *testing.T, id int64) model.Server {
 	t.Helper()
-	srv := f.server(t, f.main.ID)
+	srv := f.server(t, id)
 	waits := srv.WaitForKeys(model.WaitingSettings{RealityPrivateKey: "private-two", RealityPublicKey: "public-two", RealityShortIDs: "abcd0002", AgentToken: "token-two"})
 	if err := f.app.store.UpdateServer(f.app.ctx, &waits); err != nil {
 		t.Fatal(err)
@@ -31,9 +31,23 @@ func (f *updateFixture) stillWaits(t *testing.T, was model.Server) {
 func TestOnlyADeployBringsNewKeys(t *testing.T) {
 	clearSettingVariables(t)
 	f := newUpdateFixture(t).installed()
-	was := f.newKeysWait(t)
+	was := f.newKeysWait(t, f.main.ID)
 	if _, err := f.run(t, "update", "apply", "main"); err == nil || f.commands(t, f.main, upCommand) != 0 {
 		t.Fatalf("the update brought what waits: %v", err)
+	}
+	// The same when nobody knows with which settings the server was deployed, as after an older version.
+	recorded, err := f.app.store.DeployRecord(f.app.ctx, was.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.app.store.ClearDeploySettings(f.app.ctx, was.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.run(t, "update", "apply", "main"); err == nil || f.commands(t, f.main, upCommand) != 0 {
+		t.Fatalf("the update of a server from before brought what waits: %v", err)
+	}
+	if err := f.app.store.RestoreDeployRecord(f.app.ctx, was.ID, recorded); err != nil {
+		t.Fatal(err)
 	}
 	f.app.remoteHTTPHook = func(srv model.Server, method, url string, body any) ([]byte, error) {
 		if srv.ID == was.ID && strings.Contains(url, "/runtime/user/") {
@@ -65,7 +79,7 @@ func TestOnlyADeployBringsNewKeys(t *testing.T) {
 func TestReturnThatFailsKeepsTheFormerKeys(t *testing.T) {
 	clearSettingVariables(t)
 	f := newUpdateFixture(t).installed()
-	was := f.newKeysWait(t)
+	was := f.newKeysWait(t, f.main.ID)
 	f.broken[f.main.Host] = true
 	f.app.remoteHTTPHook = func(srv model.Server, method, url string, body any) ([]byte, error) {
 		if srv.ID == was.ID && f.commands(t, f.main, "sudo tar -xzf") > 0 {
@@ -92,4 +106,16 @@ func TestReturnThatFailsKeepsTheFormerKeys(t *testing.T) {
 	if err != nil || !strings.Contains(stderr, "the last deploy of main did not end") {
 		t.Errorf("no warning beside a link: %q, %v", stderr, err)
 	}
+}
+
+// TestPoolOperationLeavesNewKeysOfTheEntry: `ha-apply` is about routes, and every link of the entry would stop.
+func TestPoolOperationLeavesNewKeysOfTheEntry(t *testing.T) {
+	clearSettingVariables(t)
+	f := newUpdateFixture(t).installed()
+	was := f.newKeysWait(t, f.entry.ID)
+	out, err := f.run(t, "server", "ha-apply", f.entry.Name)
+	if err != nil || f.commands(t, f.entry, upCommand) == 0 || !strings.Contains(out, "keys still wait for `xraykeeper deploy "+f.entry.Name+"`") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	f.stillWaits(t, was)
 }

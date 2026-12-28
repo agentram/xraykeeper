@@ -25,6 +25,7 @@ import (
 
 	"xraykeeper/internal/clientprofile"
 	"xraykeeper/internal/model"
+	"xraykeeper/internal/xraycfg"
 )
 
 // chatMessage is a message in the false chat.
@@ -820,7 +821,7 @@ func TestLinksFromThePhone(t *testing.T) {
 	raw, _ := json.Marshal(LinkServer(srv))
 	s.write("server.json", string(raw))
 	deployed := func(change ...string) {
-		config := `{"inbounds":[{"tag":"api"},{"tag":"vless-reality","streamSettings":{"realitySettings":{"serverNames":["example.com"],"shortIds":["01"],"privateKey":"` + private + `"}}}]}`
+		config := `{"inbounds":[{"tag":"api"},{"tag":"vless-reality","port":443,"streamSettings":{"realitySettings":{"serverNames":["example.com"],"shortIds":["01"],"privateKey":"` + private + `"}}}]}`
 		s.write("core/xray/config.json", strings.NewReplacer(change...).Replace(config))
 	}
 	deployed()
@@ -911,7 +912,7 @@ func TestLinksFromThePhone(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 	// The workspace has other settings than the server, so the link would not work. The address of a subscription does.
-	for _, change := range [][]string{{"example.com", "example.org"}, {`"01"`, `"02"`}, {private, strings.Repeat("A", 43)}, {"vless-reality", "vless-xhttp-tls"}, {"{", "["}} {
+	for _, change := range [][]string{{"example.com", "example.org"}, {`"01"`, `"02"`}, {private, strings.Repeat("A", 43)}, {"vless-reality", "vless-xhttp-tls"}, {"443", "8443"}, {"{", "["}} {
 		deployed(change...)
 		if got := s.root.People.link(t.Context(), personNumber(s.people.Users[1].UUID)); got.Result != OrderDeploy || got.Link != nil {
 			t.Fatalf("%q: %+v", change, got)
@@ -930,6 +931,59 @@ func TestLinksFromThePhone(t *testing.T) {
 	s.docker.containers["xraykeeper-agent"] = composeContainer(serviceAgent, "xraykeeper", "exited", start)
 	if got := s.root.People.page(t.Context(), 0, false); got.Result != OrderFailed {
 		t.Fatalf("%+v", got)
+	}
+}
+
+// After a deploy whose last step failed the bot still has the former settings.
+func TestLinksOfFormerSettingsAreNotGiven(t *testing.T) {
+	pair := func(first byte) (client, server string) {
+		seed := make([]byte, 64)
+		seed[0] = first
+		server = model.VLESSEncryptionServerPrefix + base64.RawURLEncoding.EncodeToString(seed)
+		client, err := model.ClientEncryption(server)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return client, server
+	}
+	client, server := pair(1)
+	_, other := pair(2)
+	base := model.Server{Name: "main", Role: model.ServerRoleVPN, Host: "192.0.2.10", Domain: "vpn.example.test", XrayVersion: "26.12.22", RealityPublicKey: "public", RealityPrivateKey: "private",
+		RealityServerName: "www.example.net", RealityTarget: "www.example.net:443", RealityShortIDs: "ab", VLESSClientEncryption: client, VLESSServerDecryption: server, Hysteria2Obfs: "synthetic"}
+	for profile, changes := range map[string]map[string]func(*model.Server){
+		model.TransportProfileVLESSEncXHTTP: {"key": func(s *model.Server) { s.VLESSServerDecryption = other }, "port": func(s *model.Server) { s.ProfilePorts = "vless-xhttp-vlessenc=20001" }},
+		model.TransportProfileHysteria2:     {"obfuscation": func(s *model.Server) { s.Hysteria2Obfs = "another" }, "no obfuscation": func(s *model.Server) { s.Hysteria2Obfs = "" }, "port": func(s *model.Server) { s.ProfilePorts = "hysteria2=20001" }},
+		model.TransportProfileXHTTPTLS:      {},
+	} {
+		srv := base
+		srv.PrimaryProfile, srv.EnabledProfiles = profile, profile
+		if profile == model.TransportProfileXHTTPTLS {
+			srv.EnabledProfiles += "," + model.TransportProfileTLSSelfSNIWeb
+		}
+		gives := func(runs model.Server) bool {
+			t.Helper()
+			raw, err := xraycfg.RenderServerJSON(xraycfg.Spec{Domain: runs.Domain, RealityPrivateKey: runs.RealityPrivateKey, RealityPublicKey: runs.RealityPublicKey, RealityServerName: runs.RealityServerName,
+				RealityTarget: runs.RealityTarget, ShortIDs: []string{runs.RealityShortIDs}, EnabledProfiles: strings.Split(runs.EnabledProfiles, ","), ProfilePorts: runs.ProfilePorts,
+				VLESSServerDecryption: runs.VLESSServerDecryption, Hysteria2Obfs: runs.Hysteria2Obfs, Users: []model.User{{Username: "alice", UUID: "11111111-1111-1111-1111-111111111111", Email: "alice@global", Enabled: true}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			dir := t.TempDir()
+			if err := errors.Join(os.MkdirAll(filepath.Join(dir, "xray"), 0o700), os.WriteFile(filepath.Join(dir, "xray/config.json"), []byte(raw), 0o600)); err != nil {
+				t.Fatal(err)
+			}
+			return Peoples{Collector: Collector{Dir: dir}}.deployed(LinkServer(srv))
+		}
+		if !gives(srv) {
+			t.Errorf("%s: no link for the present settings", profile)
+		}
+		for name, change := range changes {
+			runs := srv
+			change(&runs)
+			if gives(runs) {
+				t.Errorf("%s: a link although the server has another %s", profile, name)
+			}
+		}
 	}
 }
 

@@ -51,6 +51,7 @@ func (a *App) newServerHAApplyCmd() *cobra.Command {
 		}
 		a.haApply = true
 		defer func() { a.haApply = false }()
+		a.leaveWaiting(server)
 		return a.initOrDeployServer(*server, server.LastDeployAt == nil)
 	}}
 }

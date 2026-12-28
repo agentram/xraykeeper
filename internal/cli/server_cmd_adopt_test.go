@@ -541,7 +541,7 @@ func TestAdoptThenDeployKeepsAccessOfEveryUser(t *testing.T) {
 						t.Fatal(err)
 					}
 					srv.VLESSServerDecryption = model.VLESSEncryptionServerPrefix + base64.RawURLEncoding.EncodeToString(seed)
-					if srv.VLESSClientEncryption, err = vlessClientEncryption(srv.VLESSServerDecryption); err != nil {
+					if srv.VLESSClientEncryption, err = model.ClientEncryption(srv.VLESSServerDecryption); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -1025,14 +1025,14 @@ func TestVLESSClientEncryptionIsComputedAsXrayDoes(t *testing.T) {
 	for i := range seed {
 		seed[i] = byte(i)
 	}
-	client, err := vlessClientEncryption(model.VLESSEncryptionServerPrefix + base64.RawURLEncoding.EncodeToString(seed))
+	client, err := model.ClientEncryption(model.VLESSEncryptionServerPrefix + base64.RawURLEncoding.EncodeToString(seed))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := util.SHA256Bytes([]byte(strings.TrimPrefix(client, model.VLESSEncryptionClientPrefix))); got != "4a129442ff00a7dfbcd1eefc4675e6d1b3921f25d971ef2f8499f6f6883d7175" {
 		t.Errorf("checksum %s", got)
 	}
-	if _, err := vlessClientEncryption("none"); err == nil {
+	if _, err := model.ClientEncryption("none"); err == nil {
 		t.Error("accepted an unknown form")
 	}
 }
