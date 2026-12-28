@@ -170,7 +170,7 @@ func (s *Store) deployedProfiles(ctx context.Context, srv model.Server, deploy s
 		return model.DeployedProfiles{}, err
 	}
 	if primary, enabled := rev.Field("default"), rev.Field("profiles"); primary != "" && enabled != "" {
-		return model.DeployedProfiles{Known: true, Primary: primary, Enabled: strings.Split(enabled, ",")}, nil
+		return model.DeployedProfiles{Known: true, Primary: primary, Enabled: strings.Split(enabled, ","), OwnSite: rev.Field("own_site") == "true"}, nil
 	}
 	if deploy != model.DeployCurrent {
 		return model.DeployedProfiles{}, nil

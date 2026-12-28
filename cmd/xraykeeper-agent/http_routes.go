@@ -417,6 +417,18 @@ func registerHTTPRoutes(ctx context.Context, mux *http.ServeMux, d routeDeps) {
 			writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 			return
 		}
+		if diagnostics.DiagnosticsEnabled(d.connectionDiagnostics) {
+			// The access of people does not depend on this number, so without it the rest is answered.
+			networks, err := d.store.SourceNetworks(r.Context(), time.Now().UTC())
+			if err != nil {
+				d.logger.Warn("source networks failed", "error", err)
+			} else {
+				for i := range status.Users {
+					count := networks[status.Users[i].Email]
+					status.Users[i].SourceNetworks = &count
+				}
+			}
+		}
 		writeJSON(w, http.StatusOK, status)
 	})
 	mux.HandleFunc("/diagnostics/user", func(w http.ResponseWriter, r *http.Request) {

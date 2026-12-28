@@ -12,6 +12,7 @@ func (a *App) userCmd() *cobra.Command {
 		a.newUserDisableCmd(),
 		a.newUserExpirySetCmd(false),
 		a.newUserExpiryClearCmd(false),
+		a.newUserNewLinkCmd(),
 		a.newUserManyCmd(),
 		a.newUserReconcileCmd(),
 		a.newUserListCmd(),

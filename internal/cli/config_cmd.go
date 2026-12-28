@@ -142,8 +142,12 @@ func (a *App) configCmd() *cobra.Command {
 
 // writeValidationTLSSelfSNICertificate creates a disposable certificate so local
 // Xray validation can parse a self-SNI profile. Deploy validation uses the real
-// Ansible-managed certificate on the target host.
+// certificate on the target host.
 func writeValidationTLSSelfSNICertificate() (string, error) {
+	return writeValidationCertificate("xraykeeper-validation.invalid")
+}
+
+func writeValidationCertificate(domain string) (string, error) {
 	dir, err := os.MkdirTemp("", "xraykeeper-validate-selfsni-")
 	if err != nil {
 		return "", fmt.Errorf("create temporary TLS validation directory: %w", err)
@@ -164,8 +168,8 @@ func writeValidationTLSSelfSNICertificate() (string, error) {
 	now := time.Now()
 	template := x509.Certificate{
 		SerialNumber: serial,
-		Subject:      pkix.Name{CommonName: "xraykeeper-validation.invalid"},
-		DNSNames:     []string{"xraykeeper-validation.invalid"},
+		Subject:      pkix.Name{CommonName: domain},
+		DNSNames:     []string{domain},
 		NotBefore:    now.Add(-time.Minute),
 		NotAfter:     now.Add(time.Hour),
 		KeyUsage:     x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,

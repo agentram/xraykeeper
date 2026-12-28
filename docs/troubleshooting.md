@@ -48,9 +48,10 @@ This checks SSH access and everything the installation needs, and changes nothin
 ```bash
 ./xraykeeper doctor <server> --include-logs
 ./xraykeeper server status <server>
-./xraykeeper server logs <server> --service xray --tail 200
-./xraykeeper server logs <server> --service xraykeeper-agent --tail 100
+./xraykeeper logs <server> --since 1h --errors
 ```
+
+`logs` finds lines from before the last deploys too, and hides addresses and names. See [logs](cli.md#logs).
 
 If the problem began after a change, see [rollback](upgrades.md#rollback-runbook).
 
@@ -122,7 +123,7 @@ See [subscriptions](subscriptions.md) for how delivery works.
 ./xraykeeper user diagnose --server <server> --username <user> --since 24h
 ```
 
-Many source networks for one user often mean a shared link, but one phone that moves between Wi-Fi and mobile data looks similar. To separate people, create a user for each of them, send new links and then disable the shared user.
+Many source networks for one user often mean a shared link, but one phone that moves between Wi-Fi and mobile data looks similar. To separate people, create a user for each of them, send new links and then disable the shared user. When the link got into other hands, [give the user a new one](cli.md#a-new-link).
 
 ## Ask for help
 

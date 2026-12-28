@@ -24,6 +24,8 @@ type UserLive struct {
 	RemainingBytes *int64 `json:"remainingBytes"`
 	QuotaEnabled   *bool  `json:"quotaEnabled"`
 	RuntimeApplied *bool  `json:"runtimeApplied"`
+	// SourceNetworks counts the networks of the last 24 hours; it is missing when the server does not say it.
+	SourceNetworks *int `json:"sourceNetworks,omitempty"`
 }
 type ServerLive struct {
 	HA           *api.Status `json:"ha,omitempty"`

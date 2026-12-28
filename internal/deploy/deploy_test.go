@@ -41,72 +41,6 @@ func TestRootComposeMirrorsEmbeddedTemplates(t *testing.T) {
 	}
 }
 
-func TestAnsibleCamouflageCertsReadableByXrayRuntimeGroup(t *testing.T) {
-	t.Parallel()
-
-	taskRaw, err := os.ReadFile("../../ansible/roles/security/tasks/camouflage.yml")
-	if err != nil {
-		t.Fatalf("read camouflage tasks: %v", err)
-	}
-	task := string(taskRaw)
-	for _, want := range []string{
-		"name: Ensure self-SNI certificate directory exists",
-		"group: \"65532\"",
-		"mode: \"0750\"",
-	} {
-		if !strings.Contains(task, want) {
-			t.Fatalf("camouflage cert directory task missing %q:\n%s", want, task)
-		}
-	}
-
-	hookRaw, err := os.ReadFile("../../ansible/roles/security/templates/xraykeeper-camouflage-cert-deploy.sh.j2")
-	if err != nil {
-		t.Fatalf("read camouflage cert deploy hook: %v", err)
-	}
-	hook := string(hookRaw)
-	for _, want := range []string{
-		`install -d -m 0750 -o root -g 65532 "$cert_dir"`,
-		`install -m 0644 -o root -g 65532 "$live_dir/fullchain.pem" "$cert_dir/fullchain.pem"`,
-		`install -m 0640 -o root -g 65532 "$live_dir/privkey.pem" "$cert_dir/privkey.pem"`,
-	} {
-		if !strings.Contains(hook, want) {
-			t.Fatalf("camouflage cert hook missing %q:\n%s", want, hook)
-		}
-	}
-}
-
-func TestAnsibleNeverLocksOutOrOverwritesAServer(t *testing.T) {
-	t.Parallel()
-
-	read := func(path string) string {
-		t.Helper()
-		raw, err := os.ReadFile("../../ansible/roles/" + path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(raw)
-	}
-	security := read("security/tasks/main.yml")
-	if first, _, _ := strings.Cut(security, "\n\n"); !strings.Contains(first, "ansible.builtin.include_tasks: ssh-port.yml") {
-		t.Fatalf("the security role must check the SSH port before anything else, first task:\n%s", first)
-	}
-	guard := read("security/tasks/ssh-port.yml")
-	for _, want := range []string{"sshd -T", "check_mode: false", "ansible.builtin.assert", "difference(['22'])"} {
-		if !strings.Contains(guard, want) {
-			t.Fatalf("SSH port check misses %q", want)
-		}
-	}
-	for _, task := range strings.Split(read("xraykeeper_host/tasks/main.yml"), "\n- name: ") {
-		writes := false
-		for _, dest := range []string{`dest: "{{ xraykeeper_deploy_root }}/.env"`, `dest: "{{ xraykeeper_xray_config_path }}"`, `dest: "{{ xraykeeper_deploy_root }}/"`} {
-			writes = writes || strings.Contains(task, dest)
-		}
-		if writes && !strings.Contains(task, "\n    force: false\n") {
-			t.Fatalf("task can overwrite a working server:\n%s", task)
-		}
-	}
-}
-
 type fakeRunner struct {
 	execCmds []string
 	uploads  []string
@@ -877,8 +811,8 @@ func TestDeployRemoteCommandSequence(t *testing.T) {
 	if err := DeployRemote(context.Background(), r, ssh.Config{}); err != nil {
 		t.Fatalf("deploy remote: %v", err)
 	}
-	if len(r.execCmds) != 8 {
-		t.Fatalf("expected 8 commands, got %d", len(r.execCmds))
+	if len(r.execCmds) != 9 {
+		t.Fatalf("expected 9 commands, got %d", len(r.execCmds))
 	}
 	if !strings.Contains(r.execCmds[0], "/opt/xraykeeper-backups/xraykeeper-") {
 		t.Fatalf("first command should backup stack, got %q", r.execCmds[0])
@@ -896,57 +830,60 @@ func TestDeployRemoteCommandSequence(t *testing.T) {
 		t.Fatalf("second command should validate staged bundle, got %q", r.execCmds[1])
 	}
 	if !strings.Contains(r.execCmds[2], "missing TLS self-SNI certificate files") ||
-		!strings.Contains(r.execCmds[2], "xraykeeper_camouflage_enabled=true") {
+		!strings.Contains(r.execCmds[2], "xraykeeper server certificate <server>") {
 		t.Fatalf("third command should preflight TLS self-SNI certificate files with a clear hint, got %q", r.execCmds[2])
 	}
 	if pull := r.execCmds[3]; !strings.Contains(pull, "cd /opt/xraykeeper/.incoming") || !strings.Contains(pull, "config --images") ||
 		!strings.Contains(pull, "docker image inspect") || !strings.Contains(pull, "docker pull") {
 		t.Fatalf("fourth command should download missing images before anything changes, got %q", pull)
 	}
-	if !strings.Contains(r.execCmds[5], "rm -f /opt/xraykeeper/agent/xraykeeper-agent") {
-		t.Fatalf("sixth command should unlink agent binary before copy, got %q", r.execCmds[5])
+	if r.execCmds[5] != SaveLogsScript() {
+		t.Fatalf("the logs should be saved before anything changes, got %q", r.execCmds[5])
 	}
-	if !strings.Contains(r.execCmds[5], "rm -f /opt/xraykeeper/agent/xraykeeper-agent /opt/xraykeeper/monitoring/telegram-bot/xraykeeper-telegram-bot") {
-		t.Fatalf("sixth command should unlink agent+telegram bot binaries before copy, got %q", r.execCmds[5])
+	if !strings.Contains(r.execCmds[6], "rm -f /opt/xraykeeper/agent/xraykeeper-agent") {
+		t.Fatalf("seventh command should unlink agent binary before copy, got %q", r.execCmds[6])
 	}
-	if !strings.Contains(r.execCmds[5], "sudo cp -a /opt/xraykeeper/.incoming/. /opt/xraykeeper/") {
-		t.Fatalf("sixth command should apply validated staged bundle under sudo (to read root-owned config.json), got %q", r.execCmds[5])
+	if !strings.Contains(r.execCmds[6], "rm -f /opt/xraykeeper/agent/xraykeeper-agent /opt/xraykeeper/monitoring/telegram-bot/xraykeeper-telegram-bot") {
+		t.Fatalf("seventh command should unlink agent+telegram bot binaries before copy, got %q", r.execCmds[6])
 	}
-	if !strings.Contains(r.execCmds[5], "chmod 600 /opt/xraykeeper/.env") {
-		t.Fatalf("sixth command should lock down .env after copy, got %q", r.execCmds[5])
+	if !strings.Contains(r.execCmds[6], "sudo cp -a /opt/xraykeeper/.incoming/. /opt/xraykeeper/") {
+		t.Fatalf("seventh command should apply validated staged bundle under sudo (to read root-owned config.json), got %q", r.execCmds[6])
 	}
-	if strings.Contains(r.execCmds[5], "chown root:root /opt/xraykeeper/.env") {
-		t.Fatalf("sixth command must not force .env to root ownership (breaks non-root deployers), got %q", r.execCmds[5])
+	if !strings.Contains(r.execCmds[6], "chmod 600 /opt/xraykeeper/.env") {
+		t.Fatalf("seventh command should lock down .env after copy, got %q", r.execCmds[6])
 	}
-	if !strings.Contains(r.execCmds[5], "sudo chown 0:65532 /opt/xraykeeper/xray/config.json") || !strings.Contains(r.execCmds[5], "sudo chmod 640 /opt/xraykeeper/xray/config.json") {
-		t.Fatalf("sixth command should lock down xray config to the xray runtime group, got %q", r.execCmds[5])
+	if strings.Contains(r.execCmds[6], "chown root:root /opt/xraykeeper/.env") {
+		t.Fatalf("seventh command must not force .env to root ownership (breaks non-root deployers), got %q", r.execCmds[6])
+	}
+	if !strings.Contains(r.execCmds[6], "sudo chown 0:65532 /opt/xraykeeper/xray/config.json") || !strings.Contains(r.execCmds[6], "sudo chmod 640 /opt/xraykeeper/xray/config.json") {
+		t.Fatalf("seventh command should lock down xray config to the xray runtime group, got %q", r.execCmds[6])
 	}
 	if all := strings.Join(r.execCmds, "\n"); !strings.Contains(all, "-exec find {} -mindepth 1 -delete") {
 		t.Fatalf("a snapshot keeps the raw connection log: %q", r.execCmds)
 	}
-	if !strings.HasSuffix(strings.TrimRight(r.execCmds[6], "'; fi"), "sudo rm -rf /opt/xraykeeper/logs") {
-		t.Fatalf("the raw connection log of an earlier version stays on the disk: %q", r.execCmds[6])
+	if !strings.HasSuffix(strings.TrimRight(r.execCmds[7], "'; fi"), "sudo rm -rf /opt/xraykeeper/logs") {
+		t.Fatalf("the raw connection log of an earlier version stays on the disk: %q", r.execCmds[7])
 	}
-	if !strings.Contains(r.execCmds[6], "docker compose --env-file .env -f docker-compose.yml") || !strings.Contains(r.execCmds[6], "up -d --force-recreate --remove-orphans") {
-		t.Fatalf("expected compose up command, got %q", r.execCmds[6])
+	if !strings.Contains(r.execCmds[7], "docker compose --env-file .env -f docker-compose.yml") || !strings.Contains(r.execCmds[7], "up -d --force-recreate --remove-orphans") {
+		t.Fatalf("expected compose up command, got %q", r.execCmds[7])
 	}
-	if !strings.Contains(r.execCmds[6], "timeout 300 sh -c") {
-		t.Fatalf("expected compose up command to use bounded remote timeout, got %q", r.execCmds[6])
+	if !strings.Contains(r.execCmds[7], "timeout 300 sh -c") {
+		t.Fatalf("expected compose up command to use bounded remote timeout, got %q", r.execCmds[7])
 	}
-	if !strings.Contains(r.execCmds[6], "docker ps -a --format") || !strings.Contains(r.execCmds[6], "docker-compose.monitoring.yml") || !strings.Contains(r.execCmds[6], "--profile monitoring") {
-		t.Fatalf("expected compose up command to preserve active monitoring stack, got %q", r.execCmds[6])
+	if !strings.Contains(r.execCmds[7], "docker ps -a --format") || !strings.Contains(r.execCmds[7], "docker-compose.monitoring.yml") || !strings.Contains(r.execCmds[7], "--profile monitoring") {
+		t.Fatalf("expected compose up command to preserve active monitoring stack, got %q", r.execCmds[7])
 	}
-	if !strings.Contains(r.execCmds[6], "--scale xraykeeper-telegram-bot=0") {
-		t.Fatalf("expected compose up command to guard empty telegram token when monitoring is active, got %q", r.execCmds[6])
+	if !strings.Contains(r.execCmds[7], "--scale xraykeeper-telegram-bot=0") {
+		t.Fatalf("expected compose up command to guard empty telegram token when monitoring is active, got %q", r.execCmds[7])
 	}
-	if !strings.Contains(r.execCmds[6], "--remove-orphans") {
-		t.Fatalf("expected remove-orphans in deploy command, got %q", r.execCmds[6])
+	if !strings.Contains(r.execCmds[7], "--remove-orphans") {
+		t.Fatalf("expected remove-orphans in deploy command, got %q", r.execCmds[7])
 	}
-	if !strings.Contains(r.execCmds[6], "--force-recreate") {
-		t.Fatalf("expected force-recreate in deploy command, got %q", r.execCmds[6])
+	if !strings.Contains(r.execCmds[7], "--force-recreate") {
+		t.Fatalf("expected force-recreate in deploy command, got %q", r.execCmds[7])
 	}
-	if !strings.Contains(r.execCmds[7], "docker compose ps") {
-		t.Fatalf("expected final status command, got %q", r.execCmds[7])
+	if !strings.Contains(r.execCmds[8], "docker compose ps") {
+		t.Fatalf("expected final status command, got %q", r.execCmds[8])
 	}
 	if !strings.Contains(r.execCmds[4], "docker run --rm --read-only ") {
 		t.Errorf("the test of the configuration can write where the service cannot: %s", r.execCmds[4])
@@ -1007,7 +944,7 @@ func TestDeployRemoteReturnsTLSSelfSNIPreflightHint(t *testing.T) {
 
 	r := &failingRunner{
 		failOn: "missing TLS self-SNI certificate files",
-		err:    errors.New("missing TLS self-SNI certificate files in /opt/xraykeeper/certs; run the Ansible security playbook with xraykeeper_camouflage_enabled=true before deploying vless-tcp-tls-selfsni-web"),
+		err:    errors.New("missing TLS self-SNI certificate files in /opt/xraykeeper/certs; run 'xraykeeper server certificate <server>' before deploying vless-tcp-tls-selfsni-web"),
 	}
 	err := DeployRemote(context.Background(), r, ssh.Config{Host: "example-host"})
 	if err == nil {
@@ -1015,7 +952,7 @@ func TestDeployRemoteReturnsTLSSelfSNIPreflightHint(t *testing.T) {
 	}
 	for _, want := range []string{
 		"validate TLS self-SNI prerequisites",
-		"xraykeeper_camouflage_enabled=true",
+		"xraykeeper server certificate <server>",
 	} {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("expected TLS self-SNI preflight hint %q, got %v", want, err)
@@ -1182,6 +1119,10 @@ func TestCleanupRemoteDefaultSequence(t *testing.T) {
 	if err != nil {
 		t.Fatalf("cleanup remote: %v", err)
 	}
+	if !strings.Contains(r.execCmds[0], "xraykeeper-monitor.service") {
+		t.Fatalf("the monitor must go first, or it reports what stops here: %q", r.execCmds[0])
+	}
+	r.execCmds = r.execCmds[1:]
 	if len(r.execCmds) != 4 {
 		t.Fatalf("expected 4 cleanup commands, got %d", len(r.execCmds))
 	}
@@ -1211,6 +1152,10 @@ func TestCleanupRemoteOptions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("cleanup remote: %v", err)
 	}
+	if !strings.Contains(r.execCmds[0], "xraykeeper-monitor.service") {
+		t.Fatalf("the monitor must go first, or it reports what stops here: %q", r.execCmds[0])
+	}
+	r.execCmds = r.execCmds[1:]
 	if len(r.execCmds) != 3 {
 		t.Fatalf("expected 3 cleanup commands, got %d", len(r.execCmds))
 	}

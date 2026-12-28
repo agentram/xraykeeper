@@ -1,4 +1,4 @@
-.PHONY: build fmt-check vet test test-cover test-race lint gosec govulncheck docker-validate client-compatibility ansible-lint ansible-syntax repo-hygiene templates-validate actionlint docs-pdf site-serve site-translate site-test ci-local
+.PHONY: build fmt-check vet test test-cover test-race lint gosec govulncheck docker-validate client-compatibility repo-hygiene templates-validate actionlint docs-pdf site-serve site-translate site-test ci-local
 
 # Build ./xraykeeper for this workstation with the Linux runtime assets embedded,
 # the same way as release binaries.
@@ -7,7 +7,7 @@ RUNTIME_ASSETS = internal/runtimeassets/assets
 
 build:
 	@set -e; for arch in amd64 arm64; do \
-		for name in xraykeeper-agent xraykeeper-telegram-bot; do \
+		for name in xraykeeper-agent xraykeeper-monitor xraykeeper-telegram-bot; do \
 			echo "Building $$name for linux/$$arch"; \
 			GOOS=linux GOARCH=$$arch CGO_ENABLED=0 go build -trimpath -ldflags="$(BUILD_LDFLAGS)" \
 				-o "$(RUNTIME_ASSETS)/linux_$$arch/$$name" ./cmd/$$name; \
@@ -62,15 +62,7 @@ docker-validate:
 	docker compose --env-file .env -f docker-compose.monitoring.yml config -q
 
 client-compatibility:
-	XRAYKEEPER_TEST_CLIENT_COMPAT=1 go test -v ./internal/cli -run '^TestClientCoreCompatibility$$' -count=1
-
-ansible-lint:
-	ANSIBLE_CONFIG=ansible/ansible.cfg ansible-lint -c .ansible-lint ansible
-
-ansible-syntax:
-	ANSIBLE_CONFIG=ansible/ansible.cfg ansible-playbook -i ansible/inventories/example/hosts.yml ansible/playbooks/bootstrap.yml --syntax-check
-	ANSIBLE_CONFIG=ansible/ansible.cfg ansible-playbook -i ansible/inventories/example/hosts.yml ansible/playbooks/deploy.yml --syntax-check
-	ANSIBLE_CONFIG=ansible/ansible.cfg ansible-playbook -i ansible/inventories/example/hosts.yml ansible/playbooks/security.yml --syntax-check
+	XRAYKEEPER_TEST_CLIENT_COMPAT=1 go test -v ./internal/cli -run '^Test(ClientCoreCompatibility|OwnSiteBehindReality)$$' -count=1
 
 repo-hygiene:
 	./scripts/repo_hygiene_check.sh
@@ -96,7 +88,7 @@ site-translate:
 site-test:
 	cd tests/site && npm ci --ignore-scripts --no-audit --no-fund && npx playwright install chromium && npx playwright test --project=chromium
 
-ci-local: repo-hygiene templates-validate fmt-check vet test docker-validate ansible-lint ansible-syntax
+ci-local: repo-hygiene templates-validate fmt-check vet test docker-validate
 	@echo "Local CI checks passed"
 
 .PHONY: e2e-cli e2e-tools

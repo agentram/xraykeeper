@@ -55,8 +55,11 @@ func TestDeskSubscriptionAccessTextOmitsTerminalQRCode(t *testing.T) {
 		{"user.subscription.issue", "alice", "link", "Subscription link for XrayKeeper Tunnel"},
 	} {
 		t.Run(tc.action+"/"+tc.format, func(t *testing.T) {
-			plan, err := control.Prepare(app.ctx, operations.Request{Action: tc.action,
-				Values: map[string]string{"username": tc.username, "base-url": origin, "format": tc.format}})
+			values := map[string]string{"username": tc.username, "base-url": origin, "format": tc.format}
+			if tc.format == "link" {
+				values["new-address"] = "true" // without a secret key the present one is not saved
+			}
+			plan, err := control.Prepare(app.ctx, operations.Request{Action: tc.action, Values: values})
 			if err != nil {
 				t.Fatal(err)
 			}

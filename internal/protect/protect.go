@@ -21,6 +21,9 @@ type Facts struct {
 	Updates   Updates
 	Memory    Memory
 	Conntrack Conntrack
+	System    System
+	// Operator is the address of this computer as the server sees it.
+	Operator netip.Addr
 	// Listeners are the ports in use, sorted by port.
 	Listeners      []Listener
 	ListenersKnown bool
@@ -54,6 +57,8 @@ type SSH struct {
 	SessionPort int
 	// PasswordLogin is set when a password alone is enough to log in.
 	PasswordLogin bool
+	// SlowsGuessing is set when sshd itself refuses an address for a while after wrong passwords (OpenSSH 9.8).
+	SlowsGuessing bool
 	// RootLogin is the value of PermitRootLogin, for example "without-password".
 	RootLogin string
 	// ConfigPorts are the ports in the settings of sshd, and empty when a socket unit listens instead.
@@ -204,6 +209,8 @@ func Parse(output string) (Facts, bool) {
 		Systemd:        one["SYSTEMD"] == "1",
 		Unfinished:     one["UNFINISHED"],
 		SwapFile:       one["SWAPFILE"] == "1",
+		System:         parseSystem(one, many),
+		Operator:       parseOperator(one["SSH_CONNECTION"]),
 	}
 	facts.DiskFree, _ = number(one["DISK_FREE"])
 	if one["IP_FORWARD"] == "1" {
@@ -280,6 +287,8 @@ func parseSSH(one map[string]string, many map[string][]string) SSH {
 	ssh.Known = values["passwordauthentication"] != "" && len(ssh.Ports) > 0
 	ssh.RootLogin = values["permitrootlogin"]
 	ssh.PasswordLogin = passwordIsEnough(values)
+	penalties := values["persourcepenalties"]
+	ssh.SlowsGuessing = penalties != "" && penalties != "no"
 	return ssh
 }
 

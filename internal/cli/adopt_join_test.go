@@ -322,7 +322,7 @@ func TestAdoptKeepsTheRenewalOfTheCertificate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, managed := range map[string]bool{"xraykeeper": true, "ansible": false} {
+	for name, managed := range map[string]bool{"xraykeeper": true, "certbot": false} {
 		t.Run(name, func(t *testing.T) {
 			f := newAdoptFixture(t)
 			f.install()

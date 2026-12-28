@@ -52,7 +52,7 @@ xraykeeper user add anna boris --json
 - The document comes when the command ends. Log lines go to the standard error.
 - If the command line cannot be read at all, for example because of an unknown flag before `--json`, there is only the text on the standard error and status 2.
 - `doctor`, `update`, `stats`, `server test`, `server reality check`, `server reality suggest`, `user probe`, `user diagnose`, `user debug list` and `user debug show` had `--json` before 2.4.0. They keep their own documents without these fields; their errors go to the standard error, and the exit status is the one above.
-- `setup`, `server logs`, `observe run`, `subscription serve` and `machine` have no `--json`.
+- `setup`, `logs`, `server logs`, `observe run`, `subscription serve` and `machine` have no `--json`.
 
 ### Lists
 
@@ -64,17 +64,19 @@ xraykeeper user add anna boris --json
 | `server backend list` | `proxy`, `backends`: `server`, `priority`, `enabled` |
 | `server backup list` | `workspace` and `server`: `created`, `reason`, `bytes`, `path` |
 | `server free-space` | `server`, `removed`, `images`: `name`, `bytes` |
-| `server protect` | `server`, `steps`: `part` (`ssh`, `firewall`, `updates`, `swap`), `state` (`ready`, `planned`, `skipped`, `kept` for a part that it cannot change safely, `done`, `failed`), `text`, `next`; `closes`: `port`, `network`, `process`; `notes`. Without `--yes` it changes nothing and ends with `PROTECT_CONFIRM_REQUIRED`; add `--dry-run` for the plan |
+| `server protect` | `server`, `steps`: `part` (`ssh`, `firewall`, `updates`, `swap`, `system`), `state` (`ready`, `planned`, `skipped`, `kept` for a part that it cannot change safely, `done`, `failed`), `text`, `next`, and for `system` also `settings`: `name` (`conntrack`, `journal`, `panic`, `live-restore`, `time`, `fail2ban`), `state`, `text`, `next`; `closes`: `port`, `network`, `process`; `notes`. Without `--yes` it changes nothing and ends with `PROTECT_CONFIRM_REQUIRED`; add `--dry-run` for the plan |
 | `server inspect` | A list of host keys: `fingerprint`, `line` |
-| `user list` | `server`, `users`: `username`, `email`, `state` (`ok`, `expiring`, `expired`, `disabled`, `blocked`), `enabled`, `expiry_date`, `renewal`, `quota_day`, `quota_bytes`, `used_bytes`. The last two are missing when the server does not answer. `allowance`: `gb`, `day`, `start`, `used_bytes`, or `null` |
+| `user list` | `server`, `users`: `username`, `email`, `state` (`ok`, `expiring`, `expired`, `disabled`, `blocked`), `enabled`, `expiry_date`, `renewal`, `quota_day`, `quota_bytes`, `used_bytes`, `source_networks` (networks of the last 24 hours), `many_networks`. The last four are missing when the server does not answer or does not say it. `allowance`: `gb`, `day`, `start`, `used_bytes`, or `null` |
 | `user show` | The record of one user, as without `--json`. It has the UUID, which gives access |
 | `user top`, `stats user` | `server`, `date`, `users`: `username`, `email`, `uplink_bytes`, `downlink_bytes` |
+| `user new-link` | `username`, `address` (`keep`, `new`, `none`), `sendLink`, `waiting` (servers where the old link still works), `deliveryWaits` (the server that delivers the subscriptions does not have the change yet), `message`. The new address or the links are in `content`. Without `--yes` it changes nothing and ends with `CONFIRM_REQUIRED`; a person with a subscription also needs `--keep-address` or `--new-address` |
 | `user links`, `user add --links` | `folder`, `files`: `username`, `file`; `without_access` |
 | `group list` | `groups`: `name`, `servers`, `people`, `peopleTotal` |
 | `group show` | One group with the same fields |
 | `subscription list` | `subscriptions`: `username`, `id`, `state`, `profiles`, `revision`, `updated_at` |
 | `subscription info` | `support_url`, `profile_page_url`, `announce` |
 | `observe status`, `user plan`, `config render` | The document that they print without `--json` |
+| `monitor status` | `servers`: `server`, `state` (`off`, `works`, `silent` when it is installed and does not work, `unknown`), `last_seen`, `changed_limits`, `old_monitoring` (Prometheus and Grafana are there), `error`, `error_code`, `problems`: `check`, `level` (`warning`, `critical`), `text`, `started`, `hidden` (another problem hides whether it is still there), `next`; `repairs` (it restarts a service that hangs), `remote` and `links` (buttons in the chat restart the server, send links), `buttons_problem` (presses do not arrive: `messages`, `webhook`), `repaired`: `at`, `service`, `result` (`repaired`, `failed`, `left`), `reason` of `left` (`stopped`, `disk`, `runs`), `log_saved`, `text`; `people`: `blocked`, `ending`; `messages`: `state` (`off`, `works`, `failing`, `muted`), `bot`, `own_bot`, `last_sent`, `failing_since`, `reason` (`unreachable`, `token`, `chat`, `too_many`, `refused`), `muted_until`; `heartbeat`: `last`, `failing_since` |
 | `version` | `version` |
 
 `server status` and `server monitor status` have only `output`; for checks use `doctor --json`.

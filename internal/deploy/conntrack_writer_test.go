@@ -11,31 +11,13 @@ import (
 	"xraykeeper/internal/ssh"
 )
 
-// A server prepared with the playbooks must keep one writer, so names and contents are the same.
-func TestConntrackWriterIsTheOneOfThePlaybooks(t *testing.T) {
-	t.Parallel()
-	defaults := strings.NewReplacer(
-		"{{ xraykeeper_node_exporter_textfile_dir | default('"+conntrackDir+"') }}", conntrackDir,
-		"{{ xraykeeper_conntrack_metrics_interval | default('60s') }}", "60s",
-	)
-	for path, text := range map[string]string{conntrackScript: conntrackScriptText, conntrackService: conntrackServiceText, conntrackTimer: conntrackTimerText} {
-		raw, err := os.ReadFile("../../ansible/roles/security/templates/" + filepath.Base(path) + ".j2")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if want := defaults.Replace(string(raw)); text != want {
-			t.Errorf("%s differs from the role:\n%s\nwant:\n%s", path, text, want)
-		}
-	}
-}
-
 func TestConntrackWriterComesWithMonitoringOnly(t *testing.T) {
 	t.Parallel()
 	install := installConntrackWriter()
 	if !strings.Contains(buildMonitoringUpCommand(), install) {
 		t.Error("monitoring starts without the writer")
 	}
-	if !strings.Contains(buildDeployUpCommand(), `if [ -n "$monitor_files" ]; then `+install+"; fi") {
+	if !strings.Contains(buildDeployUpCommand(), `if [ -n "$monitor_on" ]; then `+install+"; fi") {
 		t.Error("a deploy must install the writer when the server has monitoring, and only then")
 	}
 	r := &fakeRunner{}

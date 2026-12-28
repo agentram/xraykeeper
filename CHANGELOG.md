@@ -4,6 +4,98 @@ All notable changes to this project will be documented in this file.
 
 The format is based on Keep a Changelog and this repository uses plain semantic versions without a `v` prefix.
 
+## 2.6.0
+
+Monitoring without Prometheus:
+
+- `xraykeeper monitor on <server>` installs a small service that finds problems by itself: Xray, containers, memory,
+  disk, connection table, certificate, monthly traffic, the REALITY target and the servers behind an entry. It needs no
+  container, has no rights and opens no port (#208).
+- `monitor status` shows the open problems of one server or all, also as JSON, and `doctor` warns about them (#208).
+- A problem has to last before it counts, and one cause gives one problem. `--set` changes every limit (#208).
+- `setup` turns the monitoring on for a new server. On a present server nothing changes until `monitor on` (#208).
+- The server restarts Xray, the agent, HAProxy, the web page or the delivery of subscriptions when it runs but does not
+  answer for 3 minutes, and starts Docker when it failed. At most 3 times in 6 hours, never during a deploy or a return to
+  a backup, and never what a person stopped. The server never restarts itself. `monitor on --no-repair` turns it off (#214).
+- It also reports a busy processor, names that cannot be resolved, one of several servers behind an entry that is down, an
+  agent that cannot change users in Xray, a restart that is due for a week, and security updates that do not work (#214).
+- One Telegram bot sends the problems of all servers. `monitor on` asks for its token, shows a link that connects your
+  chat, and every server sends a test message; `setup` asks the same once. Without a token the servers only look. One
+  message for one cause, one reminder a day, no names or addresses. New: `monitor test`, `monitor mute` for 7 days at most,
+  `monitor token` (#209).
+- `monitor on --heartbeat <address>` sends a sign of life every 5 minutes while Xray answers, so a service outside can
+  tell when a server is off. After a restart the server says how long it was away (#210).
+- The bot keeps its menu, now for all servers in one chat: Status, Services, Traffic, Help, and restarts of the VPN, one
+  service or the whole server. It is off until `monitor on --remote`. Each server asks before it acts, takes orders only from your own chat with the bot, does each one
+  once and has a limit per hour (#215).
+- `monitor on --remote --links` adds the people: access, limits, who needs attention, who used the most traffic, and the
+  link with its QR code: the subscription when the server delivers one. Names and links pass through Telegram, and the
+  message with a link is deleted after 10 minutes (#217).
+- A server has either this monitoring or the one with Prometheus and Grafana, not both (#208).
+- `monitor on` takes the place of Prometheus and Grafana on a present server. It shows a plan and asks once, uses the
+  saved bot and chat again, and removes the old containers and images only after its test message was sent. The VPN is
+  not restarted. `--dry-run` shows the plan, `--replace` answers for scripts, and `--delete-data` also deletes the
+  history after a question of its own. An update alone changes nothing; `doctor` says that a lighter monitoring exists
+  (#212).
+- Graphs without load on the server: `examples/grafana-home` runs Prometheus and Grafana on your own computer (#212).
+- **Notice:** `server monitor up`, `server monitor telegram-setup` and the old Telegram bot end with
+  version 3.0.0. Until then they work, and `monitor off` with `server monitor up` is the way back (#212).
+
+Subscriptions from one server:
+
+- A server with REALITY delivers subscriptions too. It needs a domain and a certificate; no second server and no other
+  profile. The keys, the port and all links stay the same, and only a visitor who asks for the domain sees the page of
+  the server. The VPN goes on when the web page is down (#196).
+- `setup` offers a domain. Without one it says that a blocked or new address means new links for everybody (#196).
+- The first guide says what to choose when you want subscriptions later (#196).
+
+Logs:
+
+- `xraykeeper logs` shows the lines of all servers and services in one list, sorted by time, with `--service`, `--since`,
+  `--errors` and `--follow`. Addresses, IDs and names of people are hidden (#211).
+- A deploy and a return to a backup no longer lose the logs from before: a server keeps the last lines of each service
+  for 7 days, and `logs --since` finds them (#211).
+- `server logs --service` takes the web page and the subscription delivery too (#211).
+
+Ansible:
+
+- The playbooks are gone; `server init` and `server protect` prepare a server. Nothing changes on servers that were
+  prepared with them. A new page says what stays there, what to change, and where the last playbooks are (#205).
+
+Settings of the system:
+
+- `server protect` has one more part, `system`, for a server that runs for months: 65,536 places in the table of
+  connections, at most 200 MB for the journal on a small disk, a restart after a crash of the kernel, containers that go
+  on while Docker restarts, and the time synchronization. What somebody set stays, except the time zone, and `--skip system` leaves all of it
+  out (#216).
+- Where logins with a password stay on and SSH does not slow down guessing itself, it installs `fail2ban`, which never
+  blocks the address of the operator (#216).
+- From the playbooks come also UTC as the time zone, a later use of the swap file (`vm.swappiness` = 10) and the greeting
+  after a login, which now shows the version, the open problems and the next commands. `--skip greeting,zone,swappiness`
+  leaves them out, and `doctor` does not ask for them (#216).
+- `doctor` names the settings that are missing. On a server prepared with the playbooks that is only the restart after a
+  crash (#216).
+
+BitTorrent and Tor:
+
+- `SECURITY_PROFILE=strict` also blocks encrypted BitTorrent, which got through the VPN over TCP, and most of Tor. Some
+  games and programs with a protocol of their own stop working, so the default stays `minimal` (#219).
+
+Links that got into other hands:
+
+- `user new-link` gives a person a new ID, and the old link stops on every server. The name, the limit, the end date, the
+  groups, the notes and the traffic stay. A server that is down loses the old ID when it answers again, and `doctor`
+  fails for it until then (#192).
+- A subscription gets the new ID by itself. The command asks whether its address changes too, says how many phones and
+  codes lose their updates, and prints a text for the person in English, Russian or Chinese (#192).
+- `user subscription issue --format link` shows the present address again. Before, it made another address every time,
+  and phones that were set up with a code got no more updates. `--new-address` makes one and asks first (#192).
+- The workspace keeps the address of a subscription like the server keys: encrypted when there is a secret key. For an
+  address of an earlier version `--format link` ends with `LINK_NOT_SAVED` and names the ways to go on (#192).
+- `server take-over` takes the present IDs of people and the present addresses of their subscriptions from the server, so
+  an older copy of a workspace does not bring an old link or address back. `doctor` finds IDs that came back with an image of the disk (#192).
+- `user list` shows from how many networks each person connected in the last 24 hours, and marks more than 10 (#192).
+
 ## 2.5.0
 
 The Ansible playbooks **go away in 2.6.0**. What they set on a server stays and keeps working. A new server does not

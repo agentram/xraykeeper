@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -177,12 +178,19 @@ func TestPrivateAddressesWithDocker(t *testing.T) {
 						t.Fatalf("%s over %s does not work: %s\n%s", to.name, to.network, answer, docker(t, "logs", prefix+"-"+name))
 					}
 				}
-				var reached []string
+				// A closed target answers only with a timeout, so all are asked at once.
+				answers := make([]string, len(closed))
+				var asked sync.WaitGroup
 				for i, to := range closed {
 					if to.name == "agent by a public name" && mode != minimal {
 						continue // only this profile has the DNS server with that name
 					}
-					if answer := ask(i, to); strings.HasPrefix(answer, "answer:") {
+					asked.Go(func() { answers[i] = ask(i, to) })
+				}
+				asked.Wait()
+				var reached []string
+				for i, to := range closed {
+					if strings.HasPrefix(answers[i], "answer:") {
 						reached = append(reached, to.name+" over "+to.network)
 					}
 				}

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"xraykeeper/internal/defaults"
+	"xraykeeper/internal/monitor"
 	"xraykeeper/internal/ssh"
 )
 
@@ -183,7 +184,7 @@ func buildDeployComposeValidateCommand(dir string) string {
 // buildDeployTLSSelfSNIPreflightCommand fails before applying a bundle whose Xray config depends on
 // external self-SNI certificate files that nobody has put there yet.
 func buildDeployTLSSelfSNIPreflightCommand(dir string) string {
-	return fmt.Sprintf("set -e; cd %[1]s; if grep -q '/etc/xray/certs/fullchain.pem' xray/config.json; then . ./.env; cert_dir=${XRAYKEEPER_TLS_SELFSNI_CERT_DIR:-/opt/xraykeeper/certs}; if ! sudo test -r \"$cert_dir/fullchain.pem\" || ! sudo test -r \"$cert_dir/privkey.pem\"; then echo \"missing TLS self-SNI certificate files in $cert_dir; run 'xraykeeper server certificate <server>', or the Ansible security playbook with xraykeeper_camouflage_enabled=true, before deploying vless-tcp-tls-selfsni-web or hysteria2\" >&2; exit 1; fi; fi", dir)
+	return fmt.Sprintf("set -e; cd %[1]s; if grep -q '/etc/xray/certs/fullchain.pem' xray/config.json; then . ./.env; cert_dir=${XRAYKEEPER_TLS_SELFSNI_CERT_DIR:-/opt/xraykeeper/certs}; if ! sudo test -r \"$cert_dir/fullchain.pem\" || ! sudo test -r \"$cert_dir/privkey.pem\"; then echo \"missing TLS self-SNI certificate files in $cert_dir; run 'xraykeeper server certificate <server>' before deploying vless-tcp-tls-selfsni-web, hysteria2 or subscription delivery\" >&2; exit 1; fi; fi", dir)
 }
 
 // TestLogMount gives a container that only checks a configuration a place for the log that it opens.
@@ -243,8 +244,16 @@ const telegramAdminCompose = "docker-compose.telegram-admin.yml"
 // deleted token file comes back empty: Docker would make a directory in its place.
 const botDockerScript = "bot_docker=''; admin_token=monitoring/secrets/telegram_admin_token; if [ -d monitoring/secrets ] && [ ! -e $admin_token ]; then (umask 077; : > $admin_token); fi; if [ -f " + telegramAdminCompose + " ] && sudo grep -qs '[^[:space:]]' $admin_token; then bot_docker='-f " + telegramAdminCompose + "'; fi"
 
-// monitoringFilesScript sets $monitor_files when this host runs the optional monitoring stack.
-const monitoringFilesScript = botDockerScript + "; monitor_files=''; monitor_services='xraykeeper-prometheus|xraykeeper-alertmanager|xraykeeper-grafana|xraykeeper-node-exporter|xraykeeper-cadvisor|xraykeeper-telegram-bot'; if [ -f docker-compose.monitoring.yml ] && sudo docker ps -a --format '{{.Names}}' | grep -Eq \"^($monitor_services)$\"; then monitor_files=\"-f docker-compose.monitoring.yml $bot_docker --profile monitoring\"; fi"
+// monitorServices are the containers of the monitoring stack, as a pattern for grep.
+const monitorServices = "xraykeeper-prometheus|xraykeeper-alertmanager|xraykeeper-grafana|xraykeeper-node-exporter|xraykeeper-cadvisor|xraykeeper-telegram-bot"
+
+// ownContainers limits a list of Docker to the containers of XrayKeeper.
+const ownContainers = "--filter label=com.docker.compose.project=xraykeeper"
+
+// monitoringFilesScript sets $monitor_files when this host has containers of the optional monitoring stack, and
+// $monitor_on when a deploy starts all of it. Beside the small monitoring they are what a replacement left: without
+// the profile Docker neither starts nor removes them.
+const monitoringFilesScript = botDockerScript + "; monitor_files=''; monitor_on=''; monitor_services='" + monitorServices + "'; if [ -f docker-compose.monitoring.yml ] && sudo docker ps -a --format '{{.Names}}' | grep -Eq \"^($monitor_services)$\"; then if sudo test -e " + monitorMark + "; then monitor_files='-f docker-compose.monitoring.yml'; else monitor_on=1; monitor_files=\"-f docker-compose.monitoring.yml $bot_docker --profile monitoring\"; fi; fi"
 
 // logsFolderScript prepares the folder of the raw connection log for a bundle from before 2.4.0, which is
 // live again after a return to it, and sets $logs_mounted. Since 2.4.0 the log is in memory.
@@ -256,7 +265,7 @@ func buildDeployUpCommand() string {
 	// by running containers on every deploy. Preserve an already-enabled monitoring stack
 	// by including the monitoring compose file only when monitoring containers already exist.
 	return fmt.Sprintf(
-		"set -e; cd %[1]s; %[2]s; %[3]s; if [ -n \"$monitor_files\" ]; then %[4]s; fi; if [ -n \"$monitor_files\" ] && [ ! -s monitoring/secrets/telegram_bot_token ]; then eval sudo docker compose --env-file .env -f docker-compose.yml $monitor_files up -d --force-recreate --remove-orphans --scale xraykeeper-telegram-bot=0; else eval sudo docker compose --env-file .env -f docker-compose.yml $monitor_files up -d --force-recreate --remove-orphans; fi; if [ -z \"$logs_mounted\" ]; then sudo rm -rf %[1]s/logs; fi",
+		"set -e; cd %[1]s; %[2]s; %[3]s; if [ -n \"$monitor_on\" ]; then %[4]s; fi; if [ -n \"$monitor_on\" ] && [ ! -s monitoring/secrets/telegram_bot_token ]; then eval sudo docker compose --env-file .env -f docker-compose.yml $monitor_files up -d --force-recreate --remove-orphans --scale xraykeeper-telegram-bot=0; else eval sudo docker compose --env-file .env -f docker-compose.yml $monitor_files up -d --force-recreate --remove-orphans; fi; if [ -z \"$logs_mounted\" ]; then sudo rm -rf %[1]s/logs; fi",
 		RemoteDir, monitoringFilesScript, logsFolderScript, installConntrackWriter(),
 	)
 }
@@ -266,9 +275,12 @@ func buildDeployStatusCommand() string {
 	return fmt.Sprintf("set -e; cd %s; sudo docker compose ps", RemoteDir)
 }
 
+// refuseBesideMonitor looks on the server itself, because another computer could install the small monitoring now.
+const refuseBesideMonitor = "if sudo test -d " + monitor.ConfigDir + "; then echo 'this server has the small monitoring already' >&2; exit 1; fi; "
+
 // buildMonitoringUpCommand renders the command that starts the monitoring stack, skipping the bot when no token is present.
 func buildMonitoringUpCommand() string {
-	return fmt.Sprintf("set -e; cd %s; "+botDockerScript+"; %s; if [ -s monitoring/secrets/telegram_bot_token ]; then eval sudo docker compose --env-file .env -f docker-compose.yml -f docker-compose.monitoring.yml $bot_docker --profile monitoring up -d --remove-orphans; else echo 'telegram token file is empty: starting monitoring without xraykeeper-telegram-bot' >&2; sudo docker compose --env-file .env -f docker-compose.yml -f docker-compose.monitoring.yml --profile monitoring up -d --remove-orphans --scale xraykeeper-telegram-bot=0; fi", RemoteDir, installConntrackWriter())
+	return fmt.Sprintf("set -e; "+refuseBesideMonitor+"cd %s; "+botDockerScript+"; %s; if [ -s monitoring/secrets/telegram_bot_token ]; then eval sudo docker compose --env-file .env -f docker-compose.yml -f docker-compose.monitoring.yml $bot_docker --profile monitoring up -d --remove-orphans; else echo 'telegram token file is empty: starting monitoring without xraykeeper-telegram-bot' >&2; sudo docker compose --env-file .env -f docker-compose.yml -f docker-compose.monitoring.yml --profile monitoring up -d --remove-orphans --scale xraykeeper-telegram-bot=0; fi", RemoteDir, installConntrackWriter())
 }
 
 // buildMonitoringDownCommand renders the command that stops and removes the monitoring services.
@@ -293,7 +305,7 @@ func buildCleanupRuntimeDownCommand() string {
 
 // buildCleanupRemoveRuntimeDirCommand renders the command that removes the runtime directory.
 func buildCleanupRemoveRuntimeDirCommand() string {
-	return fmt.Sprintf("set -e; sudo rm -rf %s", RemoteDir)
+	return fmt.Sprintf("set -e; sudo rm -rf %s; %s", RemoteDir, removeSavedLogs())
 }
 
 // buildCleanupRemoveVolumesCommand renders the command that removes the project's Docker volumes.
@@ -360,6 +372,7 @@ func DeployRemote(ctx context.Context, runner Runner, cfg ssh.Config) error {
 		}
 		return fmt.Errorf("validate xray config in container on %s: %w", cfg.Host, err)
 	}
+	saveLogs(ctx, runner, cfg)
 	applyCmd := buildDeployApplyCommand()
 	applyCtx, cancelApply := ssh.TimeoutCtx(ctx, deployApplyTimeout)
 	defer cancelApply()
@@ -461,6 +474,10 @@ func MonitoringStatusRemote(ctx context.Context, runner Runner, cfg ssh.Config) 
 
 // CleanupRemote tears down the runtime (and optionally monitoring, volumes, and backups) per opts.
 func CleanupRemote(ctx context.Context, runner Runner, cfg ssh.Config, opts CleanupOptions) error {
+	// First, or it reports the services that stop below.
+	if _, err := RemoveMonitor(ctx, runner, cfg); err != nil {
+		return err
+	}
 	if opts.IncludeMonitoring {
 		if _, err := runner.Exec(ctx, cfg, buildCleanupMonitoringCommand()); err != nil {
 			return fmt.Errorf("stop monitoring stack on %s: %w", cfg.Host, err)

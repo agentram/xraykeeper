@@ -13,6 +13,7 @@ import (
 	"xraykeeper/internal/errtext"
 	"xraykeeper/internal/model"
 	"xraykeeper/internal/ssh"
+	"xraykeeper/internal/subscription"
 	"xraykeeper/internal/util"
 	"xraykeeper/internal/version"
 	"xraykeeper/internal/xraycfg"
@@ -388,5 +389,100 @@ func TestChangeRecordOnTheServer(t *testing.T) {
 	c.Env = append(os.Environ(), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	if out, err := c.Output(); err == nil {
 		t.Fatalf("a refused sudo looks like a server without a record: %q", out)
+	}
+}
+
+func TestTakeOverTakesTheAddressesOfTheServer(t *testing.T) {
+	clearSettingVariables(t)
+	f := newUpdateFixture(t).installed()
+	change := otherChange
+	f.lastChange(f.main, &change)
+	if err := f.app.store.SetSubscriptionDelivery(f.app.ctx, f.main.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(f.app.dataDir, "data", "delivery", "bundles")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	here, err := subscription.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer here.Close()
+	served := t.TempDir()
+	if err := os.Mkdir(filepath.Join(served, "bundles"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	there, err := subscription.Open(filepath.Join(served, "bundles"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer there.Close()
+	key := strings.Repeat("a", 64)
+	entry := []subscription.Entry{{Link: "vless://11111111-1111-1111-1111-111111111111@192.0.2.1:443?encryption=none&security=reality&type=tcp&sni=target.example.net&pbk=public-key&sid=aabb&fp=firefox&flow=xtls-rprx-vision#one"}}
+	ids, old, fresh := map[string]string{}, map[string]string{}, map[string]string{}
+	publish := func(s *subscription.Store, id, name string, rotate, disabled bool) (string, string) {
+		t.Helper()
+		id, token, err := s.PublishManaged(id, name, key, entry, nil, rotate, disabled)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id, token
+	}
+	for _, name := range []string{"same", "changed", "disabled", "removed"} {
+		ids[name], old[name] = publish(here, "", name, false, false)
+		if name == "removed" {
+			continue
+		}
+		file := ids[name] + ".json"
+		raw, err := os.ReadFile(filepath.Join(dir, file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(served, "bundles", file), raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, fresh["changed"] = publish(there, ids["changed"], "changed", true, false)
+	publish(there, ids["disabled"], "disabled", false, true)
+
+	next := f.exec
+	f.exec = func(host, cmd string) (string, bool) {
+		if host != f.main.Host || cmd != deliveredAddressesScript() {
+			return next(host, cmd)
+		}
+		out, err := exec.Command("sh", "-c", `sudo() { "$@"; }
+`+strings.ReplaceAll(cmd, deploy.RemoteDeliveryDir, served)).Output()
+		if err != nil {
+			t.Error(err)
+		}
+		return string(out), true
+	}
+	// The preview names whose address ends, and changes nothing.
+	out, err := f.run(t, "server", "take-over", "main")
+	if err != nil || !strings.Contains(out, "ends for good: changed, disabled, removed\n") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if b, err := here.Read(ids["changed"]); err != nil || !b.TokenFits(old["changed"]) {
+		t.Fatalf("the preview ended an address: %v", err)
+	}
+	out, err = f.run(t, "server", "take-over", "main", "--confirm", "main")
+	if err != nil || !strings.Contains(out, "does not come back") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	for name, id := range ids {
+		b, err := here.Read(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if b.TokenFits(old[name]) != (name == "same") {
+			t.Errorf("%s: the old address works: %v", name, b.TokenFits(old[name]))
+		}
+		if name == "changed" && !b.TokenFits(fresh[name]) {
+			t.Error("the new address of the other computer does not work")
+		}
+		if (name == "disabled" || name == "removed") && b.HasAddress() {
+			t.Errorf("%s still has an address", name)
+		}
 	}
 }

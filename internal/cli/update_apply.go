@@ -104,6 +104,7 @@ func (a *App) updateServer(srv model.Server) error {
 	}
 	if err == nil {
 		a.removeOldImages(srv)
+		a.renewMonitor(srv)
 		a.watchMonitoring(srv)
 		a.say(srv.Name, "updated")
 		return nil
@@ -150,7 +151,7 @@ func (a *App) certificateProblem(srv model.Server) map[string]string {
 		return nil
 	}
 	domain, now := strings.ToLower(strings.TrimSpace(srv.Domain)), time.Now()
-	facts, err := a.certificateFacts(a.newRunner("doctor"), sshFromServer(srv), domain, usesSelfSNIProfile(srv))
+	facts, err := a.certificateFacts(a.newRunner("doctor"), sshFromServer(srv), domain, showsOwnDomain(srv))
 	if err != nil {
 		return nil // doctor reports it
 	}

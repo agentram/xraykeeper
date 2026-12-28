@@ -44,9 +44,8 @@ trivy-results.sarif
 monitoring/secrets/*
 !monitoring/secrets/.gitkeep
 !monitoring/secrets/README.md
-ansible/inventories/production/**
-!ansible/inventories/production/.gitkeep
-!ansible/inventories/production/README.md
+# Private inventories of the playbooks that were here until 2.5
+ansible/
 
 # Generated docs / build artifacts
 docs/*.pdf

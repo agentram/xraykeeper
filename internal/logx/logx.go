@@ -3,6 +3,7 @@ package logx
 import (
 	"fmt"
 	"log/slog"
+	"net/netip"
 	"os"
 	"regexp"
 	"strings"
@@ -97,4 +98,32 @@ func Sanitize(value string) string {
 	value = diagnosticEmail.ReplaceAllString(value, "[identity]")
 	value = diagnosticIPv6.ReplaceAllString(value, "[address]")
 	return diagnosticIP.ReplaceAllString(value, "[address]")
+}
+
+var personValue = regexp.MustCompile(`(?i)\b((?:[a-z0-9]+_)*(?:chat|user|telegram)_?ids?|(?:[a-z0-9]+_)*(?:user_?name|user|email))("?\s*:\s*|=)("[^"]*"|\[[^\]]*\]|[0-9]+(?:,[0-9]+)*|[^\s,;}"]+)`)
+var headerSecret = regexp.MustCompile(`(?i)\b(authorization|[a-z0-9-]*token|password|secret)(\s*:\s*|=)("[^"]*"|(?:bearer |basic )?[^\s,;"]+)`)
+
+// HidePeople replaces the names and the Telegram IDs of people in lines of a log, and the secrets in a form that
+// Sanitize leaves: headers, and values in quotes.
+func HidePeople(value string) string {
+	value = headerSecret.ReplaceAllString(value, "${1}${2}[REDACTED]")
+	return personValue.ReplaceAllString(value, "${1}${2}[identity]")
+}
+
+var bareIPv6 = regexp.MustCompile(`(?i)[0-9a-f:]*:[0-9a-f:.]*:[0-9a-f.]*`)
+
+// HideIPv6 replaces the IPv6 addresses without brackets, which Sanitize leaves.
+func HideIPv6(value string) string {
+	return bareIPv6.ReplaceAllStringFunc(value, func(value string) string {
+		// The match may take in the punctuation after an address: "addr: error".
+		for v := value; v != ""; v = v[:len(v)-1] {
+			if addr, err := netip.ParseAddr(v); err == nil && addr.Is6() {
+				return "[address]" + value[len(v):]
+			}
+			if c := v[len(v)-1]; c != ':' && c != '.' {
+				break
+			}
+		}
+		return value
+	})
 }

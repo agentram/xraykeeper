@@ -263,12 +263,13 @@ func remoteRestore(ctx context.Context, runner *ssh.Runner, cfg ssh.Config, serv
 		return nil, fmt.Errorf("remote restore on %s from %s: %w", cfg.Host, archiveRemotePath, err)
 	}
 	pruneRemote(ctx, runner, cfg, server, res.Stdout, before, archiveRemotePath)
-	return certificateNotes(res.Stdout, server.Name), nil
+	return restoreNotes(res.Stdout, server.Name), nil
 }
 
 // buildRemoteRestoreScript renders the shell script that restores a backup archive into the runtime directory.
 // Archives do not hold logs, and Xray does not start when it cannot write its access log.
 // Images of earlier versions are removed from the server, so the missing ones are downloaded while it still runs.
+// The last log lines go to a folder of their own first: they show what went wrong, and `down` deletes them.
 // An empty snapshotPath leaves out the backup of the present state.
 func buildRemoteRestoreScript(archiveRemotePath, snapshotPath string) string {
 	prepare, snapshot := "set -e\n", ""
@@ -295,7 +296,7 @@ FAILED='the images of the backup are not on the server and could not be download
 FAILED=''
 %[3]s`+certificateEndFunction+`KEEP=""
 if [ "$(certificate_end %[2]s/certs)" -gt "$(certificate_end "$TMP/stack/certs")" ]; then KEEP=1; fi
-if sudo test -f %[2]s/docker-compose.yml; then (cd %[2]s && sudo docker compose --env-file .env -f docker-compose.yml down); fi
+%[8]sif sudo test -f %[2]s/docker-compose.yml; then (cd %[2]s && sudo docker compose --env-file .env -f docker-compose.yml down); fi
 if [ -n "$KEEP" ]; then
   sudo rm -rf "$TMP/stack/certs"
   sudo cp -a %[2]s/certs "$TMP/stack/certs"
@@ -316,7 +317,7 @@ if [ -n "$VOLUME" ] && [ -d "$TMP/stats" ]; then
 fi
 cd %[2]s
 sudo docker compose --env-file .env -f docker-compose.yml up -d --force-recreate
-`, archiveRemotePath, deploy.RemoteDir, snapshot, deploy.XrayRuntimeGID, certificate.SettingsFile, deploy.CertificateContainer, deploy.PullForRestore(`"$TMP/stack"`)) + remoteListScript()
+`, archiveRemotePath, deploy.RemoteDir, snapshot, deploy.XrayRuntimeGID, certificate.SettingsFile, deploy.CertificateContainer, deploy.PullForRestore(`"$TMP/stack"`), deploy.SaveLogsScript()) + remoteListScript()
 }
 
 func safeArchivePath(archive string) bool {

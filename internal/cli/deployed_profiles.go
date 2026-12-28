@@ -7,8 +7,8 @@ import (
 	"xraykeeper/internal/model"
 )
 
-// deployedServer returns the server with the profiles that it runs. After `profile enable`, `disable` or
-// `switch` they differ from the saved ones until the next deploy. When the record of the
+// deployedServer returns the server with the profiles and the own site that it runs. After `profile enable`,
+// `disable` or `switch`, or `server delivery`, they differ from the saved ones until the next deploy. When the record of the
 // last deploy does not name them, the server itself is asked.
 func (a *App) deployedServer(srv model.Server) (model.Server, error) {
 	if srv.LastDeployAt == nil || a.offlineSSH {
@@ -20,6 +20,7 @@ func (a *App) deployedServer(srv model.Server) (model.Server, error) {
 	}
 	if state.Deployed.Known {
 		srv.PrimaryProfile, srv.EnabledProfiles = state.Deployed.Primary, strings.Join(state.Deployed.Enabled, ",")
+		srv.Delivers = state.Deployed.OwnSite
 		return srv, nil
 	}
 	config, err := a.readServerConfig(srv)
@@ -30,7 +31,7 @@ func (a *App) deployedServer(srv model.Server) (model.Server, error) {
 	if len(profiles) == 0 {
 		return srv, errors.New("the Xray configuration of the server has no known profile")
 	}
-	return withProfiles(srv, profiles), nil
+	return config.withItsProfiles(srv), nil
 }
 
 // withProfiles returns the server with other profiles, or as it is without any.

@@ -42,6 +42,9 @@ type App struct {
 	// deployForUser is set while a user change deploys because the agent refused it. The operator did
 	// not ask for a deploy, so it does not send the subscriptions that wait after an import.
 	deployForUser bool
+	// unattended is set while Desk ends old access that waited. Nobody asked for a deploy then, and it would
+	// disconnect everybody.
+	unattended bool
 	// live receives the steps of a long operation while it runs; nil keeps them in the result.
 	live io.Writer
 	// warnings are the texts that the operator must see also when the operation fails.
@@ -226,6 +229,8 @@ func newRootCmd(app *App) *cobra.Command {
 	cmd.AddCommand(app.deployCmd())
 	cmd.AddCommand(app.restartCmd())
 	cmd.AddCommand(app.updateCmd())
+	cmd.AddCommand(app.monitorCmd())
+	cmd.AddCommand(app.logsCmd())
 	cmd.AddCommand(app.workspaceCmd())
 	cmd.AddCommand(app.versionCmd())
 	cmd.AddCommand(app.machineCmd())

@@ -196,6 +196,11 @@ func (a *App) newServerRemoveCmd() *cobra.Command {
 		out := a.output()
 		fmt.Fprintf(out, "removal plan for server %s (%s)\n", srv.Name, srv.Host)
 		fmt.Fprintln(out, "- the server is not contacted; its runtime keeps running if it is still up")
+		if settings, err := a.store.MonitorSettings(a.ctx, srv.ID); err != nil {
+			return err
+		} else if settings.On {
+			fmt.Fprintf(out, "- its monitoring and its messages go on; to end them, run `xraykeeper monitor off %s` first\n", srv.Name)
+		}
 		fmt.Fprintf(out, "- users on this server: %d (accounts on other servers are kept)\n", deps.Users)
 		if len(onlyHere) > 0 {
 			fmt.Fprintf(out, "- users that exist only here and will be deleted: %s\n", strings.Join(onlyHere, ", "))

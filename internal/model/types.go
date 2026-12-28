@@ -59,6 +59,9 @@ type Server struct {
 	CreatedAt               time.Time  `json:"created_at"`
 	UpdatedAt               time.Time  `json:"updated_at"`
 	LastDeployAt            *time.Time `json:"last_deploy_at,omitempty"`
+	// Delivers is set when the server delivers subscriptions. The store reads it from a table of its own
+	// and never saves it with the server.
+	Delivers bool `json:"-"`
 }
 
 type ProxyBackend struct {
@@ -317,6 +320,9 @@ type UserAccessStatus struct {
 	BlockedByQuota     bool       `json:"blocked_by_quota"`
 	BlockedAt          *time.Time `json:"blocked_at,omitempty"`
 	HasRuntimeIdentity bool       `json:"has_runtime_identity"`
+	// SourceNetworks counts the networks (/24 of IPv4, /56 of IPv6) that the person connected from in the
+	// last 24 hours. An older agent does not send it.
+	SourceNetworks *int `json:"source_networks,omitempty"`
 }
 
 type UserStatusResponse struct {

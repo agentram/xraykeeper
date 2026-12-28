@@ -57,7 +57,7 @@ func (a *App) newServerLogsCmd() *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&service, "service", "", "Service name: xray|xraykeeper-agent|xraykeeper-certificate|prometheus|alertmanager|grafana|node-exporter|cadvisor|xraykeeper-telegram-bot (default: all)")
+	cmd.Flags().StringVar(&service, "service", "", "Service name: "+strings.Join(composeServices, "|")+" (default: all)")
 	cmd.Flags().IntVar(&tail, "tail", 200, "Number of lines from the end of logs")
 	cmd.Flags().BoolVar(&follow, "follow", false, "Follow log output")
 	return cmd
@@ -89,6 +89,10 @@ func (a *App) newServerMonitorUpCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if err := a.refuseBesideMonitor(*srv); err != nil {
+				return err
+			}
+			a.note(oldMonitoringEnds)
 			runner := a.newRunner("server.monitor.up")
 			if err := deploy.MonitoringUpRemote(a.ctx, runner, sshFromServer(*srv)); err != nil {
 				return err
@@ -187,6 +191,10 @@ func (a *App) newServerMonitorTelegramSetupCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if err := a.refuseBesideMonitor(*srv); err != nil {
+				return err
+			}
+			a.note(oldMonitoringEnds)
 			// The server can have IDs that this workspace did not save yet. In a preview the deploy
 			// below says why they cannot be read.
 			if err := a.keepServerSettings(*srv); err != nil && !a.dryRun {

@@ -297,7 +297,11 @@ func deployRevisionDescription(coreVersion string, build version.BuildInfo, diag
 
 // deployedProfilesText names the profiles of a deploy in its record.
 func deployedProfilesText(srv model.Server) string {
-	return fmt.Sprintf(" default=%s profiles=%s", srv.NormalizedPrimaryProfile(), srv.EnabledProfilesCSV())
+	text := fmt.Sprintf(" default=%s profiles=%s", srv.NormalizedPrimaryProfile(), srv.EnabledProfilesCSV())
+	if srv.OwnSiteBehindReality() {
+		text += " own_site=true"
+	}
+	return text
 }
 
 // buildDeployInput assembles the deploy.Input for a server from local state and its settings.
@@ -323,7 +327,7 @@ func (a *App) buildDeployInput(
 		return deploy.Input{}, err
 	}
 	var threatDNSServers []string
-	if securityProfile == xraycfg.SecurityProfileMinimal {
+	if xraycfg.FiltersTraffic(securityProfile) {
 		threatDNSServers, err = settings.threatDNSServers()
 		if err != nil {
 			return deploy.Input{}, err

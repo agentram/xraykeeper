@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net"
 	"os"
 	"path"
 	"path/filepath"
@@ -84,6 +85,8 @@ type adoptedConfig struct {
 		Settings struct {
 			Clients    []json.RawMessage `json:"clients"`
 			Decryption string            `json:"decryption"`
+			Address    string            `json:"address"`
+			Port       json.Number       `json:"port"`
 		} `json:"settings"`
 		StreamSettings struct {
 			Reality *struct {
@@ -114,6 +117,19 @@ func parseAdoptedConfig(raw []byte) (adoptedConfig, error) {
 		return config, errors.New("the configuration on the server is not readable")
 	}
 	return config, nil
+}
+
+// realityTarget returns the target itself for a server whose own site stands in front of it.
+func (c adoptedConfig) realityTarget(target string) string {
+	if target != xraycfg.OwnTarget {
+		return target
+	}
+	for _, inbound := range c.Inbounds {
+		if inbound.Tag == xraycfg.RealityTargetTag {
+			return net.JoinHostPort(inbound.Settings.Address, inbound.Settings.Port.String())
+		}
+	}
+	return ""
 }
 
 // clients returns the people in each inbound by email.
@@ -282,7 +298,7 @@ func (p *adoptPlan) readKeys(config adoptedConfig, link linkSettings) error {
 			}
 			srv.RealityPrivateKey, srv.RealityPublicKey = reality.PrivateKey, public
 			srv.RealityShortIDs = strings.Join(reality.ShortIDs, ",")
-			srv.RealityTarget = cmp.Or(reality.Target, reality.Dest)
+			srv.RealityTarget = config.realityTarget(cmp.Or(reality.Target, reality.Dest))
 			srv.RealityMinClientVersion = reality.MinVersion
 			if len(reality.ServerNames) > 0 {
 				srv.RealityServerName = reality.ServerNames[0]

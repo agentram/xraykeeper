@@ -43,9 +43,9 @@ func TestDoctorOnlyWarnsAboutMissingProtection(t *testing.T) {
 		}
 		return checks
 	}
-	names := []string{"SSH logins", "Firewall", "Security updates", "Swap", "Tracked connections"}
+	names := []string{"SSH logins", "Firewall", "Security updates", "Swap", "Tracked connections", "System settings"}
 
-	answer = "ROOT=1\nSSHD_READ=1\nSSHD=listenaddress 0.0.0.0:22\nSSHD=passwordauthentication yes\nUFW=0\nIPTABLES_READ=1\nIPTABLES=-P INPUT ACCEPT\nAPT=1\nMemTotal=980000\nSwapTotal=0\nCONNTRACK_count=60000\nCONNTRACK_max=65536\nEND=1\n"
+	answer = "ROOT=1\nSYSTEMD=1\nKERNEL_PANIC=0\nSYSCTL_READ=1\nWRITABLE=panic\nSSHD_READ=1\nSSHD=listenaddress 0.0.0.0:22\nSSHD=passwordauthentication yes\nUFW=0\nIPTABLES_READ=1\nIPTABLES=-P INPUT ACCEPT\nAPT=1\nMemTotal=980000\nSwapTotal=0\nCONNTRACK_count=60000\nCONNTRACK_max=65536\nEND=1\n"
 	checks := protection()
 	for _, name := range names {
 		if check := checks[name]; check.Status != doctor.StatusWarn || check.Hint == "" {

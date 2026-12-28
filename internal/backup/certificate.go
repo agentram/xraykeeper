@@ -3,6 +3,8 @@ package backup
 import (
 	"fmt"
 	"strings"
+
+	"xraykeeper/internal/deploy"
 )
 
 // The certificate of a server gets newer on the server itself, by the renewal of XrayKeeper or by
@@ -23,8 +25,8 @@ const certificateEndFunction = `certificate_end() {
 }
 `
 
-// certificateNotes explains what the restore script printed about the certificate.
-func certificateNotes(output, server string) []string {
+// restoreNotes explains what the restore script printed.
+func restoreNotes(output, server string) []string {
 	var notes []string
 	lines := "\n" + output
 	if strings.Contains(lines, "\nCERTIFICATE_KEPT\n") {
@@ -32,6 +34,9 @@ func certificateNotes(output, server string) []string {
 	}
 	if strings.Contains(lines, "\nCERTIFICATE_NOT_RENEWED\n") {
 		notes = append(notes, fmt.Sprintf("the restored version does not renew the TLS certificate; run `xraykeeper deploy %s` to start the renewal again", server))
+	}
+	if strings.Contains(lines, "\n"+deploy.LogsNotSaved+"\n") {
+		notes = append(notes, "the last log lines from before were not saved")
 	}
 	return notes
 }

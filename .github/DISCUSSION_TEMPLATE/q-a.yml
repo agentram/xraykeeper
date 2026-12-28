@@ -21,7 +21,6 @@ body:
         - Agent
         - Telegram bot
         - Monitoring
-        - Ansible
         - Documentation
         - Other
     validations:

@@ -55,6 +55,7 @@ func (a *App) newServerCleanupCmd() *cobra.Command {
 			removeBackupsEffective := cleanupRemoveBackupsEffective(cleanup.keepBackups, cleanup.removeBackups)
 			fmt.Fprintf(a.output(), "cleanup plan for server %s (%s)\n", srv.Name, srv.Host)
 			fmt.Fprintf(a.output(), "- include monitoring cleanup: %v\n", cleanup.includeMonitoring)
+			fmt.Fprintf(a.output(), "- remove xraykeeper-monitor: %v\n", true)
 			fmt.Fprintf(a.output(), "- remove runtime compose stack: %v\n", true)
 			fmt.Fprintf(a.output(), "- remove runtime directory (%s): %v\n", deploy.RemoteDir, true)
 			fmt.Fprintf(a.output(), "- remove xraykeeper docker volumes: %v\n", cleanup.removeVolumes)
@@ -159,6 +160,9 @@ func (a *App) finalizeCleanupLocalState(srv *model.Server, removeLocal bool) err
 	}
 	if removeLocal {
 		return a.store.DeleteServerByName(a.ctx, srv.Name)
+	}
+	if err := a.store.ClearMonitorSettings(a.ctx, srv.ID); err != nil {
+		return err
 	}
 	srv.Enabled = false
 	if err := a.store.UpdateServer(a.ctx, srv); err != nil {

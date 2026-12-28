@@ -37,6 +37,16 @@ func (a *App) ensureTelegramBotBinary(srv model.Server) (string, error) {
 	})
 }
 
+// ensureMonitorBinary resolves the linux program of the monitor in the same way.
+func (a *App) ensureMonitorBinary(srv model.Server) (string, error) {
+	return a.ensureRuntimeBinary(srv, runtimeBinarySpec{
+		Name:       "xraykeeper-monitor",
+		Override:   "XRAYKEEPER_MONITOR_BINARY",
+		ArchEnv:    "XRAYKEEPER_MONITOR_GOARCH",
+		SourcePath: "./cmd/xraykeeper-monitor",
+	})
+}
+
 type runtimeBinarySpec struct {
 	Name       string
 	Override   string

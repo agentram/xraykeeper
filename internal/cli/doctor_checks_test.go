@@ -329,6 +329,8 @@ func successfulDoctorExecHook(_ ssh.Config, _ time.Duration, cmd string) (ssh.Re
 	switch {
 	case strings.Contains(cmd, "CERT_END"):
 		return ssh.Result{Stdout: "CERT_CHAIN=" + base64.StdEncoding.EncodeToString(testChain("example.com", -24*time.Hour, 89*24*time.Hour)) + "\nCERT_END=1\n"}, nil
+	case cmd == withRemoteTimeout(15, deploy.LookAtMonitorCommand()):
+		return ssh.Result{Stdout: "SYSTEMD=1\nDEPLOYED=1\nNOW=1766880000\nEND=1\n"}, nil
 	case strings.Contains(cmd, "HOSTNAME="):
 		return ssh.Result{Stdout: "HOSTNAME=vpn-1\nREMOTE_USER=root\nKERNEL=Linux 6.1 x86_64\nOS=Debian GNU/Linux 12\n"}, nil
 	case strings.Contains(cmd, "SUDO_NOPASS"):

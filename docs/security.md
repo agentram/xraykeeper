@@ -61,7 +61,7 @@ Operational rules:
 
 Settings of the minimal profile, saved with [`server set-settings`](upgrades.md#settings-of-a-server):
 
-- `SECURITY_PROFILE=minimal|off` (default `minimal`)
+- `SECURITY_PROFILE=minimal|strict|off` (default `minimal`)
 - `THREAT_DNS_SERVERS` (default `9.9.9.9,149.112.112.112`)
 
 Minimal profile runtime controls include:
@@ -70,6 +70,22 @@ Minimal profile runtime controls include:
 - `domain: ["geosite:category-public-tracker"] -> outboundTag: "block"`
 - Xray `dns.servers` with threat resolvers
 - IPv6-literal destinations (`::/0`) -> `outboundTag: "block"` so IPv4-only VPS hosts fail fast instead of timing out on client-preferred IPv6 targets
+
+### Keep BitTorrent and Tor out
+
+`minimal` stops BitTorrent that shows its header, and public trackers. Many programs encrypt their connections, and over TCP these get through. When you answer for what people do with your server, use `strict`:
+
+```bash
+./xraykeeper server set-settings <server> SECURITY_PROFILE=strict
+./xraykeeper deploy <server>
+```
+
+`strict` has everything of `minimal`, and also blocks:
+
+- TCP to a bare address and a port from 1024 on, when Xray finds no HTTP and no TLS in it. That is how encrypted BitTorrent looks. Open stay the ports of messengers, of calls and of the remote desktop: 3389, 3478-3481, 4244, 5222, 5223, 5228-5230, 5242. What has a protocol of its own on such a port stops, also when the person typed a name, because most apps send only the address: some games, SSH on another port than 22, databases, VNC.
+- The site and the usual ports of Tor (9001, 9030, 9050, 9051, 9150) and the addresses of Tor in the list of the Xray image. An entry server leaves this list to the servers behind it. Tor also has relays and bridges that are in no list, so this makes Tor hard to use and does not close it.
+
+No filter finds everything. An older version of XrayKeeper refuses this value, so update every computer first. With an entry server set `strict` on the entry and on the servers behind it.
 
 Rendered routing uses `domainStrategy=AsIs`, so IP-literal destinations remain visible to routing and diagnostics.
 The default freedom outbound prefers IPv4 for domain resolution, and IPv6-literal destinations are blocked by default in the minimal profile.
@@ -91,6 +107,8 @@ Optional settings of the fallback rate limit:
 - `REALITY_LIMIT_FALLBACK_DOWNLOAD_BYTES_PER_SEC`
 - `REALITY_LIMIT_FALLBACK_DOWNLOAD_BURST_BYTES_PER_SEC`
 
+On a REALITY server that delivers subscriptions, these limits also slow its own page and the updates of the subscriptions.
+
 Note: Xray docs warn fallback rate limits may be fingerprintable. Use intentionally.
 
 ## Optional self-SNI HTTPS fallback
@@ -111,34 +129,11 @@ It differs from REALITY:
 - The container `xraykeeper-certificate` uses the network of the host with one right, to open port 80. It answers only the question of the authority, only during a check.
 - The authority publishes the domain in public certificate logs. No email address is sent.
 
-The Ansible role can do this instead. When `xraykeeper_camouflage_enabled: true`, the Ansible security role includes the separate `camouflage.yml` task file and prepares:
-
-- `/opt/xraykeeper/certs` for the runtime certificate/key copy
-- `/opt/xraykeeper/camouflage-site` for a boring static site
-- certbot issuance/renewal for the configured domain
-- a renewal deploy hook that refreshes the runtime cert files and recreates the Xray container
-- `80/tcp` firewall access for HTTP-01 certificate validation
-
-For Ansible, set these values in `host_vars/<server-hostname>.yml` before switching a server to `vless-tcp-tls-selfsni-web`:
-
-```yaml
-xraykeeper_camouflage_enabled: true
-xraykeeper_camouflage_domain: vpn-a.example.net
-xraykeeper_camouflage_cert_email: ops@example.net
-```
-
-Set `xraykeeper_camouflage_cert_email` in production inventory when possible. Without it, certbot can register the certificate without an email address, but Let's Encrypt cannot send expiry or renewal-failure notices.
-
-The `80/tcp` rule stays open while camouflage is enabled because unattended `certbot renew --standalone` needs the HTTP-01 challenge port later, not only during first issuance. Nothing in xraykeeper listens on `80/tcp` between renewals.
-
-If `xraykeeper_manage_firewall: false`, Ansible does not manage host firewall rules.
-In that case, open `80/tcp` through your separate firewall process before certificate issuance.
-
 Keep the fallback site ordinary. Do not put VPN branding, operator notes, hidden diagnostics, tokens, or user-specific content on it.
 The goal is a normal HTTPS response for accidental traffic and simple probes, not a public control surface.
 
 The profile conflicts with `vless-reality-tcp-vision` because both use `443/tcp`.
-Ansible only prepares certificates, firewall access, and the fallback site; it does not enable the Xray profile by itself. To switch and verify, follow [TLS profile](transports.md#tls-profile).
+To switch and verify, follow [TLS profile](transports.md#tls-profile).
 
 Users need new links only when they switch to this profile.
 
@@ -150,65 +145,16 @@ Allow `13180/tcp` in the panel of the provider. A firewall that `server protect`
 
 The generated client link contains an `encryption` value. The matching server `decryption` value stays in the local workspace, encrypted when a [secret key](#encrypt-the-server-keys) is set, and must never be sent to users, logged, or pasted into a client. The confirmed clients are XrayKeeper Tunnel and Mihomo; treat other clients as unconfirmed until they have passed an import and traffic test. Do not combine this VLESS Encryption setting with the self-SNI profile because its TLS fallback path requires a normal VLESS inbound without `decryption`.
 
-## SSH and host hardening defaults
+## Logins, firewall and updates
 
 - Keep SSH on `22` in the recommended flow.
 - Prefer key-only auth. `setup` can log in with a password once, only to the server whose fingerprint you confirmed. It keeps the password in memory until the key is installed, and never writes, logs or passes it to another program. Password logins go off with [`server protect`](first-server.md#protect-the-server), which `setup` offers.
 - `server protect` changes the logins and the firewall only after it proved a login with the key alone. The server takes the change back by itself unless a new connection confirms it, and tries again when a step of that fails. The saved files are in `/var/lib/xraykeeper-protect`, only for `root`, and only until then.
-- Keep root access policy explicit and controlled by inventory.
-- With Ansible, use fail2ban/UFW through its policy, not ad-hoc commands.
-- Recommended host is clean xraykeeper-only; Ansible should not remove unrelated services unless explicitly declared in inventory.
-- SSH agent forwarding is disabled by default (`xraykeeper_ssh_allow_agent_forwarding: false`).
-- Obsolete public firewall allows can be removed with `xraykeeper_firewall_remove_tcp_ports`.
-- Explicitly declared apt source files and packages can be removed with `xraykeeper_remove_apt_source_files` and `xraykeeper_purge_packages`; keep these lists empty unless a host needs cleanup.
-- Existing runtime secrets and backup archives are locked down when present; missing files are ignored so fresh hosts still bootstrap cleanly. The Xray config is installed as `root:<xray-gid> 0640`, so the Xray container can read it without making the REALITY private key and client UUIDs world-readable.
-- Docker daemon defaults enable live-restore and json-file log rotation.
-- Docker daemon defaults are merged into existing `/etc/docker/daemon.json` content so unrelated daemon settings are preserved.
-- The optional XrayKeeper MOTD summarizes host role, domain, deploy root, VPN port, monitoring tunnel policy, and the no-auto-reboot policy.
-- Journald limits are enforced by default (`xraykeeper_journald_system_max_use=200M`, `xraykeeper_journald_runtime_max_use=100M`).
-- Swapfile is enabled by default (`xraykeeper_enable_swapfile: true`, `xraykeeper_swapfile_size_mb: 2048`, `xraykeeper_swapfile_swappiness: 10`). Host maintenance resizes an existing swapfile to the configured size; when growing an active swapfile it uses a temporary swapfile first so memory pressure does not make `swapoff` fail.
-- Conntrack is tuned for VPN/NAT workloads by default (`xraykeeper_conntrack_max=65536`, `xraykeeper_conntrack_tcp_timeout_established=86400`) to avoid packet drops when many short-lived connections are active. The security role also loads `nf_conntrack` during boot so these sysctl values are applied reliably after restarts. A host-side timer writes conntrack usage into node-exporter's textfile collector every 60 seconds.
-
-Use `playbooks/bootstrap.yml` for fresh hosts. Use `playbooks/host-maintenance.yml` for already-deployed hosts when you need to apply host baseline changes without rewriting `/opt/xraykeeper` runtime scaffolding.
-
-## Unattended upgrades policy
-
-Ansible enables unattended upgrades with a conservative host-maintenance policy:
-
-- Ubuntu security and ESM security updates are automatic.
-- Normal Ubuntu `-updates` are manual unless `xraykeeper_unattended_enable_ubuntu_updates=true`.
-- Docker repository packages remain manual maintenance because upgrades may restart container runtime components.
-- Automatic reboot is disabled unless `xraykeeper_unattended_auto_reboot=true`.
-- Host-specific package blacklists can be set with `xraykeeper_unattended_package_blacklist`.
-
-Defaults:
-
-```yaml
-xraykeeper_enable_unattended_upgrades: true
-xraykeeper_unattended_enable_ubuntu_updates: false
-xraykeeper_unattended_auto_reboot: false
-xraykeeper_unattended_auto_reboot_with_users: false
-xraykeeper_unattended_auto_reboot_time: "03:30"
-xraykeeper_unattended_package_blacklist: []
-```
-
-Pending MOTD updates can still appear for normal Ubuntu updates, Docker packages, held packages, or a reboot required by an already-installed kernel. Treat those as manual maintenance signals, not as unattended-upgrades failure.
-
-Ansible does not reboot hosts by default. Reboots remain an explicit operator maintenance action.
-
-## Blocking of Tor exits with Ansible
-
-`xraykeeper_block_tor_exit_nodes: true` does not keep Tor exits away from the VPN. Its rule is in the `INPUT` chain, and Docker redirects the ports that containers publish, such as `443/tcp`, before that chain. It covers only programs that run on the server without Docker. It is off by default.
-
-To remove it, set `xraykeeper_block_tor_exit_nodes: false` and run the security playbook again, or run this on the server as root:
-
-```bash
-systemctl disable --now xraykeeper-tor-exit-update.timer
-rm -f /etc/systemd/system/xraykeeper-tor-exit-update.{service,timer} /usr/local/sbin/xraykeeper-tor-exit-update.sh
-systemctl daemon-reload
-iptables -D INPUT -p tcp --dport 443 -m set --match-set xraykeeper_tor_exit src -j DROP
-ipset destroy xraykeeper_tor_exit
-```
+- Where logins with a password stay on, `server protect` installs `fail2ban`, unless `sshd` slows down guessing itself (OpenSSH 9.8 and later).
+- Security updates install themselves after `server protect`. The server does not restart by itself: `doctor` says when it should.
+- Recommended host is clean xraykeeper-only.
+- The Xray config is `root:<xray-gid> 0640`, so the Xray container can read it without making the REALITY private key and client UUIDs world-readable.
+- A server that was prepared with the playbooks of version 2.5 or older keeps their settings, see [servers prepared with Ansible](ansible.md).
 
 ## Loopback conflict policy
 
@@ -305,7 +251,6 @@ Optional [subscription delivery](subscriptions.md) exposes prepared client bundl
 - Remote runtime (`/opt/xraykeeper`) contains runtime secrets/config.
 - Backups may contain secrets and must be treated as sensitive.
 - Deploy keeps `/opt/xraykeeper/.env` at `0600` for the deploying account, keeps Xray config at `root:<xray-gid> 0640`, and treats remote backups/snapshots as sensitive because they may contain runtime secrets.
-- Keep inventory secrets in `ansible-vault`.
 - Logs redact `vless://` and `hysteria2://` links and common secret-like inline values (`password`, `token`, `private_key`), but avoid logging secrets intentionally.
 
 ## Local workspace
@@ -314,7 +259,7 @@ XrayKeeper keeps its state on the computer that runs it, in `~/.xraykeeper` or t
 
 | Path | What it holds |
 |---|---|
-| `xraykeeper.db` | servers, their private keys, users with their IDs, quotas, deploy history, [settings](upgrades.md#settings-of-a-server) with the tokens of the Telegram bot |
+| `xraykeeper.db` | servers, their private keys, users with their IDs, quotas, deploy history, [settings](upgrades.md#settings-of-a-server) with the tokens of the Telegram bots |
 | `backups/` | archives of this folder, as sensitive as the folder itself |
 | `operations/` | the encrypted journal of changes and its key |
 | `delivery/` | subscription bundles, setup codes, device activations, and the support contact and announcement |
@@ -338,8 +283,8 @@ check this, so update the command line and XrayKeeper Desk together.
 
 ### Encrypt the server keys
 
-By default the private keys of the servers and their settings are plain text in `xraykeeper.db`, and XrayKeeper prints a warning
-when it saves them. Set a secret key to encrypt them:
+By default the private keys of the servers, their settings and the addresses of the subscriptions are plain text in
+`xraykeeper.db`, and XrayKeeper prints a warning when it saves them. Set a secret key to encrypt them:
 
 ```bash
 (umask 077; openssl rand -hex 32 > ~/.xraykeeper/secret.key)
@@ -349,11 +294,11 @@ The variable `XRAYKEEPER_SECRET_KEY` with such a value works too and goes before
 not see the variables of your terminal, so use the file if you use both. XrayKeeper reads the file from
 `~/.xraykeeper` also with another `--data-dir`.
 
-- The key encrypts the REALITY private key, both VLESS Encryption values and the settings of each server. A saved
-  server and its settings are encrypted when a command such as `server set-xray-version` or
+- The key encrypts the REALITY private key, both VLESS Encryption values and the settings of each server, and the
+  addresses of the subscriptions. What was saved before is encrypted when a command such as `server set-xray-version` or
   `server set-settings` saves them again.
   Older backups keep the plain text.
-- The key does not encrypt user IDs, server addresses, subscriptions or anything on the servers. Use
+- The key does not encrypt user IDs, server addresses, the files of the subscriptions or anything on the servers. Use
   the disk encryption of your system for these.
 - A backup of the workspace includes `secret.key` if the file is there. It does not include
   `XRAYKEEPER_SECRET_KEY`. A [copy of the workspace](workspace-copy.md) includes the key in both cases.

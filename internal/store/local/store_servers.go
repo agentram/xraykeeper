@@ -115,7 +115,15 @@ func (s *Store) UpdateServer(ctx context.Context, srv *model.Server) error {
 	if err != nil {
 		return err
 	}
-	return s.encryptDeploySettings(ctx, srv.ID)
+	if err := s.encryptDeploySettings(ctx, srv.ID); err != nil {
+		return err
+	}
+	for _, id := range []int64{AllServers, srv.ID} {
+		if err := s.encryptMonitorSettings(ctx, id); err != nil {
+			return err
+		}
+	}
+	return s.encryptSubscriptionTokens(ctx)
 }
 
 // SetServerLastDeploy stamps a server's last successful deploy time.
@@ -152,7 +160,14 @@ func (s *Store) selectServers() string {
 		ssh_strict_host_key, xray_version, reality_private_key, reality_public_key, reality_short_ids,
 		reality_server_name, reality_target, reality_min_client_version, vless_client_encryption, vless_server_decryption,
 		primary_profile, enabled_profiles,
-		proxy_preset, proxy_service_uuid, enabled, created_at, updated_at, last_deploy_at, ` + s.countryColumns() + ` FROM servers`
+		proxy_preset, proxy_service_uuid, enabled, created_at, updated_at, last_deploy_at, ` + s.countryColumns() + `, ` + s.deliveryColumn() + ` FROM servers`
+}
+
+func (s *Store) deliveryColumn() string {
+	if s.noDelivery {
+		return "0"
+	}
+	return "EXISTS (SELECT 1 FROM delivery_hosts WHERE server_id=servers.id)"
 }
 
 // countryColumns read as unset in a read-only workspace that an older version created.
@@ -259,6 +274,7 @@ func (s *Store) DeleteServerByName(ctx context.Context, name string) error {
 		`DELETE FROM subscription_nodes WHERE server_id=?`,
 		`DELETE FROM deploy_revisions WHERE server_id=?`,
 		`DELETE FROM deploy_settings WHERE server_id=?`,
+		`DELETE FROM monitor_channels WHERE server_id=?`,
 		`DELETE FROM stats_cache WHERE server_id=?`,
 		`DELETE FROM proxy_backends WHERE proxy_server_id=?1 OR backend_server_id=?1`,
 		`DELETE FROM proxy_routes WHERE proxy_server_id=?1 OR backend_server_id=?1`,

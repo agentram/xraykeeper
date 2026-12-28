@@ -46,6 +46,10 @@ type userChange struct {
 	allowNoServer bool
 	// skipMissing leaves out servers without the user, as disabling a subscription does.
 	skipMissing bool
+	// newAddress of "new-link" also ends the address of the subscription.
+	newAddress bool
+	// notes are for the operator to read before the change.
+	notes []operations.AccessNote
 }
 
 type changedPerson struct {
@@ -53,6 +57,7 @@ type changedPerson struct {
 	user     model.User // the new user of "add"
 	groups   []string   // that "add" puts the person in
 	expiry   *time.Time // an own end date, instead of the one of the change
+	uuid     string     // the ID that "new-link" gives
 	row      roster.Row // where the person is in a list
 }
 
@@ -91,6 +96,8 @@ func (c userChange) apply(person changedPerson, u model.User, now time.Time) mod
 		if !u.QuotaEnabled {
 			u.QuotaBlocked, u.QuotaBlockedAt = false, nil
 		}
+	case "new-link":
+		u.UUID = person.uuid
 	}
 	return u
 }
@@ -110,6 +117,8 @@ func (c userChange) repairs(field string) bool {
 		return field == "enabled"
 	case "expiry-set", "expiry-clear":
 		return field == "expiry_date" || field == "renewal" || field == "enabled" && (c.expiry == nil || c.expiry.After(time.Now()))
+	case "new-link":
+		return field == "uuid"
 	}
 	return false
 }
@@ -316,6 +325,11 @@ func (a *App) planUserChange(change userChange) (changePlan, error) {
 	if len(plan.withoutServer) > 0 && !change.allowNoServer {
 		return plan, withoutServerError(plan.withoutServer)
 	}
+	if change.action == "new-link" {
+		if err := a.planNewIDs(change, without, &plan); err != nil {
+			return plan, err
+		}
+	}
 	if change.action == "rm" {
 		if err := a.removeFromDisabledServers(change.names(), &plan.changes); err != nil {
 			return plan, err
@@ -334,6 +348,7 @@ func (a *App) planUserChange(change userChange) (changePlan, error) {
 	if change.many {
 		plan.count(change, servers)
 	}
+	plan.notes = append(plan.notes, change.notes...)
 	plan.noteEffects(servers)
 	if change.day > 0 || change.renew != nil {
 		closes, err := a.store.GroupsCloseToOlder(a.ctx)
@@ -542,6 +557,12 @@ func (a *App) planPerson(change userChange, person changedPerson, targets []mode
 			turnedOn = turnedOn || change.turnsOn(*u, after)
 			plan.switched(srv.ID, *u, after)
 			changes.Update = append(changes.Update, &after)
+			if u.UUID != after.UUID {
+				// The email stays, so the server has to lose the old ID before it gets the new one.
+				pending(srv, *u, true)
+				pending(srv, after, true)
+				continue
+			}
 			pending(srv, after, effectiveUserEnabled(*u) != effectiveUserEnabled(after))
 		}
 	}
@@ -584,7 +605,7 @@ func (a *App) removeFromDisabledServers(usernames []string, changes *local.UserC
 }
 
 func sameUser(a, b model.User) bool {
-	return a.Enabled == b.Enabled && a.QuotaEnabled == b.QuotaEnabled && a.QuotaBlocked == b.QuotaBlocked &&
+	return a.UUID == b.UUID && a.Enabled == b.Enabled && a.QuotaEnabled == b.QuotaEnabled && a.QuotaBlocked == b.QuotaBlocked &&
 		limitOf(a) == limitOf(b) && normalizeTimePtr(a.ExpiryDate) == normalizeTimePtr(b.ExpiryDate) && a.Renewal == b.Renewal && a.QuotaDay == b.QuotaDay
 }
 
@@ -657,7 +678,7 @@ func deployCommands(servers []string) string {
 
 // changedThing names what an operation changes, for a message.
 func changedThing(plan operations.Plan) string {
-	if plannedMutation(plan.Action) && len(plan.Request.Arguments) > 0 {
+	if plan.Action != newLinkAction && plannedMutation(plan.Action) && len(plan.Request.Arguments) > 0 {
 		return "group " + plan.Request.Arguments[0]
 	}
 	if strings.HasPrefix(plan.Action, "user.many.") {
@@ -706,6 +727,11 @@ func (a *App) saveUserChanges(changes local.UserChanges) error {
 		return err
 	}
 	a.log().Info("user change saved in local state", "added", len(changes.Add), "updated", len(changes.Update), "removed", len(changes.Delete))
+	if len(changes.Moves) > 0 {
+		if err := a.moveSubscriptions(); err != nil {
+			a.log().Warn("the subscriptions get the new ID with the next refresh", "code", "SUBSCRIPTION_SYNC_PENDING")
+		}
+	}
 	return nil
 }
 
@@ -768,6 +794,10 @@ func (a *App) previewUserChange(change userChange, plan changePlan) error {
 					u.Username, srv.Name, endPreview(*u), endPreview(after), u.Enabled, after.Enabled)
 			case "quota-set":
 				fmt.Fprintf(a.output(), "dry-run: would set user %s on %s: quota %s -> %s\n", u.Username, srv.Name, quotaPreview(*u), quotaPreview(after))
+			case "new-link":
+				if u.UUID != after.UUID {
+					fmt.Fprintf(a.output(), "dry-run: would give user %s a new ID on %s; the old link stops there\n", u.Username, srv.Name)
+				}
 			}
 		}
 	}
@@ -832,6 +862,9 @@ func (a *App) applyPendingUsers(srv model.Server) error {
 		covered = withProfiles(srv, allProfiles())
 	}
 	redeploy := func(failed []model.User, cause error) error {
+		if a.unattended {
+			return fmt.Errorf("%s did not take the change of %s: %w; `xraykeeper deploy %s` applies it and restarts the connections", srv.Name, userNames(failed), cause, srv.Name)
+		}
 		a.log().Warn("runtime user change failed, running deploy fallback", "server", srv.Name, "username", userNames(failed), "error", cause)
 		a.deployForUser = true
 		defer func() { a.deployForUser = false }()
@@ -1027,9 +1060,13 @@ func (a *App) partialUserChange(plan operations.Plan, job operations.Job, cause 
 	username := waitingUser(plan)
 	saved := savedUserChange(plan.Action)
 	var done, failed, waiting []string
+	subscriptions := ""
 	for _, step := range job.Steps {
 		raw, node := strings.CutPrefix(step.Target.ID, "node-")
 		if !node {
+			if err := cause(job.ID, step.Target.ID); err != nil && plan.Action == newLinkAction {
+				subscriptions = shortCause(errorDetail(err))
+			}
 			continue
 		}
 		if step.State == "queued" {
@@ -1081,10 +1118,16 @@ func (a *App) partialUserChange(plan operations.Plan, job operations.Job, cause 
 	case !saved:
 		lines = append(lines, "Run the same command again when the server answers.")
 	case len(waiting) == 0:
-	case subscriptionUserAction(plan.Action) == "user.add", plannedMutation(plan.Action):
+	case subscriptionUserAction(plan.Action) == "user.add", plannedMutation(plan.Action) && plan.Action != newLinkAction:
 		lines = append(lines, "When the server answers, run "+deployCommands(waiting)+".")
 	default:
 		lines = append(lines, "When the server answers, run the same command again or "+deployCommands(waiting)+".")
+	}
+	if subscriptions != "" {
+		lines = append(lines, "  subscription: "+subscriptions)
+	}
+	if plan.Action == newLinkAction && len(waiting) > 0 {
+		lines = append(lines, "Until then the old link still works on "+strings.Join(waiting, ", ")+".")
 	}
 	if plan.Action == createSubscription {
 		lines = append(lines, fmt.Sprintf("Then issue the subscription with `xraykeeper user subscription issue --username %s`.", username))
@@ -1148,6 +1191,17 @@ func (a *App) verifyUsers(srv model.Server, action, username string) error {
 	for _, p := range a.appliedUsers {
 		if !slices.Contains(names, p.Username) {
 			names = append(names, p.Username)
+		}
+	}
+	for _, p := range a.appliedUsers {
+		// The status has one row for an email, so this is the ID that the server has now.
+		if u, err := a.store.GetUser(a.ctx, srv.ID, p.Username); err == nil && u.UUID == p.UUID {
+			continue
+		}
+		if slices.ContainsFunc(status.Users, func(s model.UserAccessStatus) bool {
+			return s.UUID == p.UUID && s.Email == p.Email && (s.HasRuntimeIdentity || s.EffectiveEnabled)
+		}) {
+			return errors.New("APPLY_UNVERIFIED")
 		}
 	}
 	for _, name := range names {

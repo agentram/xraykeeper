@@ -126,12 +126,32 @@ func (s *Store) migrate(ctx context.Context) error {
 			PRIMARY KEY(server_id, username, uuid, email),
 			FOREIGN KEY(server_id) REFERENCES servers(id) ON DELETE CASCADE
 		);`,
+		`CREATE TABLE IF NOT EXISTS subscription_moves (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			username TEXT NOT NULL,
+			old_uuid TEXT NOT NULL,
+			new_uuid TEXT NOT NULL,
+			new_address INTEGER NOT NULL DEFAULT 0,
+			created_at TEXT NOT NULL
+		);`,
+		`CREATE TABLE IF NOT EXISTS subscription_addresses (
+			subscription_id TEXT PRIMARY KEY,
+			token TEXT NOT NULL,
+			created_at TEXT NOT NULL
+		);`,
 		`CREATE TABLE IF NOT EXISTS deploy_settings (
 			server_id INTEGER PRIMARY KEY,
 			settings TEXT NOT NULL,
 			pending TEXT NOT NULL DEFAULT '',
 			updated_at TEXT NOT NULL,
 			FOREIGN KEY(server_id) REFERENCES servers(id) ON DELETE CASCADE
+		);`,
+		// server_id 0 is the row for all servers, so there is no foreign key. A program before 2.6.0 does
+		// not know the table and leaves it alone.
+		`CREATE TABLE IF NOT EXISTS monitor_channels (
+			server_id INTEGER PRIMARY KEY,
+			settings TEXT NOT NULL,
+			updated_at TEXT NOT NULL
 		);`,
 		`CREATE TABLE IF NOT EXISTS known_changes (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,

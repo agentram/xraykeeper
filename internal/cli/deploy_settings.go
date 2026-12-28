@@ -497,6 +497,9 @@ func settingsFrom(found map[string]string, config []byte) (map[string]string, er
 		DNS *struct {
 			Servers []string `json:"servers"`
 		} `json:"dns"`
+		Routing struct {
+			Rules []map[string]any `json:"rules"`
+		} `json:"routing"`
 		Inbounds []struct {
 			Stream struct {
 				Reality struct {
@@ -509,10 +512,13 @@ func settingsFrom(found map[string]string, config []byte) (map[string]string, er
 	if err := json.Unmarshal(config, &parsed); err != nil || len(parsed.Inbounds) == 0 {
 		return nil, errors.New("its Xray configuration is damaged")
 	}
-	// Only the minimal profile writes a dns section.
+	// Without a profile there is no dns section.
 	if parsed.DNS == nil {
 		values[setSecurityProfile] = xraycfg.SecurityProfileOff
 	} else {
+		if xraycfg.HasStrictRules(parsed.Routing.Rules) {
+			values[setSecurityProfile] = xraycfg.SecurityProfileStrict
+		}
 		values[setThreatDNS] = strings.Join(parsed.DNS.Servers, ",")
 	}
 	for _, inbound := range parsed.Inbounds {

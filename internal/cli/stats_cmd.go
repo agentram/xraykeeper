@@ -106,9 +106,17 @@ func (a *App) statsCmd() *cobra.Command {
 			if err := json.Unmarshal(body, &rows); err != nil {
 				return err
 			}
+			present, err := a.store.ListUsers(a.ctx, srv.ID)
+			if err != nil {
+				return err
+			}
+			names := map[string]string{} // a person who was removed today has no name here any more
+			for _, u := range present {
+				names[model.XrayKey(u.Email)] = u.Username
+			}
 			users := make([]trafficData, len(rows))
 			for i, row := range rows {
-				users[i] = trafficData{Email: row.Email, UplinkBytes: row.UplinkBytes, DownlinkBytes: row.DownlinkBytes}
+				users[i] = trafficData{Username: names[model.XrayKey(row.Email)], Email: row.Email, UplinkBytes: row.UplinkBytes, DownlinkBytes: row.DownlinkBytes}
 			}
 			if a.show(map[string]any{"server": srv.Name, "date": day, "users": users}) {
 				return nil

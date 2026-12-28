@@ -206,7 +206,7 @@ curl --fail --show-error https://<domain>/
 - If another program puts its own certificate in place, XrayKeeper leaves it alone from then on, and `doctor` says so.
 - `--directory <url>` uses another ACME authority, and `--directory-ca <file>` adds its root certificate if it is private.
 
-A certificate that came from Ansible stays as it is, and certbot renews it as before. To let XrayKeeper take over, delete the renewal of certbot and replace the certificate. The old files stay next to the new ones with the ending `.previous`:
+A certificate of certbot, for example from the [playbooks of earlier versions](ansible.md), stays as it is, and certbot renews it as before. To let XrayKeeper take over, delete the renewal of certbot and replace the certificate. The old files stay next to the new ones with the ending `.previous`:
 
 ```bash
 ssh <ssh-user>@<server-ip> sudo certbot delete --cert-name <domain>
@@ -214,32 +214,9 @@ ssh <ssh-user>@<server-ip> sudo certbot delete --cert-name <domain>
 ./xraykeeper deploy <server>
 ```
 
-Then remove `xraykeeper_camouflage_enabled` from the inventory, or the next playbook run brings certbot back.
-
-[Restoring a backup](upgrades.md#rollback-runbook) from before that keeps the new certificate, because it is valid longer. If the certificate from Ansible is the longer one, it comes back; run the takeover again, or let certbot renew it.
+[Restoring a backup](upgrades.md#rollback-runbook) from before that keeps the new certificate, because it is valid longer. If the certificate of certbot is the longer one, it comes back; run the takeover again, or let certbot renew it.
 
 To go back to REALITY, run `server profile switch <server> vless-reality-tcp-vision` and `deploy`. The renewal stops, and the certificate stays on the server until you need it again.
-
-### Certificate with Ansible
-
-The Ansible security role can prepare the certificate, the firewall and the web page instead. Port 80 must be free for certbot. For a proxy, keep the host in the inventory's `proxy_servers` group and put these settings in its private host vars:
-
-```yaml
-# ansible/inventories/production/host_vars/<server-hostname>.yml
-xraykeeper_camouflage_enabled: true
-xraykeeper_camouflage_domain: vpn-a.example.net
-xraykeeper_camouflage_cert_email: ops@example.net
-```
-
-```bash
-cd ansible
-ANSIBLE_CONFIG=ansible.cfg ansible-playbook -i inventories/production/hosts.yml playbooks/security.yml --limit <server-hostname>
-cd ..
-```
-
-Then switch the profile and deploy as above. `server init` preserves the certificate directory's `root:65532` ownership.
-If an earlier init reset it, rerun the security playbook to restore the
-`0750` directory and `0640` private key, then retry `server init` or `deploy`.
 
 ### Links for one profile
 
@@ -313,6 +290,26 @@ After users have migrated, disable a non-primary profile and redeploy:
 The CLI refuses to disable the current primary profile; switch primary first, deploy, verify, then disable the old profile.
 
 Link and QR commands fail early when a requested profile is unknown or disabled. That is intentional: they should not print a secret that cannot work on the selected server. The removed profile names are reported as unsupported.
+
+## Own site next to REALITY
+
+A server with REALITY can show its own site too, with a certificate for its domain. `server delivery --enable` turns this on, because [subscriptions](subscriptions.md#from-your-own-server) need an HTTPS address. The REALITY target is then a part of the same Xray. It reads the name that a visitor asks for:
+
+| Who connects | What they get |
+| --- | --- |
+| A person with a link | The VPN, as before |
+| A visitor who asks for the domain of the server | The page of the server, with its own certificate |
+| Everybody else, also without a name | The target site, as before |
+
+The VPN does not depend on the web page: it goes on when the service `xraykeeper-web` is down.
+
+There were three ways to deliver subscriptions from a server with REALITY:
+
+- **Another port**, such as 8443. Networks that allow only port 443 block it, and it shows the certificate of the domain to everybody who tries the address, so the address and the domain can be linked.
+- **Port 443, behind REALITY.** Only somebody who knows the domain sees that the server has it. Lists of all certificates are public, so choose a domain whose name says nothing. This is what XrayKeeper does.
+- **A file host.** Nothing changes on the server, but setup codes do not work there, because they need a program.
+
+The target must have a port, such as `www.example.net:443`. `server set-domain` refuses a new domain while such a server delivers: turn delivery off first.
 
 ## REALITY Target And SNI
 

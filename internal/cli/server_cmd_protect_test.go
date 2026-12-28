@@ -26,12 +26,33 @@ type protectedHost struct {
 	changed, confirmed  int
 	undone, allowed     int
 	otherChange         bool
-	notLoaded           bool   // somebody edited the settings of sshd
-	fault               string // of the network or of the return, after the change
+	notLoaded           bool            // somebody edited the settings of sshd
+	fault               string          // of the network or of the return, after the change
+	missing             map[string]bool // settings of the system: "journal" and "panic"
+	journalFails        bool
+	dockerOff           bool // somebody turned live-restore off
+}
+
+// system are the facts of the settings: everything is there, unless it is missing.
+func (h *protectedHost) system() string {
+	facts := "CONNTRACK_count=60\nCONNTRACK_max=65536\nCONNTRACK_silent=86400\nSYSCTL_READ=1\nCONNTRACK_BOOT=1\nWRITABLE=conntrack\nWRITABLE=panic\nJOURNAL_READ=1\nJOURNAL_DISK=20000000\nTIME_KEEPER=chrony\n"
+	if h.missing["panic"] {
+		facts += "KERNEL_PANIC=0\n"
+	} else {
+		facts += "KERNEL_PANIC=10\n"
+	}
+	facts += "GREETING=1\nTIME=Timezone=Etc/UTC\n"
+	if !h.missing["journal"] {
+		facts += "JOURNAL=/etc/systemd/journald.conf SystemMaxUse 1G\n"
+	}
+	if h.dockerOff {
+		facts += "DOCKER=1\nDOCKER_SERVICE=1\nDOCKER_ARGS_READ=1\nDOCKER_INFO=false inactive\nDOCKER_JSON=false\n"
+	}
+	return facts
 }
 
 func (h *protectedHost) facts() string {
-	facts := "ROOT=1\nSYSTEMD=1\nDISK_FREE=9000000\nSSHD_READ=1\nSSH_UNIT=ssh.service\nSSH_LOADED_READ=1\nSSH_MATCH_READ=1\nSSHD=listenaddress 0.0.0.0:22\nSSHD=kbdinteractiveauthentication no\nIPTABLES_READ=1\nNFT_READ=1\nUFW=1\nUFW_STATUS_READ=1\nUFW_RULE_READ=1\nAPT=1\nUNATTENDED=1\nPERIODIC=Update-Package-Lists 1\nPERIODIC=Unattended-Upgrade 1\nMemTotal=4000000\nSwapTotal=0\nLISTEN_READ=1\nLISTEN=tcp LISTEN 0 5 0.0.0.0:22 0.0.0.0:*\nLISTEN=tcp LISTEN 0 5 0.0.0.0:443 0.0.0.0:*\nLISTEN=tcp LISTEN 0 5 0.0.0.0:8081 0.0.0.0:* users:((\"python3\",pid=9,fd=3))\n"
+	facts := "ROOT=1\nSYSTEMD=1\nDISK_FREE=9000000\nSSHD_READ=1\nSSH_UNIT=ssh.service\nSSH_LOADED_READ=1\nSSH_MATCH_READ=1\nSSHD=listenaddress 0.0.0.0:22\nSSHD=kbdinteractiveauthentication no\nIPTABLES_READ=1\nNFT_READ=1\nUFW=1\nUFW_STATUS_READ=1\nUFW_RULE_READ=1\nAPT=1\nUNATTENDED=1\nPERIODIC=Update-Package-Lists 1\nPERIODIC=Unattended-Upgrade 1\nMemTotal=4000000\nSwapTotal=0\nLISTEN_READ=1\nLISTEN=tcp LISTEN 0 5 0.0.0.0:22 0.0.0.0:*\nLISTEN=tcp LISTEN 0 5 0.0.0.0:443 0.0.0.0:*\nLISTEN=tcp LISTEN 0 5 0.0.0.0:8081 0.0.0.0:* users:((\"python3\",pid=9,fd=3))\n" + h.system()
 	if h.passwords {
 		facts += "SSHD=passwordauthentication yes\n"
 	} else {
@@ -84,6 +105,13 @@ func (h *protectedHost) answer(cfg ssh.Config, cmd string) (ssh.Result, error, b
 		return ssh.Result{Stdout: protect.Confirmed + "\n"}, nil, true
 	case strings.Contains(cmd, "UFW_STATUS"):
 		return ssh.Result{Stdout: h.facts()}, nil, true
+	case strings.Contains(cmd, "SystemMaxUse=200M"):
+		if h.journalFails {
+			return ssh.Result{}, errors.New("journald did not start"), true
+		}
+		h.missing["journal"] = false
+	case strings.Contains(cmd, `>"$now"`):
+		h.missing["panic"] = false
 	case strings.Contains(cmd, "--on-active="):
 		if h.otherChange {
 			return ssh.Result{Stdout: protect.Busy + "\n"}, errors.New("exit status 1"), true
@@ -165,8 +193,35 @@ func TestServerProtect(t *testing.T) {
 			Steps  []protect.Step
 		}
 	}
-	if err != nil || host.changed != 1 || json.Unmarshal([]byte(out), &document) != nil || document.Data.Server != "main" || len(document.Data.Steps) != 4 || document.Data.Steps[0].State != protect.Ready {
+	if err != nil || host.changed != 1 || json.Unmarshal([]byte(out), &document) != nil || document.Data.Server != "main" || len(document.Data.Steps) != 5 || document.Data.Steps[0].State != protect.Ready {
 		t.Fatalf("second run: %v\n%s", err, out)
+	}
+}
+
+// Each setting of the system stands alone: one that fails or stays does not stop or hide the others.
+func TestServerProtectChangesSettings(t *testing.T) {
+	host := &protectedHost{passwords: true, missing: map[string]bool{"journal": true, "panic": true}, journalFails: true, dockerOff: true}
+	f := newProtectFixture(t, host)
+	out, err := f.run(t, "--dry-run", "server", "protect", "main")
+	if err != nil || !host.missing["panic"] || !strings.Contains(out, "[will change] System settings: 2 of 9 settings change") || !strings.Contains(out, "      [will change] Journal: at most 200 MB") || !strings.Contains(out, "[stays as it is] Restart of Docker") {
+		t.Fatalf("dry run: %v\n%s", err, out)
+	}
+	out, err = f.run(t, "server", "protect", "main", "--yes")
+	if errtext.Code(err) != protectFailed || exitStatus(err) != exitPartial || host.changed != 1 || !strings.Contains(err.Error(), "system (journal): journald did not start") ||
+		!strings.Contains(out, "[failed] System settings") || !strings.Contains(out, "[failed] Journal") || !strings.Contains(out, "[done] Restart after a crash") || !strings.Contains(out, "[done] SSH logins") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	host.journalFails = false
+	out, err = f.run(t, "server", "protect", "main", "--yes")
+	if err != nil || !strings.Contains(out, "[done] Journal") || strings.Contains(out, protectNothing) || strings.Contains(out, protectDone) {
+		t.Fatalf("one setting stays: %v\n%s", err, out)
+	}
+	if out, err = f.run(t, "server", "protect", "main"); err != nil || !strings.Contains(out, protectNothing) {
+		t.Fatalf("another run: %v\n%s", err, out)
+	}
+	host.missing["panic"] = true
+	if out, err = f.run(t, "server", "protect", "main", "--skip", "system"); err != nil || !strings.Contains(out, "[left out] System settings\n") || !host.missing["panic"] {
+		t.Fatalf("left out: %v\n%s", err, out)
 	}
 }
 

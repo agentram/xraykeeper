@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -60,8 +61,8 @@ func (a *App) setupCmd() *cobra.Command {
 		Short: "Set up a server and the first person step by step",
 		Long: `Set up a server and the first person step by step: from an empty server to a QR code.
 
-It asks for the address of the server and the name of the first person, and shows every command that
-it runs. You can stop it and start it again: it goes on where it was. Every question has a flag.`,
+It asks for the address of the server, for a domain if you have one, and for the name of the first person,
+and shows every command that it runs. You can stop it and start it again: it goes on where it was. Every question has a flag.`,
 		Example: "  xraykeeper setup\n  xraykeeper setup --host 203.0.113.10 --trust-fingerprint SHA256:... --username anna",
 		Args:    cobra.NoArgs,
 		// The commands that it runs open the workspace themselves, one after another.
@@ -133,11 +134,15 @@ func (s *setup) ask(value *string, flag, question string) error {
 		line, err := s.answers.ReadString('\n')
 		*value = strings.TrimSpace(line)
 		if err != nil && *value == "" {
-			return fmt.Errorf("stopped; run `%s` again to go on", cmp.Or(s.program, "xraykeeper setup"))
+			return s.stopped()
 		}
 	}
 	*value = strings.TrimSpace(*value)
 	return nil
+}
+
+func (s *setup) stopped() error {
+	return fmt.Errorf("stopped; run `%s` again to go on", cmp.Or(s.program, "xraykeeper setup"))
 }
 
 // command runs one command as if the operator had typed it, and shows it first.
@@ -276,6 +281,9 @@ func (s *setup) run() error {
 
 	s.begin("Protect the server")
 	s.protectServer(srv.Name)
+	if !installed {
+		s.watchServer(srv.Name)
+	}
 
 	s.begin("Connect")
 	if err := s.command(s.output(), "user", "link", "--server", srv.Name, "--username", s.username); err != nil {
@@ -292,7 +300,7 @@ func (s *setup) run() error {
 func (s *setup) protectServer(name string) {
 	later := fmt.Sprintf("  You can do it later: xraykeeper server protect %s", name)
 	if s.protect == "no" || s.protect == "" && s.answers == nil {
-		s.say("  Left out. It covers the SSH logins, the firewall, security updates and swap.\n%s", later)
+		s.say("  Left out. It covers the SSH logins, the firewall, security updates, swap and settings of the system.\n%s", later)
 		return
 	}
 	var plan bytes.Buffer
@@ -322,6 +330,14 @@ func (s *setup) protectServer(name string) {
 	}
 	if err != nil {
 		s.say("  Not everything worked: %s\n  The VPN works without it.\n%s", errtext.Message(err), later)
+	}
+}
+
+// watchServer turns the monitoring on for a new server; the first time it asks for the bot. The VPN works without
+// both.
+func (s *setup) watchServer(name string) {
+	if err := s.command(s.output(), "monitor", "on", name); err != nil {
+		s.say("  Not everything of the monitoring works: %s\n  You can go on with it later: xraykeeper monitor on %s", errtext.Message(err), name)
 	}
 }
 
@@ -401,6 +417,9 @@ func (s *setup) register(servers []model.Server) (*model.Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := s.chooseDomain(); err != nil {
+		return nil, err
+	}
 	domain := s.domain
 	if domain == "" {
 		domain = s.host
@@ -427,6 +446,38 @@ func (s *setup) register(servers []model.Server) (*model.Server, error) {
 	}
 	s.say("  Saved as %s.", s.name)
 	return &all[i], nil
+}
+
+// chooseDomain offers a domain before the first link exists: a link keeps the address that it was made with.
+func (s *setup) chooseDomain() error {
+	if s.domain != "" || net.ParseIP(s.host) == nil {
+		return nil
+	}
+	s.say("  Links will have the address %s in them. When somebody blocks it or the server moves, everybody needs a new\n  link. With a domain the links stay, you only change where it leads. Subscriptions need a domain too.", s.host)
+	if s.answers == nil {
+		s.say("  This goes on without one. To choose one now, stop and add --domain.")
+		return nil
+	}
+	s.say("  If you have a domain, give it an A record with this address first. You can also add one later, but links from\n  before keep the address.")
+	for {
+		fmt.Fprint(s.output(), "Domain (Enter: go on without one): ")
+		line, err := s.answers.ReadString('\n')
+		domain := strings.ToLower(strings.TrimSpace(line))
+		switch {
+		case err != nil && domain == "":
+			return s.stopped()
+		case domain == "":
+			return nil
+		case !domainName.MatchString(domain):
+			s.say("  %q is not a domain name; write it like vpn.example.com.", domain)
+		case !s.pointsTo(domain, s.host):
+			// The check of the first link would fail, and so would the link.
+			s.say("  %s does not lead to %s yet. A new record can take some minutes: type the domain again then.", domain, s.host)
+		default:
+			s.domain = domain
+			return nil
+		}
+	}
 }
 
 // confirmHost shows one host key and waits until the operator has compared it. Only a key that was

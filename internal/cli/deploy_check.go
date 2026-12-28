@@ -47,7 +47,11 @@ func (a *App) initOrDeployServer(srv model.Server, bootstrap bool) error {
 
 func (a *App) checkedDeploy(srv model.Server, bootstrap bool) error {
 	if a.dryRun || a.restoreArchive == "" {
-		return a.deployUnchecked(srv, bootstrap)
+		if err := a.deployUnchecked(srv, bootstrap); err != nil {
+			return err
+		}
+		a.renewMonitor(srv)
+		return nil
 	}
 	a.say(srv.Name, "checking before the deploy")
 	before, err := a.deployHealth(srv)
@@ -74,6 +78,7 @@ func (a *App) checkedDeploy(srv model.Server, bootstrap bool) error {
 		if before.works {
 			a.removeOldImages(srv)
 		}
+		a.renewMonitor(srv)
 		a.watchMonitoring(srv)
 		return nil
 	}

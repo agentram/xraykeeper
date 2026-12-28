@@ -27,6 +27,7 @@ import (
 const (
 	createSubscription  = "user.subscription.create"
 	disableSubscription = "user.subscription.disable"
+	issueSubscription   = "user.subscription.issue"
 )
 
 func subscriptionUserAction(action string) string {
@@ -57,11 +58,13 @@ func (a *App) refreshManagedAfterOperation() {
 func (d *deskControl) watchManagedSubscriptions(ctx context.Context) {
 	ticker := time.NewTicker(5 * time.Minute)
 	defer ticker.Stop()
+	later := map[int64]time.Time{}
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			d.finishRemovals(ctx, later)
 			if _, err := os.Stat(filepath.Join(d.dataDir, "delivery", "bundles")); err != nil {
 				continue
 			}
@@ -174,8 +177,9 @@ func (a *App) managedEntries(bundle subscription.Bundle, nodes []subscriptionNod
 		if !node.known {
 			// A transient management failure must not remove any last published route
 			// for an otherwise eligible user. Never add a route without runtime evidence.
+			// A link with an ID that the person does not have any more goes at once.
 			for _, entry := range bundle.Entries {
-				if entry.NodeID == srv.ID {
+				if entry.NodeID == srv.ID && entry.Uses(user.UUID) {
 					entries = append(entries, entry)
 				}
 			}
@@ -384,6 +388,9 @@ func (a *App) syncManagedSubscriptionsAndPush(force bool) error {
 		return err
 	}
 	defer store.Close()
+	if err := a.moveSubscriptions(); err != nil {
+		return err
+	}
 	bundles, err := store.Managed()
 	if err != nil {
 		return err
@@ -486,6 +493,7 @@ func (a *App) newServerSubscriptionCmd() *cobra.Command {
 func (a *App) newManagedSubscriptionCmd(create bool) *cobra.Command {
 	var username, origin, format, expiry, uuid, groups string
 	var share subscriptionShareOptions
+	var address addressOptions
 	var quota int64
 	var plain bool
 	name, title := "issue", "Issue subscription access to an existing VPN user"
@@ -504,11 +512,20 @@ func (a *App) newManagedSubscriptionCmd(create bool) *cobra.Command {
 			if cmd.Flags().Changed("plain-xhttp") {
 				offerPlain = &plain
 			}
-			if err := a.issueManagedSubscription(strings.TrimSpace(username), uuid, origin, format, create, offerPlain); err != nil {
+			if err := a.issueManagedSubscription(strings.TrimSpace(username), uuid, origin, format, create, offerPlain, address); err != nil {
 				return err
 			}
 			return a.printSubscriptionAccess(format, share)
 		},
+	}
+	if !create {
+		cmd.PreRunE = func(cmd *cobra.Command, _ []string) error {
+			if a.internal || a.dryRun {
+				return nil
+			}
+			return a.askAddress(cmd, username, format, address)
+		}
+		address.register(cmd)
 	}
 	cmd.Flags().StringVar(&username, "username", "", "Username")
 	cmd.Flags().StringVar(&origin, "base-url", "", "HTTPS address of the subscription service (default: the delivery server)")
@@ -662,8 +679,9 @@ func (a *App) deliverNewLink(origin, link string, published subscription.Bundle,
 }
 
 // issueManagedSubscription gives access to one subscription of a user. offerPlain changes whether
-// its HTTPS link lists vless-xhttp-plain; nil keeps the setting.
-func (a *App) issueManagedSubscription(username, uuid, origin, format string, create bool, offerPlain *bool) error {
+// its HTTPS link lists vless-xhttp-plain; nil keeps the setting. A subscription keeps its address, unless
+// it has none or the operator wants a new one.
+func (a *App) issueManagedSubscription(username, uuid, origin, format string, create bool, offerPlain *bool, address addressOptions) error {
 	labels, err := a.readSubscriptionLabels()
 	if err != nil {
 		return err
@@ -692,6 +710,9 @@ func (a *App) issueManagedSubscription(username, uuid, origin, format string, cr
 		return err
 	}
 	defer store.Close()
+	if err := a.moveSubscriptions(); err != nil {
+		return err
+	}
 	bundles, err := store.Managed()
 	if err != nil {
 		return err
@@ -701,6 +722,15 @@ func (a *App) issueManagedSubscription(username, uuid, origin, format string, cr
 		if existing.Owner == username && !existing.Disabled && existing.ManagedKey == bundle.ManagedKey {
 			bundle = existing
 			break
+		}
+	}
+	if address.fresh && address.unconfirmed {
+		return notConfirmed()
+	}
+	rotate, present := bundle.ID != "" && (address.fresh || !bundle.HasAddress()), ""
+	if bundle.ID != "" && !rotate && format == "link" {
+		if present, err = a.presentToken(bundle, address.present); err != nil {
+			return err
 		}
 	}
 	nodes, err := a.loadSubscriptionNodes()
@@ -719,9 +749,24 @@ func (a *App) issueManagedSubscription(username, uuid, origin, format string, cr
 	if err != nil {
 		return err
 	}
-	id, token, err := store.PublishManaged(bundle.ID, username, bundle.ManagedKey, entries, status, format == "link", false)
+	earlier := ""
+	if rotate {
+		if earlier, err = a.store.SubscriptionToken(a.ctx, bundle.ID); err != nil {
+			return err
+		}
+	}
+	id, token, err := store.PublishManaged(bundle.ID, username, bundle.ManagedKey, entries, status, rotate, false)
 	if err != nil {
 		return err
+	}
+	// Saved before anybody gets it: after a crash the address that works can still be shown.
+	saveToken := func(token string) {
+		if err := a.store.SaveSubscriptionToken(a.ctx, id, token); err != nil {
+			a.warn(username, "warning: the address of the subscription was not saved, so it cannot be shown again: %v", err)
+		}
+	}
+	if token != "" {
+		saveToken(token)
 	}
 
 	published, err := publishedSubscription(store, id, offerPlain, info)
@@ -742,6 +787,8 @@ func (a *App) issueManagedSubscription(username, uuid, origin, format string, cr
 				err = errors.Join(err, store.Revoke(id))
 			} else if rollback := store.RestoreManagedRotation(bundle, token); rollback != nil {
 				return errors.Join(err, rollback)
+			} else if earlier != "" {
+				saveToken(earlier)
 			}
 			// Keep delivery hosts in step with the restored local state; a failed copy is retried
 			// by the next `xraykeeper subscription sync`.
@@ -750,6 +797,16 @@ func (a *App) issueManagedSubscription(username, uuid, origin, format string, cr
 		if format == "link" {
 			a.sharedContent = link
 		}
+	} else if present != "" {
+		link, err := subscription.URL(origin, id, present)
+		if err != nil {
+			return err
+		}
+		if err := a.deliverNewLink(origin, link, published, encoded); err != nil {
+			return err
+		}
+		a.sharedContent = link
+		saveToken(present)
 	}
 	if format == "code" {
 		invites, err := subscription.OpenInvites(a.managedInviteDir())

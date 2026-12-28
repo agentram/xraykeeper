@@ -109,9 +109,12 @@ type userData struct {
 	// QuotaBytes and UsedBytes are missing when the server did not answer.
 	QuotaBytes *int64 `json:"quota_bytes,omitempty"`
 	UsedBytes  *int64 `json:"used_bytes,omitempty"`
+	// SourceNetworks counts the networks of the last 24 hours. It is missing when the server does not say it.
+	SourceNetworks *int `json:"source_networks,omitempty"`
+	ManyNetworks   bool `json:"many_networks,omitempty"`
 }
 
-func userList(users []model.User, quotaByEmail map[string]model.QuotaUserStatus, now time.Time) []userData {
+func userList(users []model.User, quotaByEmail map[string]model.QuotaUserStatus, networks map[string]int, now time.Time) []userData {
 	rows := make([]userData, len(users))
 	for i, u := range users {
 		quota, known := quotaByEmail[strings.TrimSpace(u.Email)]
@@ -123,6 +126,9 @@ func userList(users []model.User, quotaByEmail map[string]model.QuotaUserStatus,
 		}
 		if known {
 			rows[i].QuotaBytes, rows[i].UsedBytes = &quota.Window30DQuotaByte, &quota.Window30DUsageByte
+		}
+		if count, known := networks[strings.TrimSpace(u.Email)]; known {
+			rows[i].SourceNetworks, rows[i].ManyNetworks = &count, count > unusualNetworks
 		}
 	}
 	return rows

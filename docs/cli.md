@@ -55,6 +55,7 @@ The SSH calls of one command share one connection per server through OpenSSH con
 | Export a multi-server subscription | `./xraykeeper user subscription export --username <user> --out ./subscription.txt` |
 | Include recent logs in doctor | `./xraykeeper doctor <server> --include-logs --tail 100` |
 | Compose status | `./xraykeeper server status <server>` |
+| Logs of all servers in one list | `./xraykeeper logs --since 1h --errors` ([guide](#logs)) |
 | Service logs | `./xraykeeper server logs <server> --service xray --tail 200` |
 | Choose which servers people can use | `./xraykeeper group create <group> --servers <server> --users <user>` ([guide](#groups)) |
 | Add or change several users at once | `./xraykeeper user add --file people.csv --links <folder>` ([guide](#several-users-at-once)) |
@@ -63,7 +64,7 @@ The SSH calls of one command share one connection per server through OpenSSH con
 | Save such a setting for the next deploys | `./xraykeeper server set-settings <server> <NAME>=<value>` |
 | Backup runtime | `./xraykeeper server backup <server>` |
 | Remove the images of earlier versions | `./xraykeeper server free-space <server>` ([guide](upgrades.md#disk-space)) |
-| Protect the server: SSH logins, firewall, updates, swap | `./xraykeeper server protect <server>` ([guide](first-server.md#protect-the-server)) |
+| Protect the server: SSH logins, firewall, updates, swap, settings of the system | `./xraykeeper server protect <server>` ([guide](first-server.md#protect-the-server)) |
 | Verify and update SSH settings | `./xraykeeper server set-ssh <server> --ssh-user <user> --ssh-identity <path>` |
 | List backups and their reasons | `./xraykeeper server backup list <server>` |
 | Restore runtime | `./xraykeeper server restore <server> --remote-path /opt/xraykeeper-backups/<archive>.tgz` |
@@ -137,7 +138,7 @@ Normal deploy after config/user/runtime changes:
 ./xraykeeper doctor <server>
 ```
 
-`doctor` also tells which protection of the server is missing. These lines are never `FAIL`, so they change neither the exit status nor an update, and the check changes nothing on the server. What it cannot read, for example without administrator rights, is `SKIP` with "not known". [`server protect`](first-server.md#protect-the-server) changes the first four.
+`doctor` also tells which protection of the server is missing. These lines are never `FAIL`, so they change neither the exit status nor an update, and the check changes nothing on the server. What it cannot read, for example without administrator rights, is `SKIP` with "not known". [`server protect`](first-server.md#protect-the-server) changes all of them except a table of connections that is large enough and still fills up.
 
 | Check | `WARN` |
 | --- | --- |
@@ -146,8 +147,27 @@ Normal deploy after config/user/runtime changes:
 | Security updates | they do not install themselves |
 | Swap | none, with less than 1.5 GB of memory |
 | Tracked connections | the table is 70% full or more; when it is full, new connections fail |
+| System settings | one of the [settings of the system](first-server.md#settings-of-the-system) is missing. What `server protect` leaves alone is no warning |
 
-Inspect logs:
+### Logs
+
+```bash
+./xraykeeper logs                                  # all servers and services, the last lines of each
+./xraykeeper logs --since 2h --errors              # only errors of the last two hours
+./xraykeeper logs <server> --service xray --follow # new lines as they come
+```
+
+The lines are sorted by time, and each starts with the server and the service. `--since` takes `30m`, `2h`, `3d` or a
+time in UTC, such as `2026-12-27T18:00`. Without `--tail` you see the last 100 lines of each service, and with `--since`
+or `--errors` the last 5,000. A server that does not answer is named at the end, and the others are shown.
+
+Addresses, IDs and names of people are hidden, domains are not. `--show-private` shows everything.
+
+A deploy and a return to a backup replace the containers, and Docker deletes their logs. So the server keeps the last
+2,000 lines of each service, 1 MB at most, in `/var/lib/xraykeeper-logs` for 7 days. Only `root` can read them, and
+`--since` finds them. When the disk has no room for them, the deploy goes on without this copy and says so.
+
+The log of one server as Docker writes it, with everything in it:
 
 ```bash
 ./xraykeeper server logs <server> --tail 200
@@ -156,7 +176,7 @@ Inspect logs:
 ./xraykeeper server logs <server> --service xraykeeper-agent --tail 100 --follow
 ```
 
-Supported service names include `xray`, `xraykeeper-agent`, `prometheus`, `alertmanager`, `grafana`, `node-exporter`, `cadvisor`, and `xraykeeper-telegram-bot`.
+Service names: `xray`, `haproxy`, `xraykeeper-agent`, `xraykeeper-web`, `xraykeeper-delivery`, `xraykeeper-certificate`, `prometheus`, `alertmanager`, `grafana`, `node-exporter`, `cadvisor` and `xraykeeper-telegram-bot`.
 
 Back up before risky work:
 
@@ -176,7 +196,7 @@ Cleanup defaults are conservative:
 
 - keeps remote backups
 - removes xraykeeper Docker volumes
-- includes monitoring cleanup if present
+- removes the monitoring
 - takes the server out of use; `server init` takes it back
 - does not remove local metadata; `--remove-local` still works but is deprecated in favour of `server remove`
 
@@ -229,10 +249,11 @@ The TLS profile, Hysteria2 and subscriptions from a server need a certificate fo
 
 ```bash
 ./xraykeeper server delivery <server> --enable
+./xraykeeper server certificate <server>
 ./xraykeeper deploy <server>
 ```
 
-The server needs the [TLS profile](transports.md#tls-profile) and a domain. `./xraykeeper doctor <server>` then also checks that delivery answers over HTTPS. See [client subscriptions](subscriptions.md).
+The server needs a domain, and REALITY or the [TLS profile](transports.md#tls-profile). REALITY and all links stay as they are. `./xraykeeper doctor <server>` then also checks that delivery answers over HTTPS. See [client subscriptions](subscriptions.md).
 
 Tell all users whom to ask and what is planned:
 
@@ -299,7 +320,7 @@ Generate the client credential:
 ```
 
 The `vless://` link and QR code are secrets.
-Anyone who has them can use that profile until you disable or remove the user.
+Anyone who has them can use that profile until you disable or remove the user, or [give the user a new link](#a-new-link).
 
 `user export --format xray-checker` writes private JSON client configurations instead of links and QR codes. `user probe` checks HTTPS traffic through the same client parameters from the operator machine. Both require an active user and an enabled profile. See [traffic probes and Xray Checker](probes.md) for commands and monitoring setup.
 
@@ -360,6 +381,24 @@ Top traffic consumers:
 
 When you add a new enabled VPN server, users are materialized from canonical local state during deploy.
 You should not need a separate sync command for normal multi-server operation.
+
+### A new link
+
+When a link got into other hands, or a phone is lost:
+
+```bash
+./xraykeeper --dry-run user new-link alice
+./xraykeeper user new-link alice
+```
+
+The user gets a new ID on every server, and the old link stops. The name, the limit, the end date, the groups, the notes and the traffic stay. A subscription gets the new ID by itself, and the command asks whether its address changes too: `--keep-address` when only a single link got out, `--new-address` when somebody else has the address or the phone. With a new address the old one ends, together with its setup codes and the updates of the phones that were set up with a code. The command prints what to send, with a text for the user in the language of `--lang` (`en`, `ru` or `zh`). In a script add `--yes`.
+
+- A server that does not answer keeps the old ID until it gets the change, and the command names it. Run the same command again to finish; it makes no other ID. `--again` makes one. The next change of users and a deploy finish it too, and so does XrayKeeper Desk while it is open. Until then `doctor` fails for that server.
+- QR codes, files and single links that you made before do not work any more. Subscriptions that you prepared in another folder with `user invite` keep the old ID: make them again.
+- A server that comes back from an older backup or an image of its disk can have the old ID. `server restore` takes it away, and `doctor` finds it.
+- Xray before 26.12.22 can keep a connection that is open at that moment. The command names such servers; update them with `update apply`.
+
+`user list` shows from how many networks each user connected in the last 24 hours and marks more than 10. This is a first guess of a limit: a person who travels has many networks too. Behind a CDN or an HA entry the server does not see the networks of people. After a new link the count has the networks of the old one for up to 24 hours.
 
 ### Several users at once
 
@@ -630,7 +669,28 @@ For step-by-step support, see [troubleshooting](troubleshooting.md).
 
 ## Monitoring commands
 
-Start/stop the optional monitoring stack:
+The service that finds problems by itself ([guide](monitoring.md#problems-found-by-the-server)):
+
+```bash
+./xraykeeper monitor on <server>
+./xraykeeper monitor on --all --set disk=20
+./xraykeeper monitor on <server> --no-repair     # do not restart a service that hangs; --repair: do it again
+./xraykeeper monitor on <server> --heartbeat https://<address>    # signs of life; none turns them off
+./xraykeeper monitor on --all --token-file <file> --chat-id <number>    # without questions
+./xraykeeper monitor on --all --remote --links   # buttons in the chat: restart, links; --no-remote, --no-links: off
+./xraykeeper monitor on <server> --dry-run       # with Prometheus and Grafana there: the plan to take their place
+./xraykeeper monitor on <server> --replace       # do it without a question; --delete-data: delete the history too, asks first
+./xraykeeper monitor status
+./xraykeeper monitor test <server>
+./xraykeeper monitor mute <server> --for 2h      # or 3d; --end ends it
+./xraykeeper monitor token --all                 # another Telegram bot; <server>: only for this one
+./xraykeeper monitor off <server>
+```
+
+[Replace Prometheus and Grafana](monitoring.md#replace-prometheus-and-grafana) describes the plan and the way back.
+
+Start/stop the monitoring stack with Prometheus and Grafana. `up`, `telegram-setup` and the menu of the bot end with
+version 3.0.0:
 
 ```bash
 ./xraykeeper server monitor up <server>

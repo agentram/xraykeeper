@@ -32,7 +32,7 @@ func (a *App) newGroupCmd() *cobra.Command {
 // people first and then bring each server to it. The command itself plans them; see prepareCommand.
 func plannedMutation(action string) bool {
 	switch action {
-	case "group.create", "group.rename", "group.remove", "group.servers", "group.users":
+	case "group.create", "group.rename", "group.remove", "group.servers", "group.users", newLinkAction:
 		return true
 	}
 	return strings.HasPrefix(action, "user.many.")

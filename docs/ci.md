@@ -12,7 +12,7 @@ This document describes the **public** repository automation and its safety boun
 
 ## Workflow map
 
-- `ci.yml`: repository hygiene, template validation, actionlint, Go checks, Compose validation, and Ansible syntax/lint
+- `ci.yml`: repository hygiene, template validation, actionlint, Go checks, and Compose validation
 - `security.yml`: gitleaks working-tree scan plus Trivy filesystem scanning and optional SARIF upload
 - `updates.yml`: weekly comparison of the pinned versions with upstream; keeps one Issue, see [For maintainers](upgrades.md#for-maintainers)
 - `release.yml`: validate `VERSION`/`CHANGELOG.md`, build artifacts, and publish a new release when both files move together on `main`
@@ -54,12 +54,11 @@ Public workflows do not require infrastructure secrets.
 Recommended repository settings:
 
 - enable Dependabot alerts and security updates
-- keep Dependabot version updates grouped and monthly for routine Go, GitHub Actions and Ansible tool updates
+- keep Dependabot version updates grouped and monthly for routine Go and GitHub Actions updates
 - enable private vulnerability reporting
 - enable code scanning only if you want SARIF uploads from `security.yml`
 - protect `main` with required pull requests and required checks:
   - `Go Quality`
-  - `Ansible Quality`
   - `Gitleaks Tree Scan`
   - `Trivy FS Scan`
 - keep default GitHub Actions permissions read-only
@@ -78,14 +77,6 @@ go tool cover -func=coverage.out
 go vet ./...
 gofmt -l $(git ls-files '*.go')
 go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -color
-```
-
-Ansible checks:
-
-```bash
-ANSIBLE_CONFIG=ansible/ansible.cfg ansible-lint -c .ansible-lint ansible
-ANSIBLE_CONFIG=ansible/ansible.cfg ansible-playbook -i ansible/inventories/example/hosts.yml ansible/playbooks/bootstrap.yml --syntax-check
-ANSIBLE_CONFIG=ansible/ansible.cfg ansible-playbook -i ansible/inventories/example/hosts.yml ansible/playbooks/security.yml --syntax-check
 ```
 
 Security checks:

@@ -11,6 +11,32 @@ import (
 	"xraykeeper/internal/model"
 )
 
+// unusualNetworks is the number of networks in 24 hours above which `user list` marks a person. It is a
+// guess: a phone changes the network a few times a day, and nobody has measured real people yet.
+const unusualNetworks = 10
+
+// sourceNetworks returns the number of networks for each email that the server reports it for.
+func sourceNetworks(users []model.UserAccessStatus) map[string]int {
+	out := map[string]int{}
+	for _, u := range users {
+		if u.SourceNetworks != nil {
+			out[strings.TrimSpace(u.Email)] = *u.SourceNetworks
+		}
+	}
+	return out
+}
+
+func networksText(networks map[string]int, email string) string {
+	count, known := networks[strings.TrimSpace(email)]
+	switch {
+	case !known:
+		return "unknown"
+	case count > unusualNetworks:
+		return fmt.Sprintf("%d (many)", count)
+	}
+	return fmt.Sprint(count)
+}
+
 type userAuditRow struct {
 	Username   string
 	Email      string
@@ -20,9 +46,10 @@ type userAuditRow struct {
 	QuotaPct   float64
 	QuotaPctUI string
 	UUIDShort  string
+	Networks   string
 }
 
-func buildUserAuditRows(users []model.User, quotaByEmail map[string]model.QuotaUserStatus, now time.Time) []userAuditRow {
+func buildUserAuditRows(users []model.User, quotaByEmail map[string]model.QuotaUserStatus, networks map[string]int, now time.Time) []userAuditRow {
 	rows := make([]userAuditRow, 0, len(users))
 	for _, u := range users {
 		quota := quotaByEmail[strings.TrimSpace(u.Email)]
@@ -54,6 +81,7 @@ func buildUserAuditRows(users []model.User, quotaByEmail map[string]model.QuotaU
 			QuotaPct:   pct,
 			QuotaPctUI: fmt.Sprintf("%.1f%%", pct),
 			UUIDShort:  shortUUID(u.UUID),
+			Networks:   networksText(networks, u.Email),
 		})
 	}
 
@@ -77,12 +105,12 @@ func buildUserAuditRows(users []model.User, quotaByEmail map[string]model.QuotaU
 func renderUserAuditTable(rows []userAuditRow) string {
 	tw := table.NewWriter()
 	tw.SetStyle(table.StyleRounded)
-	tw.AppendHeader(table.Row{"#", "User", "Email", "State", "Expiry", "Usage/Quota (30d)", "Quota %", "UUID"})
+	tw.AppendHeader(table.Row{"#", "User", "Email", "State", "Expiry", "Usage/Quota (30d)", "Quota %", "Networks (24h)", "UUID"})
 	for i, row := range rows {
-		tw.AppendRow(table.Row{i + 1, row.Username, row.Email, row.State, row.Expiry, row.UsageQuota, row.QuotaPctUI, row.UUIDShort})
+		tw.AppendRow(table.Row{i + 1, row.Username, row.Email, row.State, row.Expiry, row.UsageQuota, row.QuotaPctUI, row.Networks, row.UUIDShort})
 	}
 	if len(rows) == 0 {
-		tw.AppendRow(table.Row{"-", "-", "-", "-", "-", "-", "-", "-"})
+		tw.AppendRow(table.Row{"-", "-", "-", "-", "-", "-", "-", "-", "-"})
 	}
 	return tw.Render()
 }

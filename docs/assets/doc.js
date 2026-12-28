@@ -10,7 +10,7 @@
   const backup = [
     ["Set up", [["first-server.md", "Your first server"], ["cli.md", "Command guide"], ["transports.md", "Transport profiles"]]],
     ["Share access", [["clients.md", "Client guide"], ["clients-ru.md", "Инструкция по подключению"], ["subscriptions.md", "Subscriptions"]]],
-    ["Run", [["troubleshooting.md", "Troubleshooting"], ["upgrades.md", "Upgrades, backup and recovery"], ["monitoring.md", "Monitoring"], ["ha.md", "High availability"], ["probes.md", "Traffic probes"], ["observation.md", "Automatic observation"], ["security.md", "Security model"]]],
+    ["Run", [["troubleshooting.md", "Troubleshooting"], ["upgrades.md", "Upgrades, backup and recovery"], ["monitoring.md", "Monitoring"], ["grafana.md", "Grafana at home"], ["ha.md", "High availability"], ["probes.md", "Traffic probes"], ["observation.md", "Automatic observation"], ["security.md", "Security model"]]],
     ["For developers", [["github-workflow.md", "GitHub workflow"], ["testing.md", "Testing"], ["ci.md", "CI and releases"]]],
   ];
   const russian = new Set(["clients-ru.md"]);

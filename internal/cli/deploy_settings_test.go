@@ -18,6 +18,7 @@ import (
 	"xraykeeper/internal/ssh"
 	"xraykeeper/internal/store/local"
 	"xraykeeper/internal/util"
+	"xraykeeper/internal/xraycfg"
 )
 
 // plainSettingsAnswer is the shortest complete answer of a server with default settings.
@@ -731,5 +732,23 @@ func TestARefusedAgentTokenHasAWayOut(t *testing.T) {
 	_, err := f.app.buildDeployInput(f.server(t, f.main.ID), nil, "", "")
 	if err == nil || !strings.Contains(err.Error(), "XRAYKEEPER_AGENT_TOKEN") || !strings.Contains(err.Error(), "secrets/agent-token") || strings.Contains(err.Error(), "synthetic") {
 		t.Error(err)
+	}
+}
+
+// Another computer reads the profile from the configuration of the server.
+func TestSettingsFromKnowsTheSecurityProfile(t *testing.T) {
+	for _, profile := range []string{xraycfg.SecurityProfileOff, xraycfg.SecurityProfileMinimal, xraycfg.SecurityProfileStrict} {
+		config, err := xraycfg.RenderServerJSON(xraycfg.Spec{Role: model.ServerRoleVPN, RealityPrivateKey: "priv", RealityServerName: "www.example.com", RealityTarget: "www.example.com:443",
+			ShortIDs: []string{"abcd1234"}, SecurityProfile: profile, Users: []model.User{{UUID: "11111111-1111-1111-1111-111111111111", Email: "u@example.com", Enabled: true}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		values, err := settingsFrom(map[string]string{}, config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := values[setSecurityProfile]; got != profile && (got != "" || profile != xraycfg.SecurityProfileMinimal) {
+			t.Errorf("%s was read as %q", profile, got)
+		}
 	}
 }

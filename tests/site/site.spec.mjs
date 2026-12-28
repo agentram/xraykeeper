@@ -914,13 +914,13 @@ test.describe("guides", () => {
   test("the menu and the first page come from the index of the guides", async ({ page }) => {
     await page.route("**/README.md", (route) => route.fulfill({ contentType: "text/markdown", body: [
       "# XrayKeeper documentation", "", "Start with the [quick start](../README.md#quick-start).", "", "## For operators", "", "**Run**", "",
-      "- [Brand new guide](brand-new.md): text", "- [Host setup](../README.ansible.md): text", "- [Client guide](clients.md) ([Russian](clients-ru.md)): text", "",
+      "- [Brand new guide](brand-new.md): text", "- [Host setup](../DEVELOPMENT.md): text", "- [Client guide](clients.md) ([Russian](clients-ru.md)): text", "",
       "## Related projects", "", "- [XrayKeeper Desk](https://github.com/agentram/xraykeeper-desk): desktop app",
     ].join("\n") }));
     await open(page, "doc.html");
     const menu = page.locator("#doc-nav");
     await expect(menu.getByRole("link", { name: "Brand new guide" })).toHaveAttribute("href", "doc.html?doc=brand-new.md");
-    await expect(menu.getByRole("link", { name: "Host setup" })).toHaveAttribute("href", "https://github.com/agentram/xraykeeper/blob/main/README.ansible.md");
+    await expect(menu.getByRole("link", { name: "Host setup" })).toHaveAttribute("href", "https://github.com/agentram/xraykeeper/blob/main/DEVELOPMENT.md");
     await expect(menu.getByRole("link", { name: "Инструкция по подключению" })).toBeVisible();
     await expect(page.locator("#doc-content").getByRole("link", { name: "quick start" })).toHaveAttribute("href", "./#quick-start");
     if (/desk: false/.test(read("assets/site-config.js"))) await expect(page.locator('a[href*="xraykeeper-desk"]')).toHaveCount(0);

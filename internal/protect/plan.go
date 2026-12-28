@@ -3,6 +3,7 @@ package protect
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -14,10 +15,11 @@ const (
 	PartFirewall = "firewall"
 	PartUpdates  = "updates"
 	PartSwap     = "swap"
+	PartSystem   = "system"
 )
 
 // Parts lists all of them.
-var Parts = []string{PartSSH, PartFirewall, PartUpdates, PartSwap}
+var Parts = []string{PartSSH, PartFirewall, PartUpdates, PartSwap, PartSystem}
 
 // Port is a port that the firewall opens.
 type Port struct {
@@ -66,6 +68,8 @@ type Step struct {
 	Text  string `json:"text"`
 	// Next is what the operator can do about a part that stays as it is or failed.
 	Next string `json:"next,omitempty"`
+	// Settings are the single settings of the part "system".
+	Settings []Setting `json:"settings,omitempty"`
 }
 
 // Closing is a port in use that nobody reaches any more once the firewall is on.
@@ -80,9 +84,10 @@ type Plan struct {
 	Closes []Closing `json:"closes,omitempty"`
 	Notes  []string  `json:"notes,omitempty"`
 
-	rules  []Port // to add to UFW
-	turnOn bool   // UFW is off, or lets in everything
-	facts  Facts
+	rules   []Port // to add to UFW
+	turnOn  bool   // UFW is off, or lets in everything
+	facts   Facts
+	options Options
 }
 
 // Step returns the step of a part.
@@ -114,7 +119,7 @@ const noRoot = "reading and changing it needs administrator rights"
 
 // NewPlan compares the facts with a protected server. A part with a fact that is not known stays as it is.
 func NewPlan(facts Facts, options Options) Plan {
-	plan := Plan{facts: facts}
+	plan := Plan{facts: facts, options: options}
 	for _, part := range Parts {
 		step := Step{State: Kept}
 		switch {
@@ -130,6 +135,10 @@ func NewPlan(facts Facts, options Options) Plan {
 			step = plan.updates()
 		case part == PartSwap:
 			step = plan.swap()
+		case part == PartSystem:
+			// SSH was judged before: a login with a password that stays on needs somebody who stops guessing.
+			stays := facts.SSH.PasswordLogin && plan.Step(PartSSH).State != Planned
+			step = plan.system(stays || len(facts.SSH.PasswordMatches) > 0)
 		}
 		step.Part = part
 		plan.Steps = append(plan.Steps, step)
@@ -142,6 +151,9 @@ func NewPlan(facts Facts, options Options) Plan {
 	}
 	return plan
 }
+
+// Again makes the same plan for newer facts.
+func (p Plan) Again(facts Facts) Plan { return NewPlan(facts, p.options) }
 
 func ready(text string) Step      { return Step{State: Ready, Text: text} }
 func planned(text string) Step    { return Step{State: Planned, Text: text} }
@@ -420,8 +432,8 @@ func portList(ports []Port) string {
 func ParseParts(text string) ([]string, error) {
 	var parts []string
 	for _, part := range splitList(text) {
-		if !slices.Contains(Parts, part) {
-			return nil, fmt.Errorf("%q is not a part; the parts are %s", part, strings.Join(Parts, ", "))
+		if _, setting := settingTitles[part]; !setting && !slices.Contains(Parts, part) {
+			return nil, fmt.Errorf("%q is not a part; the parts are %s, and the settings of the system %s", part, strings.Join(Parts, ", "), strings.Join(slices.Sorted(maps.Keys(settingTitles)), ", "))
 		}
 		parts = append(parts, part)
 	}

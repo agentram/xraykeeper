@@ -299,9 +299,7 @@ func (p Plan) PackagesScript() string {
 	if len(packages) == 0 {
 		return ""
 	}
-	return `set -e
-apt_get() { env DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get -o DPkg::Lock::Timeout=300 "$@" </dev/null; }
-apt_get update
+	return "set -e\n" + aptGet + `apt_get update
 apt_get install -y --no-remove ` + strings.Join(packages, " ")
 }
 
