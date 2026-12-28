@@ -1,6 +1,8 @@
 package model
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"slices"
@@ -223,4 +225,16 @@ type DeployedProfiles struct {
 	Primary string
 	Enabled []string
 	OwnSite bool // behind REALITY, see Server.OwnSiteBehindReality
+	// Obfuscation is the Server.ObfuscationMark of that deploy.
+	Obfuscation string
+}
+
+// ObfuscationMark tells one obfuscation password of Hysteria2 from another without showing it. It is empty
+// when the server does not use one. The passwords are random, so nobody can guess one from its mark.
+func (s Server) ObfuscationMark() string {
+	if s.Hysteria2Obfs == "" || !s.IsTransportProfileEnabled(TransportProfileHysteria2) {
+		return ""
+	}
+	sum := sha256.Sum256([]byte("hysteria2 obfuscation\x00" + s.Hysteria2Obfs))
+	return hex.EncodeToString(sum[:6])
 }

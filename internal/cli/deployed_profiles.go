@@ -7,8 +7,8 @@ import (
 	"xraykeeper/internal/model"
 )
 
-// deployedServer returns the server with the profiles and the own site that it runs. After `profile enable`,
-// `disable` or `switch`, or `server delivery`, they differ from the saved ones until the next deploy. When the record of the
+// deployedServer returns the server with the profiles, the obfuscation and the own site that it runs. After
+// `profile enable`, `disable`, `switch` or `obfuscation`, or `server delivery`, they differ from the saved ones until the next deploy. When the record of the
 // last deploy does not name them, the server itself is asked.
 func (a *App) deployedServer(srv model.Server) (model.Server, error) {
 	if srv.LastDeployAt == nil || a.offlineSSH {
@@ -18,7 +18,12 @@ func (a *App) deployedServer(srv model.Server) (model.Server, error) {
 	if err != nil || state.Deploy == model.DeployCurrent {
 		return srv, err
 	}
-	if state.Deployed.Known {
+	// The record does not hold the password of the obfuscation. When it was changed since, only the server
+	// has the one that people use.
+	if obfs := state.Deployed.Obfuscation; state.Deployed.Known && (obfs == "" || obfs == srv.ObfuscationMark()) {
+		if obfs == "" {
+			srv.Hysteria2Obfs = ""
+		}
 		srv.PrimaryProfile, srv.EnabledProfiles = state.Deployed.Primary, strings.Join(state.Deployed.Enabled, ",")
 		srv.Delivers = state.Deployed.OwnSite
 		return srv, nil

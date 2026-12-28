@@ -112,7 +112,11 @@ func TestSubscriptionsGetNewProfiles(t *testing.T) {
 		if err := app.store.SaveAppliedSubscriptionNode(app.ctx, *current); err != nil {
 			t.Fatal(err)
 		}
-		old, err := app.oldDeliveryServer()
+		old, err := app.oldDeliveryServer(model.NewProfilesRelease)
+		if err != nil {
+			t.Fatal(err)
+		}
+		noObfs, err := app.oldDeliveryServer(model.ObfuscationRelease)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -121,7 +125,7 @@ func TestSubscriptionsGetNewProfiles(t *testing.T) {
 			t.Fatal(err)
 		}
 		key := subscriptionIdentity(alice.UUID)
-		node := subscriptionNode{server: applied[0], known: true, users: map[string]bool{"alice\x00" + key: true}, noHysteria2: old != ""}
+		node := subscriptionNode{server: applied[0], known: true, users: map[string]bool{"alice\x00" + key: true}, noHysteria2: old != "", noObfs: noObfs != ""}
 		entries, err := app.managedEntries(subscription.Bundle{Owner: "alice", ManagedKey: key}, []subscriptionNode{node}, nil)
 		if err != nil {
 			t.Fatal(err)
@@ -152,6 +156,15 @@ func TestSubscriptionsGetNewProfiles(t *testing.T) {
 		}
 		if got := links(); len(got) != want {
 			t.Errorf("delivery with %q: %d links, want %d", core, len(got), want)
+		}
+	}
+	profileCommand(t, app, "obfuscation", "main", "on")
+	for core, want := range map[string]int{model.NewProfilesRelease: 2, model.ObfuscationRelease: 3} {
+		if err := app.store.AddDeployRevision(app.ctx, &model.DeployRevision{ServerID: srv.ID, Revision: "o-" + core, Status: "ok", Description: "core=" + core + " commit=unknown"}); err != nil {
+			t.Fatal(err)
+		}
+		if got := links(); len(got) != want || want == 3 && !strings.Contains(got[2], "&obfs=salamander&obfs-password=") {
+			t.Errorf("delivery with %q and obfuscation: %d links, want %d", core, len(got), want)
 		}
 	}
 }

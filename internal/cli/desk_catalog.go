@@ -34,7 +34,7 @@ var deskTitles = map[string]string{
 	"user.subscription.export": "Export profile list", "user.subscription.publish": "Publish profile list", "subscription.invite": "Create setup code", "subscription.revoke": "Revoke profile updates", "subscription.serve": "Start profile delivery",
 	"server.ha-apply": "Apply HA configuration", "server.inspect": "Check server address", "server.test": "Check SSH access", "server.add": "Add server", "server.init": "Install XrayKeeper", "server.list": "Servers", "server.status": "Check services", "server.backup": "Create backup", "server.backup.list": "Backups", "server.free-space": "Remove old images", "server.protect": "Protect server", "server.restore": "Restore backup", "server.cleanup": "Remove XrayKeeper from server", "server.logs": "View logs",
 	"server.set-ssh": "Update SSH access", "server.set-host": "Change server address", "server.remove": "Remove server from XrayKeeper", "server.disable": "Take server out of use", "server.enable": "Take server into use", "server.set-xray-version": "Change Xray version", "server.settings": "Deploy settings", "server.set-settings": "Change deploy settings", "server.take-over": "Go on from this computer", "server.set-reality-target": "Change connection destination", "server.set-reality-min-client-version": "Set client compatibility", "server.reality.check": "Check connection destination", "server.reality.suggest": "Suggest connection destination", "server.set-country": "Set server country", "server.set-domain": "Set server domain", "server.certificate": "Get TLS certificate",
-	"server.profile.list": "Connection methods", "server.profile.enable": "Enable connection method", "server.profile.disable": "Disable connection method", "server.profile.switch": "Choose default connection method",
+	"server.profile.list": "Connection methods", "server.profile.enable": "Enable connection method", "server.profile.disable": "Disable connection method", "server.profile.switch": "Choose default connection method", "server.profile.obfuscation": "Change obfuscation of Hysteria2",
 	"server.backend.attach": "Add backend", "server.backend.detach": "Remove backend", "server.backend.list": "Backend pool",
 	"server.monitor.up": "Enable server monitoring", "server.monitor.down": "Stop server monitoring", "server.monitor.status": "Monitoring status", "server.monitor.telegram-setup": "Set up Telegram alerts",
 	"deploy": "Apply server configuration", "restart": "Restart services", "update": "Check for updates", "update.apply": "Update servers", "doctor": "Find connection problems", "config.render": "Preview server configuration", "config.validate": "Validate configuration", "stats": "Traffic totals", "stats.user": "Daily traffic", "stats.sync": "Refresh traffic",
@@ -128,6 +128,9 @@ func commandCatalog(root *cobra.Command) []operations.Action {
 }
 
 func fieldOptions(name string) []string {
+	if name == "on|off" {
+		return []string{"on", "off"}
+	}
 	if name != "profile" {
 		return nil
 	}

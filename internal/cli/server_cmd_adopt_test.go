@@ -490,7 +490,7 @@ func (f *adoptFixture) noSecrets(out string) {
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	secrets := []string{servers[0].RealityPrivateKey, servers[0].RealityPublicKey, servers[0].RealityShortIDs, servers[0].VLESSServerDecryption, servers[0].VLESSClientEncryption, parseServerEnv([]byte(f.server.files[".env"]))["XRAYKEEPER_AGENT_TOKEN"]}
+	secrets := []string{servers[0].RealityPrivateKey, servers[0].RealityPublicKey, servers[0].RealityShortIDs, servers[0].VLESSServerDecryption, servers[0].VLESSClientEncryption, servers[0].Hysteria2Obfs, parseServerEnv([]byte(f.server.files[".env"]))["XRAYKEEPER_AGENT_TOKEN"]}
 	for _, u := range adoptUsers() {
 		secrets = append(secrets, u.UUID)
 	}
@@ -532,6 +532,9 @@ func TestAdoptThenDeployKeepsAccessOfEveryUser(t *testing.T) {
 					t.Fatal(err)
 				}
 				srv.EnabledProfiles = profiles
+				if srv.IsTransportProfileEnabled(model.TransportProfileHysteria2) {
+					srv.Hysteria2Obfs = rand.Text()
+				}
 				if srv.IsTransportProfileEnabled(model.TransportProfileVLESSEncXHTTP) {
 					seed := make([]byte, 64)
 					if _, err := rand.Read(seed); err != nil {
@@ -606,7 +609,7 @@ func (f *adoptFixture) sameKeys() {
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	if is.RealityPrivateKey != was.RealityPrivateKey || is.RealityPublicKey != was.RealityPublicKey || is.RealityShortIDs != was.RealityShortIDs || is.VLESSServerDecryption != was.VLESSServerDecryption || is.VLESSClientEncryption != was.VLESSClientEncryption {
+	if is.RealityPrivateKey != was.RealityPrivateKey || is.RealityPublicKey != was.RealityPublicKey || is.RealityShortIDs != was.RealityShortIDs || is.VLESSServerDecryption != was.VLESSServerDecryption || is.VLESSClientEncryption != was.VLESSClientEncryption || is.Hysteria2Obfs != was.Hysteria2Obfs {
 		f.t.Error("the keys of the server changed")
 	}
 	if raw, err := os.ReadFile(filepath.Join(f.dir, "xraykeeper.db")); err != nil || bytes.Contains(raw, []byte(was.RealityPrivateKey)) != (os.Getenv(testEncrypted) == "") {

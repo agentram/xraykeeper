@@ -87,7 +87,7 @@ func (d *deskControl) RedactSnapshot(raw json.RawMessage) (json.RawMessage, bool
 func redactSnapshotSecrets(snap *controlSnapshot) bool {
 	changed := false
 	seal := func(server *model.Server) {
-		for _, value := range []*string{&server.RealityPrivateKey, &server.VLESSServerDecryption} {
+		for _, value := range []*string{&server.RealityPrivateKey, &server.VLESSServerDecryption, &server.Hysteria2Obfs} {
 			if *value == "" || strings.HasPrefix(*value, snapshotSecretPrefix) {
 				continue
 			}

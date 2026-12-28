@@ -20,6 +20,7 @@ func (a *App) newServerProfileCmd() *cobra.Command {
 		a.newServerProfileEnableCmd(),
 		a.newServerProfileDisableCmd(),
 		a.newServerProfileSwitchCmd(),
+		a.newServerProfileObfuscationCmd(),
 	)
 	return cmd
 }

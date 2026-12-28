@@ -323,6 +323,7 @@ func RenderBundle(in Input) (*Bundle, error) {
 		RealityTarget:           in.Server.RealityTarget,
 		RealityMinClientVersion: in.Server.RealityMinClientVersion,
 		VLESSServerDecryption:   in.Server.VLESSServerDecryption,
+		Hysteria2Obfs:           in.Server.Hysteria2Obfs,
 		ServiceUsers:            append([]xraycfg.ServiceUser(nil), in.ServiceUsers...),
 		ProxyRelay:              in.ProxyRelay,
 		SecurityProfile:         in.SecurityProfile,

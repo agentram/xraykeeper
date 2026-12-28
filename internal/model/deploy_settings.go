@@ -57,6 +57,8 @@ type deploySettings struct {
 	Backends                []DeployBackend `json:"backends"`
 	EntryServers            []int64         `json:"entry_servers"`
 	Delivery                bool            `json:"delivery"`
+	// Empty for a server without obfuscation, so its fingerprint stays the one of an earlier release.
+	Hysteria2Obfs string `json:"hysteria2_obfs,omitempty"`
 }
 
 // DeploySettingsHash fingerprints the settings that a deploy applies, so a
@@ -78,6 +80,7 @@ func (s Server) DeploySettingsHash(relations DeployRelations) string {
 		Backends:                append([]DeployBackend{}, relations.Backends...),
 		EntryServers:            append([]int64{}, relations.EntryServers...),
 		Delivery:                relations.Delivery,
+		Hysteria2Obfs:           s.ObfuscationMark(),
 	}
 	sort.Slice(settings.Backends, func(i, j int) bool { return settings.Backends[i].ServerID < settings.Backends[j].ServerID })
 	sort.Slice(settings.EntryServers, func(i, j int) bool { return settings.EntryServers[i] < settings.EntryServers[j] })

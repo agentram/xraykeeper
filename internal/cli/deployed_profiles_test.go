@@ -368,13 +368,13 @@ func TestRestoreForgetsTheVersionAndSendsSubscriptionsAgain(t *testing.T) {
 	f.deliverFromMain(t)
 	main := f.server(t, f.main.ID)
 	f.markDeployed(t, &main, model.NewProfilesRelease)
-	if old, err := f.app.oldDeliveryServer(); err != nil || old != "" {
+	if old, err := f.app.oldDeliveryServer(model.NewProfilesRelease); err != nil || old != "" {
 		t.Fatalf("%q, %v", old, err)
 	}
 	if out, err := f.run(t, "server", "restore", "main", "--remote-path", "/opt/xraykeeper-backups/main-1.tgz"); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	if old, err := f.app.oldDeliveryServer(); err != nil || old != "main" {
+	if old, err := f.app.oldDeliveryServer(model.NewProfilesRelease); err != nil || old != "main" {
 		t.Errorf("lists for the restored server can have Hysteria2: %q, %v", old, err)
 	}
 	if f.listed(t).Deployed.Known {

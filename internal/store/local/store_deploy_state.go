@@ -170,12 +170,12 @@ func (s *Store) deployedProfiles(ctx context.Context, srv model.Server, deploy s
 		return model.DeployedProfiles{}, err
 	}
 	if primary, enabled := rev.Field("default"), rev.Field("profiles"); primary != "" && enabled != "" {
-		return model.DeployedProfiles{Known: true, Primary: primary, Enabled: strings.Split(enabled, ","), OwnSite: rev.Field("own_site") == "true"}, nil
+		return model.DeployedProfiles{Known: true, Primary: primary, Enabled: strings.Split(enabled, ","), OwnSite: rev.Field("own_site") == "true", Obfuscation: rev.Field("obfs")}, nil
 	}
 	if deploy != model.DeployCurrent {
 		return model.DeployedProfiles{}, nil
 	}
-	return model.DeployedProfiles{Known: true, Primary: srv.NormalizedPrimaryProfile(), Enabled: srv.NormalizedEnabledProfiles()}, nil
+	return model.DeployedProfiles{Known: true, Primary: srv.NormalizedPrimaryProfile(), Enabled: srv.NormalizedEnabledProfiles(), Obfuscation: srv.ObfuscationMark()}, nil
 }
 
 // ProfileFacts reads what the rules for profiles need besides the server record.
