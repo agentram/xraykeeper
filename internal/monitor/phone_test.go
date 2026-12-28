@@ -61,6 +61,7 @@ type falseChat struct {
 	notes    []string          // the texts at the buttons
 	silent   int
 	wrote    []wrote // messages in the queue, before all presses
+	long     string  // stands in every message
 	short    int     // so many answers have only the oldest update
 	updates  int64
 	lose     map[string]bool // methods that work and whose answer does not arrive
@@ -92,6 +93,7 @@ func (c *falseChat) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Message int64    `json:"message_id"`
 		Text    string   `json:"text"`
 		Silent  bool     `json:"disable_notification"`
+		Limit   int      `json:"limit"`
 		Offset  *int64   `json:"offset"`
 		Timeout *int     `json:"timeout"`
 		Kinds   []string `json:"allowed_updates"`
@@ -140,10 +142,13 @@ func (c *falseChat) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		updates := []any{}
 		for _, one := range c.wrote {
-			updates = append(updates, map[string]any{"update_id": one.id, "message": map[string]any{"text": "/start", "date": one.at.Unix(), "chat": map[string]any{"id": one.chat, "type": "private"}}})
+			if len(updates) >= ask.Limit {
+				break
+			}
+			updates = append(updates, map[string]any{"update_id": one.id, "message": map[string]any{"text": "/start" + c.long, "date": one.at.Unix(), "chat": map[string]any{"id": one.chat, "type": "private"}}})
 		}
 		for _, one := range c.queue {
-			if c.now.Sub(one.at) < 150*time.Second && len(updates) < 100 {
+			if c.now.Sub(one.at) < 150*time.Second && len(updates) < ask.Limit {
 				updates = append(updates, map[string]any{"update_id": one.id, "callback_query": one.press})
 			}
 		}
@@ -566,16 +571,39 @@ func TestNothingIsOrderedWithoutANote(t *testing.T) {
 	}
 }
 
+// A server that sees a full page drops what stands before the first press, and leaves the press to the server it is for.
+func TestAFloodLeavesThePressesOfOthers(t *testing.T) {
+	chat := newFalseChat(t)
+	one, two := newPhoneServer(t, chat, "one", 1), newPhoneServer(t, chat, "two", 2)
+	chat.pass(20*time.Second, one, two)
+	for round := range 5 {
+		for range updatesAtMost - 1 {
+			chat.write(7, chat.now)
+		}
+		chat.notes = nil
+		chat.press("two", "Status")
+		for range updatesAtMost {
+			chat.press("one", "Status")
+		}
+		chat.pass(15*time.Second, one) // the other one waits after an error
+		chat.pass(time.Minute, one, two)
+		if len(chat.notes) != updatesAtMost+1 {
+			t.Fatalf("round %d: %d presses worked", round, len(chat.notes))
+		}
+		chat.pass(5*time.Minute, one, two)
+	}
+}
+
 func TestManyPressesAndAnotherProgram(t *testing.T) {
 	chat := newFalseChat(t)
 	s := newPhoneServer(t, chat, "main", 1)
 	chat.pass(20*time.Second, s)
 	m := chat.message("main")
-	for range 150 {
+	for range 30 {
 		chat.pressAs(42, 42, "private", m.id, m.button(t, "Restart VPN"))
 	}
-	chat.pass(20*time.Second, s)
-	if len(chat.notes) != 150 || len(s.docker.restarts) != 0 || !strings.Contains(chat.message("main").text, "restart the VPN?") {
+	chat.pass(40*time.Second, s)
+	if len(chat.notes) != 30 || len(s.docker.restarts) != 0 || !strings.Contains(chat.message("main").text, "restart the VPN?") {
 		t.Fatalf("%d notes, %q", len(chat.notes), chat.message("main").text)
 	}
 	chat.now = chat.now.Add(pressKept)
@@ -606,7 +634,7 @@ func TestManyPressesAndAnotherProgram(t *testing.T) {
 	chat.short = 2
 	chat.press("main", "Status")
 	chat.notes = nil
-	chat.pass(20*time.Second, s)
+	chat.pass(40*time.Second, s)
 	if len(chat.notes) != 1 || len(chat.wrote) != 1 {
 		t.Fatalf("%q, %d messages", chat.notes, len(chat.wrote))
 	}
@@ -615,8 +643,19 @@ func TestManyPressesAndAnotherProgram(t *testing.T) {
 		chat.write(7, chat.now)
 	}
 	chat.press("main", "Status")
-	chat.pass(20*time.Second, s)
+	chat.pass(40*time.Second, s)
 	if len(chat.notes) != 2 {
+		t.Fatalf("%q, %d messages", chat.notes, len(chat.wrote))
+	}
+	// Long messages of a stranger do not make an answer that nobody can read.
+	chat.long = strings.Repeat("ж", 4096)
+	for range 200 {
+		chat.write(7, chat.now)
+	}
+	chat.press("main", "Status")
+	chat.pass(90*time.Second, s)
+	chat.long = ""
+	if len(chat.notes) != 3 {
 		t.Fatalf("%q, %d messages", chat.notes, len(chat.wrote))
 	}
 	// What a stranger writes changes nothing, and what the person writes brings the buttons to the end, once.
@@ -1116,6 +1155,14 @@ func TestALinkIsNoted(t *testing.T) {
 	chat.now = chat.now.Add(72 * time.Hour)
 	if chat.pass(10*time.Minute, s); strings.Contains(fmt.Sprint(chat.messages), "secret") || len(s.state.Phone.Delete) != 0 {
 		t.Fatalf("the link stays in the chat: %+v", chat.messages)
+	}
+	// The same when the monitoring goes away before the service could do it.
+	if news := s.phone.sendLink(t.Context(), &s.state, &s.sender, secret, chat.now, s.save); news != "The link was sent." {
+		t.Fatal(news)
+	}
+	chat.now = chat.now.Add(72 * time.Hour)
+	if clean := Leave(t.Context(), s.state, s.sender); !clean || strings.Contains(fmt.Sprint(chat.messages), "secret") {
+		t.Fatalf("clean %t, %+v", clean, chat.messages)
 	}
 }
 

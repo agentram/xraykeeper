@@ -139,7 +139,9 @@ type Phone struct {
 	nextShow   time.Time
 	nextDelete time.Time
 	offset     int64 // the next request drops the updates before it
-	commands   bool  // the list of commands is set
+	pageLast   int64 // the end of a full page of presses, which goes after pageUntil
+	pageUntil  time.Time
+	commands   bool // the list of commands is set
 	nextOld    time.Time
 	order      *Order // written after the message says so
 }
@@ -334,7 +336,8 @@ func (p *Phone) poll(ctx context.Context, state *State, s *Sender, save func() k
 }
 
 // ask gets what the bot got. A request within half a second after one of another server gets only the oldest update
-// (measured on 28 December 2026), so an answer with one that is known already is asked for again.
+// (measured on 28 December 2026). So while somebody has the phone in the hand, an answer with one that is known
+// already is asked for again.
 func (p *Phone) ask(ctx context.Context, d *PhoneState, s *Sender) (box inbox, err error) {
 	for try := range 3 {
 		if try > 0 {
@@ -347,8 +350,8 @@ func (p *Phone) ask(ctx context.Context, d *PhoneState, s *Sender) (box inbox, e
 		if box, err = s.Telegram.inbox(ctx, p.offset); err != nil {
 			return box, err
 		}
-		p.offset = box.done()
-		if len(box.updates) != 1 {
+		p.offset = p.drop(box)
+		if len(box.updates) != 1 || !p.Now().Before(p.quickUntil) {
 			break
 		}
 		one := box.updates[0]
@@ -362,6 +365,23 @@ func (p *Phone) ask(ctx context.Context, d *PhoneState, s *Sender) (box inbox, e
 		}
 	}
 	return box, nil
+}
+
+// drop returns the offset for the next request. Every server drops for all of them, so a page of presses stays until
+// the others had the time to see it.
+func (p *Phone) drop(box inbox) int64 {
+	if !box.full() {
+		p.pageLast = 0
+		return box.done()
+	}
+	if p.pageLast == 0 {
+		p.pageLast, p.pageUntil = box.last(), p.Now().Add(2*pollEvery)
+	} else if !p.Now().Before(p.pageUntil) {
+		last := p.pageLast
+		p.pageLast = 0
+		return last + 1
+	}
+	return 0
 }
 
 func (p *Phone) after(d time.Duration) <-chan time.Time {
@@ -663,10 +683,7 @@ func (p *Phone) deleteDue(ctx context.Context, state *State, s *Sender, now time
 		if p.failed || now.Before(o.At) && o.At.Sub(now) <= linkKept {
 			return false
 		}
-		stays, err := s.Telegram.removeOrKeep(ctx, s.ChatID, o.Message)
-		if stays {
-			err = p.empty(ctx, s, o.Message)
-		}
+		err := s.removeLink(ctx, o.Message)
 		if err == nil {
 			return true
 		}
@@ -679,10 +696,14 @@ func (p *Phone) deleteDue(ctx context.Context, state *State, s *Sender, now time
 	}
 }
 
-// empty takes the link out of a message that Telegram does not delete any more. It is a text or a picture.
-func (p *Phone) empty(ctx context.Context, s *Sender, message int64) error {
+// removeLink deletes a message with a link. When it is too old for that, the link is taken out of the text or the picture.
+func (s *Sender) removeLink(ctx context.Context, message int64) error {
+	stays, err := s.Telegram.removeOrKeep(ctx, s.ChatID, message)
+	if !stays {
+		return err
+	}
 	text := s.Label + ": the link was here."
-	_, err := s.Telegram.edit(ctx, s.ChatID, message, text, nil)
+	_, err = s.Telegram.edit(ctx, s.ChatID, message, text, nil)
 	if refusedText(err) != "" {
 		err = s.Telegram.editPicture(ctx, s.ChatID, message, emptyPicture(), text, "")
 	}
@@ -751,7 +772,7 @@ func Leave(ctx context.Context, state State, s Sender) bool {
 	}
 	clean := true
 	for _, one := range d.Delete {
-		clean = s.Telegram.remove(ctx, s.ChatID, one.Message) == nil && clean
+		clean = s.removeLink(ctx, one.Message) == nil && clean
 	}
 	for _, message := range d.Old {
 		clean = clean && (&Phone{}).takeAway(ctx, &s, message) == nil

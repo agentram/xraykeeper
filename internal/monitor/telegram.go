@@ -158,13 +158,7 @@ func (t Telegram) editMarked(ctx context.Context, chat string, message int64, te
 	return false, err
 }
 
-// remove deletes a message. One that is gone already, or too old for that, is no error.
-func (t Telegram) remove(ctx context.Context, chat string, message int64) error {
-	_, err := t.removeOrKeep(ctx, chat, message)
-	return err
-}
-
-// removeOrKeep is remove that says when the message is too old and stays.
+// removeOrKeep deletes a message. One that is gone already is no error; stays says that it is too old for that.
 func (t Telegram) removeOrKeep(ctx context.Context, chat string, message int64) (stays bool, err error) {
 	_, err = t.call(ctx, "deleteMessage", map[string]any{"chat_id": chat, "message_id": message}, nil)
 	switch text := refusedText(err); {
@@ -201,9 +195,6 @@ type press struct {
 	Data string `json:"data"`
 }
 
-// updatesAtMost is the limit of Telegram for one answer.
-const updatesAtMost = 100
-
 // inbox is one answer of Telegram: what the bot got and nobody confirmed.
 type inbox struct {
 	updates []update
@@ -222,13 +213,20 @@ type update struct {
 	} `json:"message"`
 }
 
+// updatesAtMost is for one answer. A message can have some 25 KB and quote another one, so a page of twenty stays far
+// below answerAtMost. An answer that is cut off could not be read, and nobody would ever drop its messages.
+const (
+	updatesAtMost = 20
+	answerAtMost  = 8 << 20
+)
+
 // pressLives is how long Telegram keeps a press; measured. A message stays for a day.
 const pressLives = 150 * time.Second
 
 // inbox asks without waiting, so all servers with this bot see the same updates. An offset drops the ones before it for
 // all of them, see done.
 func (t Telegram) inbox(ctx context.Context, offset int64) (box inbox, err error) {
-	ask := map[string]any{"timeout": 0, "allowed_updates": []string{"callback_query", "message"}}
+	ask := map[string]any{"timeout": 0, "limit": updatesAtMost, "allowed_updates": []string{"callback_query", "message"}}
 	if offset > 0 {
 		ask["offset"] = offset
 	}
@@ -244,10 +242,23 @@ func (b inbox) done() (offset int64) {
 			offset = one.ID + 1
 		}
 	}
-	if offset == 0 && len(b.updates) >= updatesAtMost {
-		offset = b.updates[len(b.updates)-1].ID + 1
+	if offset > 0 || len(b.updates) < updatesAtMost {
+		return offset
 	}
-	return offset
+	// A full page hides what comes after it. What stands before the first press can go at once.
+	for _, one := range b.updates {
+		if one.Press != nil {
+			return one.ID
+		}
+	}
+	return b.last() + 1
+}
+
+func (b inbox) last() int64 { return b.updates[len(b.updates)-1].ID }
+
+// full reports whether the page is full and starts with a press, so that nothing can be dropped yet.
+func (b inbox) full() bool {
+	return len(b.updates) >= updatesAtMost && b.updates[0].Press != nil
 }
 
 // setCommands puts "menu" into the list of commands of this chat.
@@ -339,6 +350,13 @@ func outside(ctx context.Context, client *http.Client, method, address, kind str
 	if len(body) > 0 {
 		req.Header.Set("Content-Type", kind)
 	}
+	// A new connection costs 10 KB (measured), which is too much for a question every few seconds. Asking twice does no
+	// harm, so that request may use an open connection; every other one gets its own.
+	if strings.HasSuffix(address, "/getUpdates") {
+		req.Header["X-Idempotency-Key"] = nil // net/http may repeat it, and does not send this
+	} else {
+		req.Close = true
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		var where *url.Error
@@ -349,7 +367,7 @@ func outside(ctx context.Context, client *http.Client, method, address, kind str
 	}
 	defer resp.Body.Close()
 	date, _ := http.ParseTime(resp.Header.Get("Date"))
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, answerAtMost))
 	if err == nil && method == http.MethodGet && resp.StatusCode >= 400 {
 		err = fmt.Errorf("the answer was %d", resp.StatusCode)
 	}
@@ -362,7 +380,7 @@ func OutsideClient() *http.Client {
 	return &http.Client{
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		Transport: &http.Transport{
-			TLSHandshakeTimeout: outsideAnswer / 3, DisableKeepAlives: true, ForceAttemptHTTP2: true,
+			TLSHandshakeTimeout: outsideAnswer / 3, IdleConnTimeout: 6 * pollEvery, MaxIdleConns: 1, ForceAttemptHTTP2: true,
 			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 				conn, err := dialer.DialContext(ctx, network, addr)
 				if err != nil && addr == net.JoinHostPort(TelegramHost, "443") {

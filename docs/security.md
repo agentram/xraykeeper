@@ -82,10 +82,10 @@ Minimal profile runtime controls include:
 
 `strict` has everything of `minimal`, and also blocks:
 
-- TCP to a bare address and a port from 1024 on, when Xray finds no HTTP and no TLS in it. That is how encrypted BitTorrent looks. Open stay the ports of messengers, of calls and of the remote desktop: 3389, 3478-3481, 4244, 5222, 5223, 5228-5230, 5242. Some games and programs with a protocol of their own stop working.
-- The site and the usual ports of Tor (9001, 9030, 9050, 9051, 9150) and the addresses of Tor in the list of the Xray image. Tor also has relays and bridges that are in no list, so this makes Tor hard to use and does not close it.
+- TCP to a bare address and a port from 1024 on, when Xray finds no HTTP and no TLS in it. That is how encrypted BitTorrent looks. Open stay the ports of messengers, of calls and of the remote desktop: 3389, 3478-3481, 4244, 5222, 5223, 5228-5230, 5242. What has a protocol of its own on such a port stops, also when the person typed a name, because most apps send only the address: some games, SSH on another port than 22, databases, VNC.
+- The site and the usual ports of Tor (9001, 9030, 9050, 9051, 9150) and the addresses of Tor in the list of the Xray image. An entry server leaves this list to the servers behind it. Tor also has relays and bridges that are in no list, so this makes Tor hard to use and does not close it.
 
-No filter finds everything. With an entry server set `strict` on the entry and on the servers behind it.
+No filter finds everything. An older version of XrayKeeper refuses this value, so update every computer first. With an entry server set `strict` on the entry and on the servers behind it.
 
 Rendered routing uses `domainStrategy=AsIs`, so IP-literal destinations remain visible to routing and diagnostics.
 The default freedom outbound prefers IPv4 for domain resolution, and IPv6-literal destinations are blocked by default in the minimal profile.

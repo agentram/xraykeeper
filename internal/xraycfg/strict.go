@@ -2,6 +2,7 @@ package xraycfg
 
 import (
 	"maps"
+	"slices"
 
 	"xraykeeper/internal/model"
 )
@@ -17,6 +18,11 @@ const torPorts = "9001,9030,9050,9051,9150"
 // unknownPorts are the ports from 1024 on where an unknown protocol goes nowhere. Open stay the ones of messengers
 // (4244, 5222, 5223, 5228-5230, 5242), of calls over TCP (3478-3481) and of the remote desktop (3389).
 const unknownPorts = "1024-3388,3390-3477,3482-4243,4245-5221,5224-5227,5231-5241,5243-65535"
+
+// HasStrictRules reports whether the rules of a server are the ones of the strict profile.
+func HasStrictRules(rules []map[string]any) bool {
+	return slices.ContainsFunc(rules, func(rule map[string]any) bool { return rule["port"] == torPorts && rule["outboundTag"] == "block" })
+}
 
 // strictRules block Tor and what looks like encrypted BitTorrent: TCP to a bare address and a high port, in which Xray
 // finds no HTTP and no TLS. BitTorrent over UDP is found by its header also when it is encrypted. Routes are where the
