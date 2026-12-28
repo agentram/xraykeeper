@@ -357,14 +357,14 @@ func metrics(ctx context.Context, client *http.Client, base string, facts *Facts
 	}
 	defer response.Body.Close()
 	const failed = "xraykeeper_agent_runtime_operations_total{"
-	values, errorsSeen, numbers := map[string]float64{}, 0.0, Numbers{}
+	values, people, errorsSeen, numbers := map[string]float64{}, map[string]access{}, 0.0, Numbers{}
 	scanner := bufio.NewScanner(io.LimitReader(response.Body, 64<<20))
 	for scanner.Scan() {
 		name, value, _ := strings.Cut(scanner.Text(), " ")
 		ours := strings.HasPrefix(name, "xraykeeper_agent_") && !strings.Contains(name, "{")
 		if strings.HasPrefix(name, "xraykeeper_agent_user_") && !ours {
 			if number, err := strconv.ParseFloat(strings.TrimSpace(value), 64); err == nil {
-				numbers.add(strings.TrimPrefix(name, "xraykeeper_agent_user_"), number)
+				numbers.add(strings.TrimPrefix(name, "xraykeeper_agent_user_"), number, people)
 			}
 			continue
 		}
@@ -393,25 +393,56 @@ func metrics(ctx context.Context, client *http.Client, base string, facts *Facts
 	if all("quota_blocked_users", "users_expiring_2d") {
 		facts.People = &People{Blocked: int(values["quota_blocked_users"]), Ending: int(values["users_expiring_2d"])}
 	}
-	if facts.People != nil && all("quota_users_over_80", "users_active") {
-		numbers.Blocked, numbers.Ending = facts.People.Blocked, facts.People.Ending
-		numbers.Access = max(0, numbers.Access-numbers.Blocked) // the agent counts a blocked person as one with access
-		numbers.Near, numbers.Active = int(values["quota_users_over_80"]), int(values["users_active"])
+	if facts.People != nil && all("users_active") {
+		numbers.count(people)
+		numbers.Ending, numbers.Active = facts.People.Ending, int(values["users_active"])
 		facts.Numbers = &numbers
 	}
 }
 
 // add counts one line of a person.
-func (n *Numbers) add(name string, value float64) {
-	switch {
-	case strings.HasPrefix(name, "effective_enabled{"):
+func (n *Numbers) add(name string, value float64, people map[string]access) {
+	metric, labels, _ := strings.Cut(name, "{")
+	_, email, _ := strings.Cut(labels, `email="`)
+	email, _, _ = strings.Cut(email, `"`)
+	one := people[email]
+	switch metric {
+	case "effective_enabled":
 		n.All++
-		n.Access += int(value)
-	case !strings.HasPrefix(name, "total_traffic_bytes{"):
-	case strings.Contains(name, `direction="uplink"`):
-		n.Up += value
-	case strings.Contains(name, `direction="downlink"`):
-		n.Down += value
+		one.on = value > 0
+	case "quota_blocked":
+		one.blocked = value > 0
+	case "quota_percent":
+		one.near = value >= 100*nearLimit
+	case "total_traffic_bytes":
+		if strings.Contains(labels, `direction="uplink"`) {
+			n.Up += value
+		} else if strings.Contains(labels, `direction="downlink"`) {
+			n.Down += value
+		}
+		return
+	default:
+		return
+	}
+	people[email] = one
+}
+
+// access is what counts of one person. The agent says "on" also for somebody whom the limit blocks, and "blocked" also
+// for somebody whose access ended or was turned off.
+type access struct{ on, blocked, near bool }
+
+func (n *Numbers) count(people map[string]access) {
+	for _, one := range people {
+		switch {
+		case !one.on:
+		case one.blocked:
+			n.Blocked++
+		default:
+			n.Access++
+			if one.near {
+				n.Near++
+			}
+		}
 	}
 }
 

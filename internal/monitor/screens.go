@@ -65,7 +65,7 @@ func (p *Phone) numbers() string {
 		for _, one := range []struct {
 			count int
 			text  string
-		}{{n.Blocked, "blocked by the limit"}, {n.Near - n.Blocked, "near the limit"}, {n.Ending, "ending within 2 days"}} {
+		}{{n.Blocked, "blocked by the limit"}, {n.Near, "near the limit"}, {n.Ending, "ending within 2 days"}} {
 			if one.count > 0 {
 				attention = append(attention, fmt.Sprintf("%d %s", one.count, one.text))
 			}

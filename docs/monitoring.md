@@ -118,11 +118,11 @@ Servers that still have the old bot with the same token take presses away from t
 all of them first.
 
 Every server then has one message in the chat that shows its state and changes in place. It moves to the end of the chat
-when the server sends something. If it is gone, a new one comes within an hour, or at once with `monitor test`.
+when the server sends something. The messages of `monitor test` have the same buttons and stay. If it is gone, a new one comes within an hour, or at once with `monitor test`.
 
 | Button | What happens | At most |
 |---|---|---|
-| Status | open problems, services, people, who needs attention, traffic | |
+| Status | open problems, services, traffic, and how many people have access, are blocked, near their limit or close to the end | |
 | Services | what runs and since when; restarts one service, and asks first | 6 times an hour |
 | Traffic | in all, and the allowance of the month. With `--links` also today, and who used the most | 200 times a day |
 | People and links | with `--links`: access, end and traffic of each person, and who needs attention: blocked, from 80 % of the limit on, or the access ends within 2 days or ended in the last 7. A name opens the person, and from there comes the link with the QR code | 200 pages and 30 links a day |

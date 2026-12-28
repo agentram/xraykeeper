@@ -2,7 +2,7 @@
 
 Until version 2.5 the repository had Ansible playbooks that prepared a server. They are gone since 2.6.0: [`server init`](first-server.md) installs Docker, and [`server protect`](first-server.md#protect-the-server) sets the logins, the firewall and the updates.
 
-**You do not have to do anything.** Updates of XrayKeeper leave what the playbooks set as it is, and it keeps working. `server protect` finds the parts that are set already and does not change them. Two lines of its plan are new: the server restarts by itself after a crash of the kernel, and the greeting after a login shows the present state.
+**You do not have to do anything.** Updates of XrayKeeper leave what the playbooks set as it is, and it keeps working. `server protect` finds the parts that are set already and does not change them. Two lines of its plan are new: the server restarts by itself after a crash of the kernel, and the greeting after a login shows the present state. If you chose a time zone, add `--skip zone`: otherwise it changes to UTC.
 
 If you want to go on with the playbooks, take them from the [last release that has them](https://github.com/agentram/xraykeeper/tree/2.5.0/ansible), with [their guide](https://github.com/agentram/xraykeeper/blob/2.5.0/README.ansible.md). They get no more fixes. Do not run them on a server after `server protect`: both would change the firewall and the logins.
 

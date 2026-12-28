@@ -65,6 +65,8 @@ func personNow(u model.UserAccessStatus, now time.Time) Person {
 	switch {
 	case u.Expired:
 		p.Access = AccessEnded
+	case !u.Enabled: // by hand; the limit can say blocked, too
+		p.Access = AccessOff
 	case u.BlockedByQuota:
 		p.Access = AccessBlocked
 	case !u.EffectiveEnabled:

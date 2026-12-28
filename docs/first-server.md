@@ -87,12 +87,12 @@ The part `system` has nine settings. The plan has a line for each one, and each 
 | Use of swap | `vm.swappiness` = 10 instead of 60 on a server with swap: programs stay in memory longer before they go to the swap file | `/etc/sysctl.d/10-xraykeeper-swap.conf` |
 | Greeting | a login shows the version, the open problems and the next commands, and no news of Ubuntu | `/etc/update-motd.d/99-xraykeeper`, `/etc/default/motd-news` |
 
-- A value that somebody set stays, larger or smaller, and the plan names its file. A file that you add later with a higher number wins over ours.
+- A value that somebody set stays, larger or smaller, and the plan names its file. The time zone is the exception: every other zone changes to UTC, and `--skip zone` keeps it. A file that you add later with a higher number wins over ours.
 - `daemon.json` stays as it is when it cannot be read, turns `live-restore` off, or changed after Docker last read it. The same holds for Docker in a swarm or with this setting as an argument: there Docker would not start again.
 - In a container of a provider (LXC, OpenVZ) the kernel and the clock belong to the provider, so these settings stay.
 - When your address changes, run the command again before you try passwords: `fail2ban` knows only the addresses of earlier runs.
 
-To go back, delete the file and restart the server. For Docker set `"live-restore": false` and run `sudo systemctl reload docker`: without the line Docker keeps the setting until its next start. For the clock run `sudo timedatectl set-ntp false`, for the time zone `sudo timedatectl set-timezone <zone>`, and for `fail2ban` run `sudo apt-get purge fail2ban`.
+To go back, delete the file and restart the server. For Docker set `"live-restore": false` and run `sudo systemctl reload docker`: without the line Docker keeps the setting until its next start. For the clock run `sudo timedatectl set-ntp false`, for the time zone `sudo timedatectl set-timezone <zone>`, for the news of Ubuntu set `ENABLED=1` in `/etc/default/motd-news`, and for `fail2ban` run `sudo apt-get purge fail2ban`.
 
 ### By hand
 

@@ -103,7 +103,7 @@ type Numbers struct {
 	Access  int     `json:"access"`
 	Active  int     `json:"active"` // had traffic when the agent counted last
 	Blocked int     `json:"blocked"`
-	Near    int     `json:"near"` // from 80 % of their limit on, also the blocked ones
+	Near    int     `json:"near"` // from 80 % of their limit on, without the blocked ones
 	Ending  int     `json:"ending"`
 	Up      float64 `json:"up"`
 	Down    float64 `json:"down"`

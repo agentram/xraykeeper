@@ -66,7 +66,7 @@ Settings of the system:
 
 - `server protect` has one more part, `system`, for a server that runs for months: 65,536 places in the table of
   connections, at most 200 MB for the journal on a small disk, a restart after a crash of the kernel, containers that go
-  on while Docker restarts, and the time synchronization. What somebody set stays, and `--skip system` leaves all of it
+  on while Docker restarts, and the time synchronization. What somebody set stays, except the time zone, and `--skip system` leaves all of it
   out (#216).
 - Where logins with a password stay on and SSH does not slow down guessing itself, it installs `fail2ban`, which never
   blocks the address of the operator (#216).

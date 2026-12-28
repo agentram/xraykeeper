@@ -642,6 +642,22 @@ func TestTheMessageWithTheState(t *testing.T) {
 	if len(chat.messages) != 1 || chat.messages[0].id != test.id || !strings.Contains(test.text, "Looked at 13:") {
 		t.Fatalf("%+v", chat.messages)
 	}
+	// Another one takes the place while Telegram deletes nothing: the old one, maybe with names, goes later.
+	if got := s.sender.Test(t.Context(), s.phone); !got.Sent {
+		t.Fatalf("%+v", got)
+	}
+	old, test := test, chat.messages[1]
+	chat.refuse["deleteMessage"] = `{"ok":false,"error_code":502,"description":"Bad Gateway"}`
+	chat.pressAs(42, 42, "private", test.id, test.button(t, "Status"))
+	chat.pass(20*time.Second, s)
+	if len(chat.messages) != 2 || !slices.Equal(s.state.Phone.Old, []int64{old.id}) {
+		t.Fatalf("%+v, %+v", chat.messages, s.state.Phone)
+	}
+	delete(chat.refuse, "deleteMessage")
+	chat.pass(10*time.Minute, s)
+	if len(chat.messages) != 1 || chat.messages[0].id != test.id || len(s.state.Phone.Old) != 0 {
+		t.Fatalf("%+v, %+v", chat.messages, s.state.Phone)
+	}
 	// Telegram refuses for a while: one new try a minute, and no second message.
 	chat.refuse["editMessageText"] = `{"ok":false,"error_code":429,"description":"Too Many Requests","parameters":{"retry_after":90}}`
 	s.state.Problems = nil
@@ -723,7 +739,7 @@ func TestLinksFromThePhone(t *testing.T) {
 	}
 	deployed()
 	for i := range 10 {
-		s.people.Users = append(s.people.Users, model.UserAccessStatus{Username: fmt.Sprintf("person-%d", 9-i), UUID: fmt.Sprintf("00000000-0000-4000-8000-00000000000%d", 9-i), EffectiveEnabled: i != 9})
+		s.people.Users = append(s.people.Users, model.UserAccessStatus{Username: fmt.Sprintf("person-%d", 9-i), UUID: fmt.Sprintf("00000000-0000-4000-8000-00000000000%d", 9-i), Enabled: true, EffectiveEnabled: i != 9})
 	}
 	chat.pass(20*time.Second, s)
 	open := func(presses ...string) {
@@ -852,7 +868,7 @@ func TestTheMenu(t *testing.T) {
 	s.today = []model.UserTraffic{{Email: "anna@global", UplinkBytes: 1 << 20, DownlinkBytes: 3 << 20}, {Email: "gone@global", DownlinkBytes: 4 << 20}}
 	s.total = []model.UserTraffic{{Email: "anna@global", DownlinkBytes: 1 << 30}, {Email: "boris@global", DownlinkBytes: 5 << 30}, {Email: "clara@global"}}
 	s.facts = &Facts{At: chat.now, DockerWorks: true, Traffic: &Traffic{AllowanceBytes: 2 << 40, UsedBytes: 1 << 40},
-		Numbers:    &Numbers{All: 7, Access: 5, Active: 2, Blocked: 1, Near: 2, Ending: 1, Up: 1 << 30, Down: 5 << 30},
+		Numbers:    &Numbers{All: 7, Access: 5, Active: 2, Blocked: 1, Near: 1, Ending: 1, Up: 1 << 30, Down: 5 << 30},
 		Containers: []Container{{Service: serviceXray, Started: chat.now.Add(-72 * time.Hour)}, {Service: serviceAgent, Started: chat.now.Add(-time.Hour)}, {Service: serviceWeb, Problem: "is missing"}, {Service: "other", Started: chat.now}}}
 	chat.pass(20*time.Second, s)
 	press := func(text string) *chatMessage {
@@ -1044,6 +1060,15 @@ func TestALinkIsNoted(t *testing.T) {
 	chat.refuse["deleteMessage"] = ""
 	if chat.pass(10*time.Minute, s); strings.Contains(fmt.Sprint(chat.messages), "secret") {
 		t.Fatal("the link stays in the chat")
+	}
+	// Telegram does not delete a message that is older than two days, so the link leaves its text.
+	if news := s.phone.sendLink(t.Context(), &s.state, &s.sender, secret, chat.now, s.save); news != "The link was sent." {
+		t.Fatal(news)
+	}
+	chat.refuse["deleteMessage"] = `{"ok":false,"error_code":400,"description":"Bad Request: message can't be deleted"}`
+	chat.now = chat.now.Add(72 * time.Hour)
+	if chat.pass(10*time.Minute, s); strings.Contains(fmt.Sprint(chat.messages), "secret") || len(s.state.Phone.Delete) != 0 {
+		t.Fatalf("the link stays in the chat: %+v", chat.messages)
 	}
 }
 

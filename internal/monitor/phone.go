@@ -60,6 +60,8 @@ type PhoneState struct {
 	Chat string `json:"chat"`
 	// Message is the one with the state and the buttons.
 	Message int64 `json:"message,omitempty"`
+	// Old are messages with buttons whose place another one took; they still have to go.
+	Old []int64 `json:"old,omitempty"`
 	// Move says that the message has to come again at the end of the chat, one of the Move constants.
 	Move string `json:"move,omitempty"`
 	// Handled are presses and buttons that worked already.
@@ -138,6 +140,7 @@ type Phone struct {
 	shownAt    time.Time
 	nextShow   time.Time
 	nextDelete time.Time
+	nextOld    time.Time
 	order      *Order // written after the message says so
 }
 
@@ -233,8 +236,9 @@ func (p *Phone) step(ctx context.Context, state *State, s *Sender, save func() k
 	}
 	d := state.Phone
 	p.deleteDue(ctx, state, s, now, save)
+	defer func() { p.takeOld(ctx, state, s, now, save) }()
 	if !p.On {
-		if p.leave(ctx, state, s, now); d.Message == 0 && len(d.Delete) == 0 {
+		if p.leave(ctx, state, s, now); d.Message == 0 && len(d.Delete) == 0 && len(d.Old) == 0 {
 			state.Phone = nil
 			save()
 		}
@@ -298,12 +302,8 @@ func (p *Phone) poll(ctx context.Context, state *State, s *Sender, save func() k
 		if one.Message.ID != 0 && one.Message.ID != d.Message {
 			// The buttons of another message, for example the one of `monitor test`. It takes the place, so a
 			// message that the person deleted only on the phone comes back this way.
-			if d.Message != 0 && !p.failed {
-				if err := p.takeAway(ctx, s, d.Message); err != nil {
-					p.fail(state, err)
-				}
-			}
-			d.Message, p.shown = one.Message.ID, ""
+			d.replace(one.Message.ID)
+			p.shown = ""
 		}
 		note := p.pressed(d, s, b, id, now)
 		needed := keptInMemory
@@ -599,7 +599,10 @@ func (p *Phone) deleteDue(ctx context.Context, state *State, s *Sender, now time
 		if p.failed || now.Before(o.At) && o.At.Sub(now) <= linkKept {
 			return false
 		}
-		err := s.Telegram.remove(ctx, s.ChatID, o.Message)
+		stays, err := s.Telegram.removeOrKeep(ctx, s.ChatID, o.Message)
+		if stays {
+			err = p.empty(ctx, s, o.Message)
+		}
 		if err == nil {
 			return true
 		}
@@ -608,6 +611,47 @@ func (p *Phone) deleteDue(ctx context.Context, state *State, s *Sender, now time
 		return errors.As(err, &refused) && refused.Code == http.StatusBadRequest && now.Sub(o.At) > deleteUntil // without an answer the clock says nothing
 	})
 	if len(d.Delete) != before {
+		save()
+	}
+}
+
+// empty takes the link out of a message that Telegram does not delete any more. It is a text or a picture.
+func (p *Phone) empty(ctx context.Context, s *Sender, message int64) error {
+	text := s.Label + ": the link was here."
+	_, err := s.Telegram.edit(ctx, s.ChatID, message, text, nil)
+	if refusedText(err) != "" {
+		err = s.Telegram.editPicture(ctx, s.ChatID, message, emptyPicture(), text, "")
+	}
+	return err
+}
+
+// replace makes another message the one with the buttons.
+func (d *PhoneState) replace(message int64) {
+	d.Old = slices.DeleteFunc(d.Old, func(old int64) bool { return old == message })
+	if d.Message != 0 {
+		d.Old = append(d.Old, d.Message)
+	}
+	d.Message = message
+}
+
+// takeOld removes the messages whose place another one took. They can show names, so it goes on until they are gone.
+func (p *Phone) takeOld(ctx context.Context, state *State, s *Sender, now time.Time, save func() kept) {
+	d := state.Phone
+	if d == nil || now.Before(p.nextOld) {
+		return
+	}
+	before := len(d.Old)
+	d.Old = slices.DeleteFunc(d.Old, func(message int64) bool {
+		if p.failed {
+			return false
+		}
+		err := p.takeAway(ctx, s, message)
+		if err != nil {
+			p.nextOld = now.Add(p.fail(state, err))
+		}
+		return err == nil || refusedText(err) != "" // it will not take it later either
+	})
+	if len(d.Old) != before {
 		save()
 	}
 }
@@ -644,6 +688,9 @@ func Leave(ctx context.Context, state State, s Sender) bool {
 	clean := true
 	for _, one := range d.Delete {
 		clean = s.Telegram.remove(ctx, s.ChatID, one.Message) == nil && clean
+	}
+	for _, message := range d.Old {
+		clean = clean && (&Phone{}).takeAway(ctx, &s, message) == nil
 	}
 	if clean { // otherwise Telegram does not answer
 		(&Phone{Now: time.Now}).leave(ctx, &state, &s, time.Now())
@@ -738,14 +785,7 @@ func (p *Phone) show(ctx context.Context, state *State, s *Sender, now time.Time
 	if now.Before(p.nextShow) || !move && content == p.shown && now.Sub(p.shownAt) < panelEvery {
 		return
 	}
-	if move && d.Message != 0 {
-		if err := p.takeAway(ctx, s, d.Message); err != nil {
-			p.nextShow = now.Add(p.fail(state, err))
-			return
-		}
-		d.Message = 0
-	}
-	if d.Message != 0 {
+	if d.Message != 0 && !move {
 		gone, err := s.Telegram.edit(ctx, s.ChatID, d.Message, text, rows)
 		if err != nil {
 			p.nextShow = now.Add(p.fail(state, err))
@@ -755,13 +795,14 @@ func (p *Phone) show(ctx context.Context, state *State, s *Sender, now time.Time
 			d.Message = 0
 		}
 	}
-	if d.Message == 0 {
+	if d.Message == 0 || move {
+		// First the new one and then the old one goes, so the chat is never without buttons.
 		message, err := s.Telegram.sendKeys(ctx, s.ChatID, text, rows, d.Move != MoveLoud)
 		if err != nil {
 			p.nextShow = now.Add(p.fail(state, err))
 			return
 		}
-		d.Message = message
+		d.replace(message)
 		if move {
 			d.Move = ""
 		}

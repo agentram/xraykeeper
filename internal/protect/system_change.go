@@ -260,6 +260,7 @@ timedatectl set-timezone UTC`
 const greeting = `#!/bin/sh
 # Written by xraykeeper server protect. Delete this file to go back.
 # Greeting of XrayKeeper, version ` + greetingVersion + `
+[ -f /opt/xraykeeper/docker-compose.yml ] || exit 0
 version=""
 if [ -r /opt/xraykeeper/last-change ]; then read -r id at version </opt/xraykeeper/last-change; fi
 echo
@@ -280,7 +281,10 @@ cat >"` + greetingFile + `.new" <<'GREETING'
 ` + greeting + `GREETING
 chmod 0755 "` + greetingFile + `.new"
 mv -f "` + greetingFile + `.new" "` + greetingFile + `"
-if grep -qs '^ENABLED=1' ` + newsFile + `; then sed 's/^ENABLED=1/ENABLED=0/' ` + newsFile + ` | put ` + newsFile + `; fi`
+if grep -qs '^ENABLED=1' ` + newsFile + `; then
+  news=$(sed 's/^ENABLED=1/ENABLED=0/' ` + newsFile + `)
+  printf '%s\n' "$news" | put ` + newsFile + `
+fi`
 
 // journald deletes what is above the limit when it starts.
 const journalScript = settingScript + `back() { systemctl restart systemd-journald.service; }
