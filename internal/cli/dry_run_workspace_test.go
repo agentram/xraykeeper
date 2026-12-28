@@ -95,7 +95,13 @@ func TestDryRunCommandsLeaveEveryWorkspaceFileUnchanged(t *testing.T) {
 	t.Setenv("XRAYKEEPER_AGENT_TOKEN", "")
 	t.Setenv("XRAYKEEPER_PROXY_GEOSITE_PATH", "")
 	t.Setenv("XRAYKEEPER_PROXY_GEOIP_PATH", "")
-	geodata := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("geodata")) }))
+	geodata := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, geodataChecksumSuffix) {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte("geodata"))
+	}))
 	defer geodata.Close()
 	t.Setenv("XRAYKEEPER_PROXY_GEOSITE_URL", geodata.URL+"/geosite.dat")
 	t.Setenv("XRAYKEEPER_PROXY_GEOIP_URL", geodata.URL+"/geoip.dat")
