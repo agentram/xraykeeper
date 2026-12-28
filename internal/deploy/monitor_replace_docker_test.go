@@ -25,7 +25,7 @@ func (s *systemdServer) startOldMonitoring() {
 	s.sh("systemctl enable --quiet docker.socket docker.service && systemctl start docker.service && mkdir -p /usr/local/lib/docker/cli-plugins /srv/base")
 	for _, load := range []string{
 		"docker run --rm --platform " + platform + " --entrypoint cat docker:29-dind /usr/local/libexec/docker/cli-plugins/docker-compose | docker exec -i " + s.name + " sh -c 'cat > /usr/local/lib/docker/cli-plugins/docker-compose; chmod 0755 /usr/local/lib/docker/cli-plugins/docker-compose'",
-		"docker pull -q --platform " + platform + " " + testRegistry + " && docker save " + testRegistry + " | docker exec -i " + s.name + " docker load -q",
+		"{ docker image inspect --platform " + platform + " " + testRegistry + " >/dev/null 2>&1 || docker pull -q --platform " + platform + " " + testRegistry + "; } && docker save " + testRegistry + " | docker exec -i " + s.name + " docker load -q",
 		"docker run --rm --platform " + platform + " alpine:3.22 tar -c bin lib usr/lib etc | docker exec -i " + s.name + " tar -x -C /srv/base",
 	} {
 		if out, err := exec.CommandContext(s.t.Context(), "sh", "-c", load).CombinedOutput(); err != nil {
