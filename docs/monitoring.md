@@ -72,13 +72,17 @@ of memory: the service takes 11 MB, the timer another 11 MB for a moment every m
 
 1. In Telegram, open [@BotFather](https://t.me/BotFather), send `/newbot` and choose a name. It answers with a token.
    Take a new bot: one that another program uses is refused and left alone.
-   <!-- picture: the answer of BotFather with the token hidden -->
+
+   ![Chat with BotFather: /newbot, a name, a username, and the answer with the token](images/monitor-1-botfather.svg)
 2. Run `./xraykeeper monitor on --all` and paste the token. It is not shown.
-   <!-- picture: the terminal with the question and the link -->
+
+   ![Terminal: the question for the token, the link, and "The chat is connected"](images/monitor-2-terminal.svg)
 3. Open the link that appears and press Start. It works for 10 minutes and connects only your chat.
-   <!-- picture: the chat of the bot with the button Start -->
+
+   ![Chat of the new bot with the button Start](images/monitor-3-start.svg)
 4. Every server sends a test message.
-   <!-- picture: the test message and a message about a problem -->
+
+   ![Chat of the bot: a test message, a problem with the next command, and its end](images/monitor-4-messages.svg)
 
 That is all, also for servers that you add later. This computer does not have to reach Telegram; the servers do.
 
