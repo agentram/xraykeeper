@@ -109,7 +109,7 @@ func TestButtonsOnServersWithSystemd(t *testing.T) {
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj /CN=` + monitor.TelegramHost + ` -addext subjectAltName=DNS:` + monitor.TelegramHost + ` -days 2 -keyout key.pem -out cert.pem 2>/dev/null
 cp cert.pem /usr/local/share/ca-certificates/bot.crt && update-ca-certificates >/dev/null 2>&1
 echo '{"inbounds":[{"tag":"vless-reality","listen":"0.0.0.0","port":443,"streamSettings":{"realitySettings":{"serverNames":["example.com"],"shortIds":["01"],"privateKey":"` + monitorTestKeys()[0] + `"}}}]}' > /opt/xraykeeper/xray/config.json
-echo '{"users":[{"username":"anna","uuid":"00000000-0000-4000-8000-000000000001","effective_enabled":true}]}' > /srv/agent/users/status
+echo '{"users":[{"username":"anna","uuid":"00000000-0000-4000-8000-000000000001","enabled":true,"effective_enabled":true}]}' > /srv/agent/users/status
 docker stop -t 1 xraykeeper-xray >/dev/null; docker rm xraykeeper-xray >/dev/null
 docker run -d --name xraykeeper-xray --restart unless-stopped --label com.docker.compose.project=xraykeeper --label com.docker.compose.service=xray --label com.docker.compose.oneoff=False -p 8443:80 xraykeeper-test-nginx nginx -g 'daemon off; master_process off;' >/dev/null
 sed -i 's/^hosts:.*/hosts: files dns/' /etc/nsswitch.conf
