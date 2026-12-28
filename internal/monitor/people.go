@@ -317,11 +317,29 @@ func (p Peoples) deployed(srv model.Server) bool {
 	}
 	ids := util.ParseCSV(srv.RealityShortIDs)
 	found, accepts := false, meta.Kind != "reality"
+	// XHTTP next to TLS or REALITY has no public port of its own: the other profile opens the connection.
+	publicPort := func(own int) int {
+		front := ""
+		switch {
+		case profile == model.TransportProfileXHTTPTLS:
+			front = model.TransportProfileTLSSelfSNIWeb
+		case profile == model.TransportProfileXHTTPReality && own == 0:
+			front = model.TransportProfileRealityTCPVision
+		default:
+			return own
+		}
+		meta, _ := model.LookupTransportProfile(front)
+		for _, inbound := range config.Inbounds {
+			if inbound.Tag == meta.InboundTag {
+				return inbound.Port
+			}
+		}
+		return 0
+	}
 	for _, inbound := range config.Inbounds {
 		if inbound.Tag == meta.InboundTag {
 			found = inbound.Stream.XHTTP == nil || inbound.Stream.XHTTP.Path == path
-			// XHTTP next to TLS or REALITY has no port of its own: the other profile opens the connection.
-			if profile != model.TransportProfileXHTTPTLS && inbound.Port != 0 && inbound.Port != srv.TransportProfilePort(profile) {
+			if port := publicPort(inbound.Port); port != srv.TransportProfilePort(profile) {
 				found = false
 			}
 			mask := ""

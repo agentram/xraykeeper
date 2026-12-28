@@ -94,17 +94,19 @@ its next update; whoever uses a single link needs a new one.`,
 }
 
 func (a *App) cancelNewKeys(srv *model.Server) error {
-	if !srv.Waiting.Keys() {
-		fmt.Fprintf(a.output(), "no new keys wait for %s\n", srv.Name)
-		return nil
-	}
 	// An interrupted deploy can have brought them already, and then only another deploy makes all agree.
 	state, err := a.store.ServerDeployState(a.ctx, srv.ID)
 	if err != nil {
 		return err
 	}
-	if state.Deploy == model.DeployUnknown {
+	switch waits := srv.Waiting.Keys(); {
+	case waits && state.Deploy == model.DeployUnknown:
 		return fmt.Errorf("the last deploy of %s was interrupted, so the server can have the new keys already: run `xraykeeper deploy %s`", srv.Name, srv.Name)
+	case !waits && state.Deploy == model.DeployUnknown:
+		return fmt.Errorf("no new keys wait for %s, and its last deploy did not pass its check: keys that it brought cannot be taken back. Run `xraykeeper deploy %s`", srv.Name, srv.Name)
+	case !waits:
+		fmt.Fprintf(a.output(), "no new keys wait for %s\n", srv.Name)
+		return nil
 	}
 	if a.dryRun {
 		a.dryRunSummary()
@@ -205,6 +207,12 @@ func (a *App) linkNotes(request operations.Request) ([]operations.AccessNote, er
 		return nil, err
 	}
 	var notes []operations.AccessNote
+	if request.Action == "deploy" {
+		if srv.Waiting == nil {
+			return nil, nil
+		}
+		return a.waitingNotes(*srv)
+	}
 	next := *srv
 	next.Waiting = &model.WaitingSettings{}
 	release, err := a.store.ClosesToOlder(a.ctx, next)
@@ -219,16 +227,46 @@ func (a *App) linkNotes(request operations.Request) ([]operations.AccessNote, er
 	if request.Action == "server.profile.port" && len(request.Arguments) > 1 {
 		profile = model.NormalizeTransportProfile(request.Arguments[1])
 	}
-	if request.Action != "server.rotate-keys" {
+	// Keys that wait already come with the same deploy, and every link has them.
+	if request.Action != "server.rotate-keys" && !srv.Waiting.Keys() {
 		state, err := a.store.ServerDeployState(a.ctx, srv.ID)
 		if err != nil {
 			return nil, err
 		}
 		if state.Deployed.Known && !slices.Contains(state.Deployed.Enabled, profile) {
-			return notes, nil
+			if srv.Waiting == nil {
+				return notes, nil
+			}
+			people, err := a.waitingNotes(*srv)
+			return append(notes, people...), err
 		}
 	}
-	update, links, err := a.whoNeedsNewLinks(*srv)
+	people, err := a.peopleNotes(*srv)
+	return append(notes, people...), err
+}
+
+// waitingNotes says what a deploy does to the links of people because of the settings that wait for it.
+func (a *App) waitingNotes(srv model.Server) ([]operations.AccessNote, error) {
+	if !srv.Waiting.Keys() {
+		state, err := a.store.ServerDeployState(a.ctx, srv.ID)
+		if err != nil {
+			return nil, err
+		}
+		next := srv.AfterDeploy()
+		if state.Deployed.Known && !slices.ContainsFunc(state.Deployed.Enabled, func(profile string) bool {
+			return next.TransportProfilePort(profile) != srv.TransportProfilePort(profile) ||
+				(profile == model.TransportProfileHysteria2 && srv.Waiting.Hysteria2Obfs != nil)
+		}) {
+			return nil, nil
+		}
+	}
+	return a.peopleNotes(srv)
+}
+
+// peopleNotes names the people of a server whose links stop, by the way they get the new ones.
+func (a *App) peopleNotes(srv model.Server) ([]operations.AccessNote, error) {
+	var notes []operations.AccessNote
+	update, links, err := a.whoNeedsNewLinks(srv)
 	if err != nil {
 		return nil, err
 	}

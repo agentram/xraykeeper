@@ -565,7 +565,7 @@ func (d *deskControl) Prepare(ctx context.Context, request operations.Request) (
 		}
 	}
 	switch request.Action {
-	case "server.rotate-keys", "server.profile.port", "server.profile.obfuscation":
+	case "deploy", "server.rotate-keys", "server.profile.port", "server.profile.obfuscation":
 		if d.interactive {
 			break // the command itself says it
 		}

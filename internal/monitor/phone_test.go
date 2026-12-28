@@ -1,6 +1,7 @@
 package monitor
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdh"
 	"crypto/rand"
@@ -953,12 +954,18 @@ func TestLinksOfFormerSettingsAreNotGiven(t *testing.T) {
 	for profile, changes := range map[string]map[string]func(*model.Server){
 		model.TransportProfileVLESSEncXHTTP: {"key": func(s *model.Server) { s.VLESSServerDecryption = other }, "port": func(s *model.Server) { s.ProfilePorts = "vless-xhttp-vlessenc=20001" }},
 		model.TransportProfileHysteria2:     {"obfuscation": func(s *model.Server) { s.Hysteria2Obfs = "another" }, "no obfuscation": func(s *model.Server) { s.Hysteria2Obfs = "" }, "port": func(s *model.Server) { s.ProfilePorts = "hysteria2=20001" }},
-		model.TransportProfileXHTTPTLS:      {},
+		model.TransportProfileXHTTPTLS:      {"port": func(s *model.Server) { s.ProfilePorts = "main=20001" }},
+		model.TransportProfileXHTTPReality:  {"port": func(s *model.Server) { s.ProfilePorts = "main=20001" }},
 	} {
 		srv := base
 		srv.PrimaryProfile, srv.EnabledProfiles = profile, profile
 		if profile == model.TransportProfileXHTTPTLS {
 			srv.EnabledProfiles += "," + model.TransportProfileTLSSelfSNIWeb
+		}
+		if profile == model.TransportProfileXHTTPReality {
+			srv.EnabledProfiles += "," + model.TransportProfileRealityTCPVision
+			srv.RealityPrivateKey = base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32))
+			srv.RealityPublicKey = publicKey(srv.RealityPrivateKey)
 		}
 		gives := func(runs model.Server) bool {
 			t.Helper()

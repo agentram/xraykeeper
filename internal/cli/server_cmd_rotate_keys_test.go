@@ -302,8 +302,18 @@ func TestDeskKnowsWhatWaits(t *testing.T) {
 	if got := notes(operations.Request{Action: "server.rotate-keys", Values: map[string]string{"cancel": "true"}, Arguments: []string{"old-name"}}); len(got) > 0 {
 		t.Errorf("taking keys back changes nothing for people: %v", got)
 	}
+	deploy := operations.Request{Action: "deploy", Arguments: []string{"old-name"}}
+	if got := notes(deploy); len(got) > 0 {
+		t.Errorf("nothing waits, so the deploy changes no link: %v", got)
+	}
 	if out, err := f.command("rotate-keys", "old-name"); err != nil {
 		t.Fatalf("%v\n%s", err, out)
+	}
+	// The keys come with every deploy now, also with the one after a change that no link has.
+	for _, request := range []operations.Request{deploy, {Action: "server.profile.obfuscation", Arguments: []string{"old-name", "on"}}} {
+		if got := notes(request); !slices.Contains(got[api.NoteLinksEnd], "active") {
+			t.Errorf("%s with waiting keys: %v", request.Action, got)
+		}
 	}
 	st := f.open(f.old)
 	srv, _ := f.state()

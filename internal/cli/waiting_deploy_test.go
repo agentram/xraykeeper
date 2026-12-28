@@ -119,3 +119,23 @@ func TestPoolOperationLeavesNewKeysOfTheEntry(t *testing.T) {
 	}
 	f.stillWaits(t, was)
 }
+
+// TestKeysOfADeployThatFailedItsCheckStay: the server has them, so "--cancel" must not say that all is as before.
+func TestKeysOfADeployThatFailedItsCheckStay(t *testing.T) {
+	clearSettingVariables(t)
+	f := newUpdateFixture(t).installed()
+	was := f.newKeysWait(t, f.main.ID)
+	if out, err := f.run(t, "deploy", "main"); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if out, err := f.run(t, "server", "rotate-keys", "main", "--cancel"); err != nil || !strings.Contains(out, "no new keys wait") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	// What Desk does when the check after the deploy fails.
+	if err := f.app.store.ClearDeploySettings(f.app.ctx, was.ID); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := f.run(t, "server", "rotate-keys", "main", "--cancel"); err == nil || !strings.Contains(err.Error(), "cannot be taken back") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}
