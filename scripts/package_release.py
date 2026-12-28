@@ -5,7 +5,7 @@ parts (SBOM) and checksums.txt.
 Usage: package_release.py --out DIR [--only macos-arm64 ...]
 
 File names carry no version, so https://github.com/agentram/xraykeeper/releases/latest/download/<file>
-always gives the newest release. The same tree and Go version give the same bytes.
+always gives the newest release. The same commit and Go version give the same bytes.
 """
 import argparse
 import gzip

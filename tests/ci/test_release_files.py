@@ -57,6 +57,9 @@ class ReleaseNotesTest(unittest.TestCase):
         runners = json.loads(re.search(r"runs-on: \$\{\{ fromJSON\('(.*?)'\)", workflow).group(1))
         tried = json.loads(re.search(r"\|\| '(\[.*?\])'", workflow).group(1))
         self.assertEqual(sorted(tried), sorted(package_release.TARGETS))
+        # A pull request has no inputs, and in GitHub's expressions nothing == false is true.
+        self.assertIn("fromJSON(format('{0}', inputs.macos) == 'false' && ", workflow)
+        self.assertNotIn("inputs.macos == false", workflow)
         self.assertEqual(sorted(runners), sorted(package_release.TARGETS))
 
     def test_unknown_version_fails(self):

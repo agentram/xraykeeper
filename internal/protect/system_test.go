@@ -28,6 +28,7 @@ func TestSettings(t *testing.T) {
 		"new server, speed":             {parse(t, bare), Options{}, SettingCongestion, Planned, "bbr instead of cubic"},
 		"speed, already set":            {parse(t, bare, "CONGESTION=cubic", "CONGESTION=bbr"), Options{}, SettingCongestion, Ready, "is bbr"},
 		"speed, cubic by somebody":      {parse(t, bare, "SYSCTL_READ=1", "SYSCTL_READ=1\nSYSCTL=/etc/sysctl.conf net.ipv4.tcp_congestion_control cubic"), Options{}, SettingCongestion, Ready, "/etc/sysctl.conf"},
+		"speed, not loaded yet":         {parse(t, bare, "SYSCTL_READ=1", "SYSCTL_READ=1\nSYSCTL=/etc/sysctl.conf net.ipv4.tcp_congestion_control bbr"), Options{}, SettingCongestion, Ready, "is cubic, but somebody set bbr in /etc/sysctl.conf"},
 		"speed, a kernel without BBR":   {parse(t, bare, "BBR=1\n", ""), Options{}, SettingCongestion, Kept, "no BBR"},
 		"new server, greeting":          {parse(t, bare), Options{}, SettingGreeting, Planned, "open problems"},
 		"greeting, news of Ubuntu":      {parse(t, bare, "GREETING=none", "GREETING=1\nMOTD_NEWS=1"), Options{}, SettingGreeting, Planned, "no news of Ubuntu"},

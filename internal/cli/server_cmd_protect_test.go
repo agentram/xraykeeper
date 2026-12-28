@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -43,7 +45,7 @@ func (h *protectedHost) system() string {
 	} else {
 		facts += "KERNEL_PANIC=10\n"
 	}
-	facts += "GREETING=1\nTIME=Timezone=Etc/UTC\n"
+	facts += "GREETING=1\nCONGESTION=bbr\nTIME=Timezone=Etc/UTC\n"
 	if !h.missing["journal"] {
 		facts += "JOURNAL=/etc/systemd/journald.conf SystemMaxUse 1G\n"
 	}
@@ -90,6 +92,8 @@ func (h *protectedHost) answer(cfg ssh.Config, cmd string) (ssh.Result, error, b
 	switch {
 	case refused:
 		return ssh.Result{}, errors.New("permission denied"), true
+	case h.fault == "slow":
+		return ssh.Result{}, fmt.Errorf("ssh exec: %w", exec.Command("sh", "-c", "exit 124").Run()), true
 	case h.fault == "network" && h.changed > 0:
 		return ssh.Result{}, lost, true
 	case cfg.KeyOnly && cmd == "true":
@@ -161,6 +165,14 @@ func newProtectFixture(t *testing.T, host *protectedHost) *updateFixture {
 	return f
 }
 
+func TestServerProtectOnASlowServer(t *testing.T) {
+	f := newProtectFixture(t, &protectedHost{fault: "slow"})
+	out, err := f.run(t, "--dry-run", "server", "protect", "main")
+	if err == nil || !strings.Contains(err.Error(), "did not finish the check in 30 seconds") || !strings.Contains(err.Error(), "/etc/hosts") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
 func TestServerProtect(t *testing.T) {
 	host := &protectedHost{passwords: true}
 	f := newProtectFixture(t, host)
@@ -207,7 +219,7 @@ func TestServerProtectChangesSettings(t *testing.T) {
 	host := &protectedHost{passwords: true, missing: map[string]bool{"journal": true, "panic": true}, journalFails: true, dockerOff: true}
 	f := newProtectFixture(t, host)
 	out, err := f.run(t, "--dry-run", "server", "protect", "main")
-	if err != nil || !host.missing["panic"] || !strings.Contains(out, "[will change] System settings: 2 of 9 settings change") || !strings.Contains(out, "      [will change] Journal: at most 200 MB") || !strings.Contains(out, "[stays as it is] Restart of Docker") {
+	if err != nil || !host.missing["panic"] || !strings.Contains(out, "[will change] System settings: 2 of 10 settings change") || !strings.Contains(out, "      [will change] Journal: at most 200 MB") || !strings.Contains(out, "[stays as it is] Restart of Docker") {
 		t.Fatalf("dry run: %v\n%s", err, out)
 	}
 	out, err = f.run(t, "server", "protect", "main", "--yes")

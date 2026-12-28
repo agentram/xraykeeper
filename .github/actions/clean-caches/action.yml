@@ -1,7 +1,7 @@
 name: Clean the caches
 description: >-
   GitHub keeps 10 GB of caches for a repository and then drops the oldest, useful or not. This deletes the ones of
-  closed pull requests, and the ones that nobody used for two days and that have a newer copy or no open branch.
+  closed pull requests, and the ones that nobody used for two days and that have a newer copy or belong to another branch than main.
 
 runs:
   using: composite
@@ -14,7 +14,7 @@ runs:
         gh api --paginate "repos/$GITHUB_REPOSITORY/actions/caches?per_page=100" --jq '.actions_caches[]' | jq -s . > "$RUNNER_TEMP/caches.json"
         open="$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls?state=open&per_page=100" --jq '.[].number' | jq -s .)"
         jq -r --argjson open "$open" '
-          def name: .key | sub("-[0-9a-f]{16,}.*$"; "");
+          def name: .key | sub("-([0-9a-f]{16,}|[0-9]{4}-[0-9]{2}-[0-9]{2}).*$"; "");
           def idle: now - (.last_accessed_at | sub("\\.[0-9]+"; "") | fromdate) > 2 * 86400;
           . as $all | .[] | . as $cache | select(
             if .ref | startswith("refs/pull/") then (.ref | split("/")[2] | tonumber) as $pull | $open | index($pull) | not

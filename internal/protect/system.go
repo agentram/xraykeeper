@@ -215,7 +215,17 @@ func setBy(all []assignment, file string) bool {
 	return slices.ContainsFunc(all, func(a assignment) bool { return a.file == file })
 }
 
-func settingReady(text string) Setting      { return Setting{State: Ready, Text: text} }
+func settingReady(text string) Setting { return Setting{State: Ready, Text: text} }
+
+// settingChosen leaves a value that somebody set, also one that the server did not load yet.
+func settingChosen(key, now string, theirs assignment) Setting {
+	text := fmt.Sprintf("%s is %s, and somebody set it in %s", key, now, theirs.file)
+	if theirs.value != now {
+		text = fmt.Sprintf("%s is %s, but somebody set %s in %s: it holds after a restart or `sudo sysctl --system`", key, now, theirs.value, theirs.file)
+	}
+	return settingReady(text)
+}
+
 func settingKept(text, next string) Setting { return Setting{State: Kept, Text: text, Next: next} }
 func settingUnknown(text string) Setting {
 	return Setting{State: Kept, Text: text, unknown: true}
@@ -467,7 +477,7 @@ func (f Facts) swappinessSetting() Setting {
 	case s.swappiness != swapDefault:
 		return settingReady(fmt.Sprintf("%s is %d", swapKey, s.swappiness))
 	case theirs.value != "":
-		return settingReady(fmt.Sprintf("%s is %d, and somebody set it in %s", swapKey, s.swappiness, theirs.file))
+		return settingChosen(swapKey, strconv.FormatInt(s.swappiness, 10), theirs)
 	case s.Container || !slices.Contains(s.writable, SettingSwappiness):
 		return settingKept(foreignKernel, "")
 	}
@@ -483,7 +493,7 @@ func (f Facts) congestionSetting() Setting {
 	case s.congestion != paceDefault:
 		return settingReady(paceKey + " is " + s.congestion)
 	case theirs.value != "":
-		return settingReady(fmt.Sprintf("%s is %s, and somebody set it in %s", paceKey, s.congestion, theirs.file))
+		return settingChosen(paceKey, s.congestion, theirs)
 	case s.Container || !slices.Contains(s.writable, SettingCongestion):
 		return settingKept(foreignKernel, "")
 	case !s.bbr:
