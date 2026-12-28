@@ -64,6 +64,20 @@ Settings of the minimal profile, saved with [`server set-settings`](upgrades.md#
 - `SECURITY_PROFILE=minimal|strict|off` (default `minimal`)
 - `THREAT_DNS_SERVERS` (default `9.9.9.9,149.112.112.112`)
 
+The servers in `THREAT_DNS_SERVERS` are asked without encryption, so the network of the provider can read which names
+your users look up. An address that starts with `https://` is asked with encryption (DNS over HTTPS):
+
+```bash
+./xraykeeper server set-settings <server> THREAT_DNS_SERVERS=https://9.9.9.9/dns-query,https://149.112.112.112/dns-query
+./xraykeeper deploy <server>
+```
+
+- Write the full address with its path, and better an IP address than a name: the name itself would be looked up
+  without encryption.
+- In our test of 40 sites, three times each, a lookup took 14 ms with and without encryption (median). Only the first
+  one after a start of Xray took longer, about 100 ms instead of 20 to 30 ms.
+- Port 443 to the DNS server must be open. Xray does not go back to unencrypted lookups by itself.
+
 Minimal profile runtime controls include:
 
 - `protocol: ["bittorrent"] -> outboundTag: "block"`

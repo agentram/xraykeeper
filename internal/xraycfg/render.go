@@ -255,7 +255,7 @@ func RenderServerJSON(spec Spec) ([]byte, error) {
 			"queryStrategy": "UseIPv4",
 			"servers":       spec.ThreatDNSServers,
 		}
-		if hasPrivateDNS(spec) {
+		if needsDNSOutbound(spec) {
 			dns["tag"] = dnsTag
 			cfg.Outbounds = append(cfg.Outbounds, freedomOutbound(dnsTag))
 		}
@@ -712,8 +712,8 @@ func ValidateSpec(spec Spec) error {
 			if server == "" {
 				return fmt.Errorf("threat dns servers must not contain empty values")
 			}
-			if strings.Contains(server, "://") {
-				return fmt.Errorf("threat dns server %q must not contain URI scheme", server)
+			if err := CheckDNSServer(server); err != nil {
+				return err
 			}
 		}
 	}
