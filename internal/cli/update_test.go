@@ -169,6 +169,8 @@ func (f *updateFixture) remoteExec(cfg ssh.Config, _ time.Duration, cmd string) 
 		return ssh.Result{Stdout: "none\n"}, nil
 	case cmd == serverSettingsCommand():
 		return ssh.Result{Stdout: plainSettingsAnswer}, nil
+	case cmd == deploy.NewGrafanaPasswordCommand():
+		return ssh.Result{Stdout: "GRAFANA_PASSWORD_END\n"}, nil // Grafana ran here before
 	case cmd == serverConfigCommand():
 		return ssh.Result{Stdout: f.config() + "\n" + serverConfigEnd + "\n"}, nil
 	case cmd == runtimeVersionsCommand:
