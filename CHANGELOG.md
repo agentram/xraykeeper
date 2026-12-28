@@ -4,6 +4,49 @@ All notable changes to this project will be documented in this file.
 
 The format is based on Keep a Changelog and this repository uses plain semantic versions without a `v` prefix.
 
+## 2.7.0
+
+Own ports and keys of a server:
+
+- Every method can have its own port: `xraykeeper server profile port <server> <profile> <port>`, or `--port` with
+  `server profile enable`. A new server gets random ports for the XHTTP methods without REALITY instead of the common 13179 and 13180;
+  present servers keep theirs. TLS stays on 443/tcp. REALITY can leave it, with a warning, but not behind an entry
+  server or where subscriptions are delivered (#222).
+- Every new server gets its own REALITY key, short ID, VLESS Encryption key and agent token. Present servers keep
+  theirs (#165).
+- `xraykeeper server rotate-keys <server>` makes new keys, for a copy of the workspace or a server that got into other
+  hands. It names the people whose subscription updates by itself and those who need a new link. `--cancel` takes the
+  keys back before the deploy; `--same-as` gives a server the REALITY key of its pool, and docs/ha.md has the order (#165).
+- New ports, keys and the obfuscation wait for the next deploy. Until then links and subscriptions keep what the server
+  runs, and a deploy that fails brings the former values back (#222, #165).
+- **Notice:** once a workspace has one of these settings, only 2.7.0 or later opens it, also after the setting is
+  undone. Update the command line and XrayKeeper Desk on every computer first.
+
+Hysteria2 where it is blocked:
+
+- `xraykeeper server profile obfuscation <server> on` hides Hysteria2 behind a generated password (Salamander), for
+  networks that recognize and block QUIC. Links, QR codes and every format of the subscription carry it. It is off until
+  you turn it on. XrayKeeper Tunnel does not know it yet and gets another method (#185).
+
+Safer downloads and names:
+
+- Fixed: an HA entry server could not look up names itself, so sites that should open directly did not open when the app
+  sent a name. Deploy the entry server to get the fix (#198).
+- Lists of addresses for an entry server are compared with the checksum of their publisher. A damaged list, or one that
+  suddenly halves or doubles, is not used: the last good copy stays (#198).
+- `THREAT_DNS_SERVERS` accepts encrypted DNS such as `https://9.9.9.9/dns-query`. The default stays the same (#198).
+- `doctor` names the date of its list of known security problems and warns when the list is older than 90 days (#198).
+- `update` also names a newer stable Xray, without installing it. `--offline` asks GitHub for nothing (#198).
+- Monitoring with Grafana that starts for the first time gets a random password. Present servers keep theirs (#198).
+- GitHub attests which workflow and commit built the files of a release:
+  `gh attestation verify <file> --repo agentram/xraykeeper` (#198).
+
+Smaller things:
+
+- `user list`, the metrics and the Telegram bot count blocked BitTorrent by person for 7 days (#221).
+- When Telegram gives a group a new number, `monitor status` names that as the reason why messages do not get out (#221).
+- `server init` on a server that is out of use says how to go on (#221).
+
 ## 2.6.0
 
 Monitoring without Prometheus:
