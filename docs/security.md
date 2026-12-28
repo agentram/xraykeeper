@@ -282,6 +282,26 @@ The database records which version of XrayKeeper may use it. When a later versio
 yours would damage, yours stops and names the version that it needs. Releases before 1.24.0 do not
 check this, so update the command line and XrayKeeper Desk together.
 
+### Replace the keys of a server
+
+Every server that you add has its own REALITY key, short ID and VLESS Encryption key, and its own token for the
+agent. Servers from before 2.7.0 can share them; whoever copies one of those servers knows the keys of all.
+
+Replace the keys of a server when somebody else could read its files, or when it still shares them:
+
+```bash
+xraykeeper server rotate-keys <server>
+xraykeeper deploy <server>
+```
+
+The first command changes nothing on the server. It names the people who need a new link, and `--cancel` takes the
+new keys back until the deploy. After the deploy the old links of this server stop working. A subscription gets the
+new ones with its next update, and until then its other servers go on working. If the deploy fails, the server
+returns to its backup with the old keys, and the new ones wait again.
+
+After `server restore` with a backup from before the replacement the server has the old keys: run
+`xraykeeper deploy <server>`. Servers behind one entry server need [another order](ha.md#new-keys-for-a-pool).
+
 ### Encrypt the server keys
 
 By default the private keys of the servers, their settings and the addresses of the subscriptions are plain text in
