@@ -203,7 +203,13 @@ Releases cannot be changed after they are published, and GitHub signs the list o
 gh release verify-asset <version> xraykeeper-macos-arm64.tar.gz -R agentram/xraykeeper
 ```
 
-Without it, download `checksums.txt` from the same release into the same folder:
+From 2.7.0 on GitHub also proves which workflow and commit of this repository built a file:
+
+```bash
+gh attestation verify xraykeeper-macos-arm64.tar.gz --repo agentram/xraykeeper
+```
+
+Without the GitHub CLI, download `checksums.txt` from the same release into the same folder:
 
 ```bash
 shasum -a 256 --ignore-missing -c checksums.txt
