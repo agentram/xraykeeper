@@ -133,9 +133,6 @@ func TestNewServerInheritsClientPolicyAndExistingUsers(t *testing.T) {
 			if user.UUID != original.UUID || user.Email != original.Email || user.Enabled != original.Enabled {
 				t.Fatal("existing user identity changed on server add")
 			}
-			if err := app.ensureRealityParity(); err != nil {
-				t.Fatalf("per-server client policies must not require equal values: %v", err)
-			}
 		})
 	}
 }

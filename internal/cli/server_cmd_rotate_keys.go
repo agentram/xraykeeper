@@ -1,0 +1,185 @@
+package cli
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+
+	"xraykeeper/internal/model"
+	"xraykeeper/internal/subscription"
+
+	"github.com/spf13/cobra"
+)
+
+func (a *App) newServerRotateKeysCmd() *cobra.Command {
+	var sameAs string
+	var cancel bool
+	cmd := &cobra.Command{
+		Use:   "rotate-keys <server>",
+		Short: "Prepare new keys for a server; the next deploy brings them",
+		Long: `Make new keys for one server: the REALITY key and short ID, the VLESS Encryption key if the server has one,
+and the token of its agent. Nothing changes on the server until its next deploy, and --cancel takes the new
+keys back until then.
+
+After the deploy the links that people have for this server stop working. A subscription gets the new ones with
+its next update; whoever uses a single link needs a new one.`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(_ *cobra.Command, args []string) error {
+			srv, err := a.store.GetServerByName(a.ctx, args[0])
+			if err != nil {
+				return err
+			}
+			if cancel {
+				if sameAs != "" {
+					return usagef("--cancel takes no other option")
+				}
+				return a.cancelNewKeys(srv)
+			}
+			if err := a.refusePoolKeys(*srv); err != nil {
+				return err
+			}
+			var keys model.WaitingSettings
+			if sameAs != "" {
+				other, err := a.store.GetServerByName(a.ctx, sameAs)
+				if err != nil {
+					return err
+				}
+				if other.ID == srv.ID {
+					return usagef("--same-as needs another server")
+				}
+				next := other.AfterDeploy()
+				keys.RealityPrivateKey, keys.RealityPublicKey, keys.RealityShortIDs = next.RealityPrivateKey, next.RealityPublicKey, next.RealityShortIDs
+				if have := srv.AfterDeploy(); have.RealityPrivateKey == keys.RealityPrivateKey && have.RealityShortIDs == keys.RealityShortIDs {
+					fmt.Fprintf(a.output(), "%s already has the REALITY key of %s\n", srv.Name, other.Name)
+					return nil
+				}
+			} else {
+				if srv.LastDeployAt == nil {
+					return fmt.Errorf("%s was not deployed yet, so nobody has its keys: there is nothing to replace", srv.Name)
+				}
+				if keys, err = a.newServerKeys(*srv); err != nil {
+					return err
+				}
+			}
+			if err := a.sayWhoNeedsNewLinks(*srv); err != nil {
+				return err
+			}
+			if a.dryRun {
+				a.dryRunSummary()
+				return nil
+			}
+			*srv = srv.WaitForKeys(keys)
+			if err := a.warnOlderPrograms(*srv); err != nil {
+				return err
+			}
+			if err := a.store.UpdateServer(a.ctx, srv); err != nil {
+				return err
+			}
+			if srv.Waiting == nil {
+				fmt.Fprintf(a.output(), "%s has the REALITY key of %s\n", srv.Name, sameAs)
+				return nil
+			}
+			fmt.Fprintf(a.output(), "new keys of %s wait for its next deploy; until then everything works as before\nnext: xraykeeper deploy %s\nto take them back: xraykeeper server rotate-keys %s --cancel\n", srv.Name, srv.Name, srv.Name)
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&sameAs, "same-as", "", "Take the REALITY key of this server, for a pool behind one entry server")
+	cmd.Flags().BoolVar(&cancel, "cancel", false, "Take back new keys that were not deployed yet")
+	return cmd
+}
+
+func (a *App) cancelNewKeys(srv *model.Server) error {
+	if !srv.Waiting.Keys() {
+		fmt.Fprintf(a.output(), "no new keys wait for %s\n", srv.Name)
+		return nil
+	}
+	// An interrupted deploy can have brought them already, and then only another deploy makes all agree.
+	state, err := a.store.ServerDeployState(a.ctx, srv.ID)
+	if err != nil {
+		return err
+	}
+	if state.Deploy == model.DeployUnknown {
+		return fmt.Errorf("the last deploy of %s was interrupted, so the server can have the new keys already: run `xraykeeper deploy %s`", srv.Name, srv.Name)
+	}
+	if a.dryRun {
+		a.dryRunSummary()
+		return nil
+	}
+	*srv = srv.WithoutWaitingKeys()
+	if err := a.store.UpdateServer(a.ctx, srv); err != nil {
+		return err
+	}
+	fmt.Fprintf(a.output(), "%s keeps its present keys\n", srv.Name)
+	return nil
+}
+
+// refusePoolKeys stops new keys for a server that an entry server uses: they must be the same in the whole
+// pool, and the entry has to know them at the same moment.
+func (a *App) refusePoolKeys(srv model.Server) error {
+	entries, err := a.store.BackendEntryServers(a.ctx, srv.ID)
+	if err != nil || len(entries) == 0 {
+		return err
+	}
+	return fmt.Errorf("%s is behind an entry server, and all servers there have the same key. Take it out first; docs/ha.md has the order without an interruption", srv.Name)
+}
+
+func (a *App) newServerKeys(srv model.Server) (model.WaitingSettings, error) {
+	var keys model.WaitingSettings
+	var err error
+	if keys.RealityPrivateKey, keys.RealityPublicKey, err = generateX25519Pair(); err != nil {
+		return keys, err
+	}
+	keys.RealityShortIDs = randomShortID()
+	if keys.AgentToken, err = newRandomToken(32); err != nil {
+		return keys, err
+	}
+	if srv.VLESSServerDecryption != "" && !a.dryRun {
+		keys.VLESSClientEncryption, keys.VLESSServerDecryption, err = a.generateVLESSEncryptionPair(srv)
+	}
+	return keys, err
+}
+
+// sayWhoNeedsNewLinks names the people of a server by the way they get its new keys.
+func (a *App) sayWhoNeedsNewLinks(srv model.Server) error {
+	if srv.LastDeployAt == nil {
+		return nil
+	}
+	users, err := a.store.ListUsers(a.ctx, srv.ID)
+	if err != nil {
+		return err
+	}
+	var bundles []subscription.Bundle
+	store, err := subscription.Open(a.managedBundleDir())
+	switch {
+	case err == nil:
+		defer store.Close()
+		if bundles, err = store.All(); err != nil {
+			return err
+		}
+	case !errors.Is(err, os.ErrNotExist):
+		return err
+	}
+	var update, links []string
+	for _, u := range users {
+		if !effectiveUserEnabled(u) {
+			continue
+		}
+		subscribed := false
+		for _, b := range bundles {
+			subscribed = subscribed || b.BelongsTo(u.Username, u.UUID)
+		}
+		if subscribed {
+			update = append(update, u.Username)
+		} else {
+			links = append(links, u.Username)
+		}
+	}
+	if len(update) > 0 {
+		a.warn(srv.Name, "after the deploy these people cannot use this server until their app updates the subscription: %s", strings.Join(update, ", "))
+	}
+	if len(links) > 0 {
+		a.warn(srv.Name, "after the deploy these people need a new link: %s", strings.Join(links, ", "))
+	}
+	return nil
+}

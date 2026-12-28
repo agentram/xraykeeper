@@ -165,82 +165,15 @@ func TestMaterializePreservesExistingServerStyledEmail(t *testing.T) {
 	}
 }
 
-func TestEnsureRealityParityForServers(t *testing.T) {
-	t.Parallel()
-
-	base := model.Server{
-		Name:              "a",
-		RealityPrivateKey: "priv",
-		RealityPublicKey:  "pub",
-		RealityShortIDs:   "id",
-		RealityServerName: "www.microsoft.com",
-		RealityTarget:     "www.microsoft.com:443",
-		ProxyServiceUUID:  "svc-a",
-	}
-	other := base
-	other.Name = "b"
-	other.ProxyServiceUUID = "svc-b"
-	other.RealityServerName = "www.trip.com"
-	other.RealityTarget = "www.trip.com:443"
-	if err := ensureRealityParityForServers([]model.Server{base, other}); err != nil {
-		t.Fatalf("expected per-server target/SNI to be allowed, got %v", err)
-	}
-	other.RealityPublicKey = "pub-drift"
-	if err := ensureRealityParityForServers([]model.Server{base, other}); err == nil {
-		t.Fatalf("expected parity error")
-	}
-}
-
-func TestEnsureRealityParityIgnoresDisabledServers(t *testing.T) {
+// TestNewServerHasItsOwnKeys: it takes the address that REALITY shows from the others, and no key.
+func TestNewServerHasItsOwnKeys(t *testing.T) {
 	t.Parallel()
 
 	app := newGlobalUsersTestApp(t)
 	base := addGlobalUsersTestServer(t, app.store, "base")
-	disabled := addGlobalUsersTestServer(t, app.store, "disabled")
-	disabled.Enabled = false
-	disabled.RealityPublicKey = "drift"
-	if err := app.store.UpdateServer(app.ctx, disabled); err != nil {
-		t.Fatalf("update disabled server: %v", err)
-	}
-	if err := app.ensureRealityParity(); err != nil {
-		t.Fatalf("ensureRealityParity should ignore disabled servers; base=%+v disabled=%+v err=%v", base, disabled, err)
-	}
-}
-
-func TestServerAddInheritsRealityBaselineWhenNotProvided(t *testing.T) {
-	t.Parallel()
-
-	app := newGlobalUsersTestApp(t)
-	base := addGlobalUsersTestServer(t, app.store, "base")
-
-	cmd := app.serverCmd()
-	cmd.SetArgs([]string{"add", "--name", "new", "--host", "10.0.0.2", "--domain", "new.example.com"})
-	if err := cmd.Execute(); err != nil {
-		t.Fatalf("server add failed: %v", err)
-	}
-	got, err := app.store.GetServerByName(app.ctx, "new")
-	if err != nil {
-		t.Fatalf("load new server: %v", err)
-	}
-	if got.RealityPrivateKey != base.RealityPrivateKey ||
-		got.RealityPublicKey != base.RealityPublicKey ||
-		got.RealityShortIDs != base.RealityShortIDs ||
-		got.RealityServerName != base.RealityServerName ||
-		got.RealityTarget != base.RealityTarget {
-		t.Fatalf("expected inherited reality settings, got %+v", got)
-	}
-}
-
-func TestServerAddInheritsVLESSEncryptionFromPopulatedClusterMember(t *testing.T) {
-	t.Parallel()
-
-	app := newGlobalUsersTestApp(t)
-	_ = addGlobalUsersTestServer(t, app.store, "empty")
-	populated := addGlobalUsersTestServer(t, app.store, "populated")
-	populated.VLESSClientEncryption = testVLESSClientEncryption
-	populated.VLESSServerDecryption = testVLESSServerDecryption
-	if err := app.store.UpdateServer(app.ctx, populated); err != nil {
-		t.Fatalf("set cluster encryption pair: %v", err)
+	base.VLESSClientEncryption, base.VLESSServerDecryption = testVLESSClientEncryption, testVLESSServerDecryption
+	if err := app.store.UpdateServer(app.ctx, base); err != nil {
+		t.Fatal(err)
 	}
 
 	cmd := app.serverCmd()
@@ -252,31 +185,14 @@ func TestServerAddInheritsVLESSEncryptionFromPopulatedClusterMember(t *testing.T
 	if err != nil {
 		t.Fatalf("load new server: %v", err)
 	}
-	if got.VLESSClientEncryption != testVLESSClientEncryption || got.VLESSServerDecryption != testVLESSServerDecryption {
-		t.Fatalf("new server did not inherit populated VLESS Encryption pair: %+v", got)
+	if got.RealityServerName != base.RealityServerName || got.RealityTarget != base.RealityTarget {
+		t.Errorf("the address of REALITY was not taken over: %s, %s", got.RealityServerName, got.RealityTarget)
 	}
-}
-
-func TestServerAddRejectsRealityMismatchAgainstBaseline(t *testing.T) {
-	t.Parallel()
-
-	app := newGlobalUsersTestApp(t)
-	_ = addGlobalUsersTestServer(t, app.store, "base")
-
-	cmd := app.serverCmd()
-	cmd.SetArgs([]string{
-		"add",
-		"--name", "bad",
-		"--host", "10.0.0.3",
-		"--domain", "bad.example.com",
-		"--reality-public-key", "different",
-	})
-	err := cmd.Execute()
-	if err == nil {
-		t.Fatalf("expected mismatch error")
+	if got.RealityPrivateKey == base.RealityPrivateKey || got.RealityPublicKey == base.RealityPublicKey || got.RealityShortIDs == base.RealityShortIDs {
+		t.Error("the new server shares a REALITY key")
 	}
-	if !strings.Contains(err.Error(), "reality-public-key") {
-		t.Fatalf("unexpected error: %v", err)
+	if got.VLESSServerDecryption != "" || len(got.AgentToken) < 32 {
+		t.Error("the new server shares a VLESS Encryption key, or has no token of its own")
 	}
 }
 

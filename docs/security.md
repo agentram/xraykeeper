@@ -7,8 +7,8 @@ What XrayKeeper opens, blocks and stores, and how to keep it safe.
 Recommended host model:
 
 - Xray (`VLESS + REALITY`) on `443/tcp`
-- Optional XHTTP fallback profile on `13179/tcp`
-- Optional VLESS Encryption + XHTTP profile on `13180/tcp`
+- Optional XHTTP fallback profile on a port of its own
+- Optional VLESS Encryption + XHTTP profile on a port of its own
 - Optional XHTTP + REALITY profile on `443/tcp`, or on `8443/tcp` next to the TLS profile
 - Optional XHTTP + TLS profile on a secret path of the TLS profile; [a CDN in front](transports.md#through-a-cdn) can see user IDs and destinations
 - Optional Hysteria2 profile on `443/udp`, with the certificate of the domain
@@ -26,8 +26,7 @@ Public surface should stay minimal:
 - Optional HTTP challenge port (`80/tcp`) for the certificate of the TLS profile and Hysteria2; something answers there only during a check
 - Optional Hysteria2 port (`443/udp`) when that profile is enabled
 - Optional XHTTP + REALITY port (`8443/tcp`) when that profile is enabled next to the TLS profile
-- Optional XHTTP fallback port (`13179/tcp`) when that profile is enabled
-- Optional VLESS Encryption + XHTTP port (`13180/tcp`) when that profile is enabled
+- Optional ports of the two XHTTP fallback profiles, [different on every server](transports.md#ports), when those profiles are enabled
 - SSH (`22/tcp`)
 
 Internal-only surfaces:
@@ -139,9 +138,9 @@ Users need new links only when they switch to this profile.
 
 ## Optional VLESS Encryption + XHTTP
 
-`vless-xhttp-vlessenc` is the encrypted XHTTP fallback on `13180/tcp`. It uses Xray's VLESS Encryption key agreement and replay protection, but it is not a replacement for testing the transport against the client networks that matter to you.
+`vless-xhttp-vlessenc` is the encrypted XHTTP fallback on [a port of its own](transports.md#ports). It uses Xray's VLESS Encryption key agreement and replay protection, but it is not a replacement for testing the transport against the client networks that matter to you.
 
-Allow `13180/tcp` in the panel of the provider. A firewall that `server protect` turned on gets the port with the next deploy. Then follow [enable and test](transports.md#enable-and-test).
+Allow its port in the panel of the provider. A firewall that `server protect` turned on gets the port with the next deploy. Then follow [enable and test](transports.md#enable-and-test).
 
 The generated client link contains an `encryption` value. The matching server `decryption` value stays in the local workspace, encrypted when a [secret key](#encrypt-the-server-keys) is set, and must never be sent to users, logged, or pasted into a client. The confirmed clients are XrayKeeper Tunnel and Mihomo; treat other clients as unconfirmed until they have passed an import and traffic test. Do not combine this VLESS Encryption setting with the self-SNI profile because its TLS fallback path requires a normal VLESS inbound without `decryption`.
 

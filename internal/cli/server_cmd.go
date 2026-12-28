@@ -15,6 +15,7 @@ func (a *App) serverCmd() *cobra.Command {
 		a.newServerBackendCmd(),
 		a.newServerHAApplyCmd(),
 		a.newServerProfileCmd(),
+		a.newServerRotateKeysCmd(),
 		a.newServerInitCmd(),
 		a.newServerSubscriptionCmd(),
 		a.newServerDeliveryCmd(),

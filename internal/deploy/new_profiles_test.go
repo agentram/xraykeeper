@@ -24,7 +24,7 @@ func TestInjectXrayProfilePortsOfNewProfiles(t *testing.T) {
 		{"tls,xhttp-reality,hy2", "      - \"8443:8443/tcp\"\n      - \"443:443/udp\"\n"},
 	} {
 		want := strings.Replace(base, "      # X", tc.want+"      # X", 1)
-		if got := string(injectXrayProfilePorts([]byte(base), strings.Split(tc.profiles, ","))); got != want {
+		if got := string(injectXrayProfilePorts([]byte(base), model.Server{PrimaryProfile: strings.Split(tc.profiles, ",")[0], EnabledProfiles: tc.profiles})); got != want {
 			t.Errorf("%s:\n%s", tc.profiles, got)
 		}
 	}

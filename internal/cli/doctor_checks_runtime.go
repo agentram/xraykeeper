@@ -28,7 +28,7 @@ func checkedProfilePorts(srv model.Server) []profilePort {
 		profile, _ := model.LookupTransportProfile(name)
 		port := profilePort{label: profile.Label, number: srv.TransportProfilePort(name), network: profile.Network()}
 		switch {
-		case port.number == 443 && port.network == "tcp", name == model.TransportProfilePlainXHTTP:
+		case srv.SharesMainPort(name) && port.number == 443, name == model.TransportProfilePlainXHTTP:
 			continue
 		case name == model.TransportProfileVLESSEncXHTTP:
 			port.label = "VLESS Encryption"

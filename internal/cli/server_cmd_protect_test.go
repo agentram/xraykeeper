@@ -19,6 +19,8 @@ import (
 
 // protectedHost answers like a server whose protection can change.
 type protectedHost struct {
+	// portFree says that nothing listens on the port of a new profile.
+	portFree bool
 	passwords, firewall bool // what is on
 	rules               []string
 	unfinished          string
@@ -103,6 +105,8 @@ func (h *protectedHost) answer(cfg ssh.Config, cmd string) (ssh.Result, error, b
 			return ssh.Result{Stdout: protect.TakenBack + "\n"}, nil, true
 		}
 		return ssh.Result{Stdout: protect.Confirmed + "\n"}, nil, true
+	case h.portFree && strings.Contains(cmd, "PORT_LISTEN"):
+		return ssh.Result{Stdout: "PORT_LISTEN=0\n"}, nil, true
 	case strings.Contains(cmd, "UFW_STATUS"):
 		return ssh.Result{Stdout: h.facts()}, nil, true
 	case strings.Contains(cmd, "SystemMaxUse=200M"):
@@ -365,9 +369,15 @@ func TestDeployOpensPortsOfNewProfiles(t *testing.T) {
 	// The deploy itself asks for it.
 	host := &protectedHost{firewall: true, rules: []string{"ufw allow 443/tcp comment 'xraykeeper'"}}
 	f := newProtectFixture(t, host).installed()
-	if out, err := f.run(t, "server", "profile", "enable", "main", model.TransportProfilePlainXHTTP); err != nil {
+	enable := []string{"server", "profile", "enable", "main", model.TransportProfilePlainXHTTP}
+	if out, err := f.run(t, enable...); err == nil || !strings.Contains(err.Error(), "another program on main uses port 13179/tcp") {
 		t.Fatalf("%v\n%s", err, out)
 	}
+	host.portFree = true
+	if out, err := f.run(t, enable...); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	host.portFree = false
 	if out, err := f.run(t, "deploy", "main"); err != nil || host.allowed != 1 || !strings.Contains(out, "opened 13179/tcp in the firewall") {
 		t.Fatalf("%v, %+v\n%s", err, host, out)
 	}

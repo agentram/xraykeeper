@@ -481,6 +481,7 @@ A profile is a connection method. Every server starts with `vless-reality-tcp-vi
 ./xraykeeper server profile list <server>
 ./xraykeeper server profile enable <server> vless-xhttp-vlessenc
 ./xraykeeper server profile switch <server> <profile>
+./xraykeeper server profile port <server> <profile> <port>
 ./xraykeeper server profile disable <server> <profile>
 ```
 

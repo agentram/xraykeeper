@@ -102,6 +102,11 @@ func (s Server) Validate() error {
 			errs = append(errs, "enabled_profiles must include primary_profile")
 		}
 	}
+	if err := s.ProfilePorts.Validate(); err != nil {
+		errs = append(errs, err.Error())
+	} else if err := s.checkPorts(); err != nil {
+		errs = append(errs, err.Error())
+	}
 	if s.IsTransportProfileEnabled(TransportProfileVLESSEncXHTTP) {
 		if role != ServerRoleVPN {
 			errs = append(errs, TransportProfileVLESSEncXHTTP+" is only supported for vpn role")

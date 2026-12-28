@@ -19,8 +19,8 @@ Transport profiles make that explicit: keep the default compatibility profile li
 | `vless-xhttp-reality` | fallback | `443/tcp` | XHTTP behind REALITY, on the same port and with the same keys. Needs no domain. [Next to the TLS profile](#xhttp--reality) it uses `8443/tcp`. |
 | `vless-xhttp-tls` | fallback | `443/tcp` | XHTTP on a secret path [next to the TLS profile](#xhttp--tls), on the same port and domain. Can go through a CDN. |
 | `hysteria2` | fallback | `443/udp` | QUIC with a certificate for your domain. For networks that lose packets or slow down TCP. |
-| `vless-xhttp-vlessenc` | fallback | `13180/tcp` | XHTTP with VLESS Encryption: forward secrecy and replay protection. Not a defence against traffic analysis by itself. |
-| `vless-xhttp-plain` | fallback | `13179/tcp` | XHTTP without transport security. Works in XrayKeeper Tunnel; [newer apps refuse it](#plain-xhttp). The last fallback. |
+| `vless-xhttp-vlessenc` | fallback | [its own](#ports) | XHTTP with VLESS Encryption: forward secrecy and replay protection. Not a defence against traffic analysis by itself. |
+| `vless-xhttp-plain` | fallback | [its own](#ports) | XHTTP without transport security. Works in XrayKeeper Tunnel; [newer apps refuse it](#plain-xhttp). The last fallback. |
 
 The former `vless-reality-xhttp` and `vless-ws-tls-web` profiles are removed from the supported profile set. When an old local database contains one of those names, `xraykeeper` drops it while normalizing the server record; it is not listed, rendered, or available for new links. No manual cleanup command is required.
 
@@ -149,6 +149,21 @@ The `vless-tcp-tls-selfsni-web` profile is different from both REALITY and plain
 
 `vless-xhttp-vlessenc` uses XHTTP `mode=auto` and Xray's `mlkem768x25519plus.native` VLESS Encryption mode. The server-side decryption value and client-side encryption value are different secrets. xraykeeper generates them once per VPN cluster, stores them encrypted in local state, and includes only the client value in links and QR codes. Generation runs over SSH on the selected server with its pinned Xray Docker image, so the operator workstation does not need Docker. Do not copy a server-side decryption value into a client or support request.
 
+## Ports
+
+A new server gets two random ports for `vless-xhttp-vlessenc` and `vless-xhttp-plain`, so its open ports do not tell which program runs there. Servers from before 2.7.0 keep `13180/tcp` and `13179/tcp`. The list of profiles shows the ports, and each can be changed:
+
+```bash
+./xraykeeper server profile list <server>
+./xraykeeper server profile port <server> vless-xhttp-vlessenc <port>
+./xraykeeper deploy <server>
+```
+
+- Subscriptions take over the new port by themselves. A single link with the old port stops working after the deploy, so send a new one.
+- Leave REALITY and the TLS profile on `443/tcp`. They look like an ordinary website, and those are there; Xray warns that REALITY on another port makes a block of the address more likely. A server that delivers subscriptions or stands behind an [entry server](ha.md) needs `443/tcp`.
+- Hysteria2 uses `443/udp`, like HTTP/3, and works on any other UDP port.
+- Versions before 2.7.0 cannot open a workspace with a server that has ports of its own.
+
 ## Enable and Test
 
 List profiles:
@@ -157,7 +172,7 @@ List profiles:
 ./xraykeeper server profile list <server>
 ```
 
-Enable an extra profile, here VLESS Encryption + XHTTP. Allow `13180/tcp` in the panel of the provider first. In a firewall that [`server protect`](first-server.md#protect-the-server) turned on, the deploy opens it:
+Enable an extra profile, here VLESS Encryption + XHTTP. Allow [its port](#ports) in the panel of the provider first. In a firewall that [`server protect`](first-server.md#protect-the-server) turned on, the deploy opens it:
 
 ```bash
 ./xraykeeper server profile enable <server> vless-xhttp-vlessenc

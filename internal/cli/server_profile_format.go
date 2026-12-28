@@ -21,6 +21,7 @@ type serverProfileRow struct {
 }
 
 func serverProfileRows(srv model.Server, enabled map[string]bool) []serverProfileRow {
+	srv = srv.AfterDeploy()
 	profiles := model.SupportedTransportProfiles()
 	rows := make([]serverProfileRow, 0, len(profiles))
 	primary := srv.NormalizedPrimaryProfile()

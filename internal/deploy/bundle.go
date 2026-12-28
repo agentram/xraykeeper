@@ -130,12 +130,14 @@ func defaultString(v string, fallback string) string {
 	return v
 }
 
-func injectXrayProfilePorts(composeTpl []byte, profiles []string) []byte {
+func injectXrayProfilePorts(composeTpl []byte, srv model.Server) []byte {
+	usual, main := "      - \"443:443/tcp\"\n", fmt.Sprintf("      - \"%[1]d:%[1]d/tcp\"\n", srv.MainPort())
+	composeTpl = []byte(strings.Replace(string(composeTpl), usual, main, 1))
 	var extra []string
-	for _, profile := range profiles {
+	for _, profile := range srv.NormalizedEnabledProfiles() {
 		meta, ok := model.LookupTransportProfile(profile)
-		port := model.TransportProfilePort(profiles, profile)
-		if !ok || (port == 443 && meta.Network() == "tcp") {
+		port := srv.TransportProfilePort(profile)
+		if !ok || srv.SharesMainPort(profile) {
 			continue
 		}
 		extra = append(extra, fmt.Sprintf("      - \"%d:%d/%s\"", port, port, meta.Network()))
@@ -148,8 +150,7 @@ func injectXrayProfilePorts(composeTpl []byte, profiles []string) []byte {
 	if strings.Contains(text, marker) {
 		return []byte(strings.Replace(text, marker, strings.Join(extra, "\n")+"\n"+marker, 1))
 	}
-	needle := "      - \"443:443/tcp\"\n"
-	return []byte(strings.Replace(text, needle, needle+strings.Join(extra, "\n")+"\n", 1))
+	return []byte(strings.Replace(text, main, main+strings.Join(extra, "\n")+"\n", 1))
 }
 
 func usesTLSSelfSNIProfile(profiles []string) bool {
@@ -331,6 +332,7 @@ func RenderBundle(in Input) (*Bundle, error) {
 		LimitFallbackDownload:   in.RealityLimitFallbackDownload,
 		ShortIDs:                util.ParseCSV(in.Server.RealityShortIDs),
 		EnabledProfiles:         in.Server.NormalizedEnabledProfiles(),
+		ProfilePorts:            in.Server.ProfilePorts,
 		APIListen:               APIAddress,
 		APIPort:                 10085,
 		LogLevel:                in.XrayLogLevel,
@@ -390,7 +392,7 @@ func RenderBundle(in Input) (*Bundle, error) {
 	if err != nil {
 		return nil, err
 	}
-	composeTpl = injectXrayProfilePorts(composeTpl, in.Server.NormalizedEnabledProfiles())
+	composeTpl = injectXrayProfilePorts(composeTpl, in.Server)
 	if web {
 		composeTpl = injectWeb(composeTpl)
 	}
@@ -458,11 +460,16 @@ func RenderBundle(in Input) (*Bundle, error) {
 	if err := writeBundleFile(tmpDir, ".env", []byte(env)); err != nil {
 		return nil, err
 	}
-	linkConfig := fmt.Sprintf("{\n  \"address\": %q,\n  \"server_name\": %q,\n  \"public_key\": %q,\n  \"short_id\": %q\n}\n",
+	linkPort := ""
+	if port := in.Server.MainPort(); port != 443 {
+		linkPort = fmt.Sprintf(",\n  \"port\": %d", port)
+	}
+	linkConfig := fmt.Sprintf("{\n  \"address\": %q,\n  \"server_name\": %q,\n  \"public_key\": %q,\n  \"short_id\": %q%s\n}\n",
 		in.TelegramLinkAddress,
 		in.TelegramLinkServerName,
 		in.TelegramLinkPublicKey,
 		in.TelegramLinkShortID,
+		linkPort,
 	)
 	if err := writeBundleFile(tmpDir, "monitoring/telegram-bot/link-config.json", []byte(linkConfig)); err != nil {
 		return nil, err

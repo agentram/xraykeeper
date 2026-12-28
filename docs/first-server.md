@@ -23,8 +23,7 @@ The [quick start](../README.md#quick-start) needs one command. This page helps y
 | `80/tcp` | only for subscriptions from the server, the TLS profile and Hysteria2, to get and renew the certificate | the certificate authority |
 | `443/udp` | only with the profile `hysteria2` | everyone who uses this profile |
 | `8443/tcp` | only with `vless-xhttp-reality` next to the TLS profile | everyone who uses this profile |
-| `13180/tcp` | only with the profile `vless-xhttp-vlessenc` | everyone who uses this profile |
-| `13179/tcp` | only with the profile `vless-xhttp-plain` | everyone who uses this profile |
+| a random TCP port | only with the profile `vless-xhttp-vlessenc` or `vless-xhttp-plain`; `server profile list <server>` shows it | everyone who uses this profile |
 
 A firewall can be in two places: in the panel of the provider, and on the server. The first one is yours to change. [`server protect`](#protect-the-server) opens the ports on the server.
 
@@ -117,7 +116,7 @@ A profile is the way in which an app connects. Start with the default and add an
 | Connections over TCP are slow, and you have a domain | `hysteria2`, on `443/udp` next to the others |
 | Port 443 is blocked or slow | `vless-xhttp-vlessenc`, next to the first one |
 
-To add the last one, open port `13180/tcp` in the panel of the provider, then:
+To add the last one, look up its port with `./xraykeeper server profile list <server>`, open it in the panel of the provider, then:
 
 ```bash
 ./xraykeeper server profile enable <server> vless-xhttp-vlessenc

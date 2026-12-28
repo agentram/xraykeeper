@@ -34,6 +34,7 @@ type Spec struct {
 	LimitFallbackDownload   *FallbackRateLimit
 	ShortIDs                []string
 	EnabledProfiles         []string
+	ProfilePorts            model.ProfilePorts
 	APIListen               string
 	APIPort                 int
 	LogLevel                string
@@ -368,6 +369,9 @@ func buildProfileInbounds(spec Spec, realitySettings map[string]any) []any {
 	plainUsers := buildClientUsers(spec.Users, spec.ServiceUsers, "")
 	behindVision := includesProfile(spec.EnabledProfiles, model.TransportProfileRealityTCPVision) &&
 		includesProfile(spec.EnabledProfiles, model.TransportProfileXHTTPReality)
+	port := func(profile string) int {
+		return model.TransportProfilePort(spec.EnabledProfiles, spec.ProfilePorts, profile)
+	}
 	out := make([]any, 0, len(spec.EnabledProfiles))
 	for _, profile := range spec.EnabledProfiles {
 		switch profile {
@@ -376,13 +380,13 @@ func buildProfileInbounds(spec Spec, realitySettings map[string]any) []any {
 			if behindVision {
 				extra = map[string]any{"fallbacks": []any{map[string]any{"dest": xhttpRealitySocket, "xver": 2}}}
 			}
-			out = append(out, vlessInboundWithSettings("vless-reality", 443, visionUsers, map[string]any{
+			out = append(out, vlessInboundWithSettings("vless-reality", port(profile), visionUsers, map[string]any{
 				"network":         "tcp",
 				"security":        "reality",
 				"realitySettings": realitySettings,
 			}, extra))
 		case model.TransportProfilePlainXHTTP:
-			out = append(out, vlessInbound("vless-xhttp-plain", 13179, plainUsers, map[string]any{
+			out = append(out, vlessInbound("vless-xhttp-plain", port(profile), plainUsers, map[string]any{
 				"network":  "xhttp",
 				"security": "none",
 				"xhttpSettings": map[string]any{
@@ -391,7 +395,7 @@ func buildProfileInbounds(spec Spec, realitySettings map[string]any) []any {
 				},
 			}))
 		case model.TransportProfileVLESSEncXHTTP:
-			out = append(out, vlessInboundWithSettings("vless-xhttp-vlessenc", 13180, visionUsers, map[string]any{
+			out = append(out, vlessInboundWithSettings("vless-xhttp-vlessenc", port(profile), visionUsers, map[string]any{
 				"network":  "xhttp",
 				"security": "none",
 				"xhttpSettings": map[string]any{
@@ -407,7 +411,7 @@ func buildProfileInbounds(spec Spec, realitySettings map[string]any) []any {
 				// The web service sorts the requests by path, and needs HTTP/2 and the client address for it.
 				alpn, fallback = []string{"h2", "http/1.1"}, map[string]any{"dest": XHTTPTLSFallbackDest, "xver": 1}
 			}
-			out = append(out, vlessInboundWithSettings("vless-tcp-tls-selfsni-web", 443, visionUsers, map[string]any{
+			out = append(out, vlessInboundWithSettings("vless-tcp-tls-selfsni-web", port(profile), visionUsers, map[string]any{
 				"network":     "tcp",
 				"security":    "tls",
 				"tlsSettings": tlsSettings(spec, alpn...),
@@ -427,7 +431,7 @@ func buildProfileInbounds(spec Spec, realitySettings map[string]any) []any {
 				"network":       "xhttp",
 				"xhttpSettings": map[string]any{"path": XHTTPPath(profile, spec.RealityPublicKey), "mode": "auto"},
 			}
-			inbound := vlessInbound("vless-xhttp-reality", model.TransportProfilePort(spec.EnabledProfiles, profile), plainUsers, stream)
+			inbound := vlessInbound("vless-xhttp-reality", port(profile), plainUsers, stream)
 			if behindVision {
 				// The REALITY inbound on 443 opens the connection and passes on what is not VLESS.
 				inbound["listen"] = xhttpRealitySocket
@@ -886,7 +890,7 @@ func BuildVLESSLink(in LinkInput) string {
 		profile = model.TransportProfileRealityTCPVision
 	}
 	if in.Port == 0 {
-		in.Port = model.TransportProfilePort(nil, profile)
+		in.Port = model.TransportProfilePort(nil, "", profile)
 	}
 	if in.Flow == "" {
 		in.Flow = "xtls-rprx-vision"

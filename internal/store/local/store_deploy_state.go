@@ -32,7 +32,57 @@ func (s *Store) RecordDeploy(ctx context.Context, serverID int64, hash string, s
 // RecordDeployRevision is RecordDeploy together with the revision that describes this deploy, so that
 // the profiles and the version of an earlier revision never count for it.
 func (s *Store) RecordDeployRevision(ctx context.Context, rev *model.DeployRevision, hash string, stillPending ...string) error {
+	return s.recordRevision(ctx, rev, hash, stillPending, nil)
+}
+
+// RecordDeployOf is RecordDeployRevision for a deploy that brought waiting settings: srv is the server as
+// it was deployed, and used what waited then. Something that began to wait meanwhile goes on waiting.
+func (s *Store) RecordDeployOf(ctx context.Context, srv model.Server, used *model.WaitingSettings, rev *model.DeployRevision, hash string, stillPending ...string) error {
+	if used == nil {
+		return s.recordRevision(ctx, rev, hash, stillPending, nil)
+	}
+	private, err := encryptSensitiveField(srv.RealityPrivateKey)
+	if err != nil {
+		return err
+	}
+	client, err := encryptSensitiveField(srv.VLESSClientEncryption)
+	if err != nil {
+		return err
+	}
+	server, err := encryptSensitiveField(srv.VLESSServerDecryption)
+	if err != nil {
+		return err
+	}
+	token, err := encryptSensitiveField(srv.AgentToken)
+	if err != nil {
+		return err
+	}
+	return s.recordRevision(ctx, rev, hash, stillPending, func(tx *sql.Tx) error {
+		var waiting string
+		if err := tx.QueryRowContext(ctx, `SELECT waiting_settings FROM servers WHERE id=?`, srv.ID).Scan(&waiting); err != nil {
+			return err
+		}
+		plain, err := decryptSensitiveField(waiting)
+		if err != nil {
+			return err
+		}
+		if plain == used.Encode() {
+			waiting = ""
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE servers SET reality_private_key=?, reality_public_key=?, reality_short_ids=?, vless_client_encryption=?,
+			vless_server_decryption=?, agent_token=?, profile_ports=?, waiting_settings=? WHERE id=?`,
+			private, srv.RealityPublicKey, srv.RealityShortIDs, client, server, token, srv.ProfilePorts, waiting, srv.ID)
+		return err
+	})
+}
+
+func (s *Store) recordRevision(ctx context.Context, rev *model.DeployRevision, hash string, stillPending []string, more func(*sql.Tx) error) error {
 	return s.inTx(ctx, func(tx *sql.Tx) error {
+		if more != nil {
+			if err := more(tx); err != nil {
+				return err
+			}
+		}
 		if err := recordDeploy(ctx, tx, rev.ServerID, hash, stillPending); err != nil {
 			return err
 		}
@@ -71,13 +121,27 @@ type DeployRecord struct {
 	At       string
 	Settings string
 	Pending  string // names of saved deploy settings that were not deployed
+	// keys are the columns with the keys and ports of the server, as they are stored.
+	keys [len(keyColumns)]string
 }
+
+// keyColumns are the columns that RecordDeployOf changes.
+var keyColumns = [...]string{"reality_private_key", "reality_public_key", "reality_short_ids", "vless_client_encryption",
+	"vless_server_decryption", "agent_token", "profile_ports", "waiting_settings"}
 
 // DeployRecord reads the record of the last deploy, for a return to the state before a new one.
 func (s *Store) DeployRecord(ctx context.Context, serverID int64) (DeployRecord, error) {
 	var r DeployRecord
 	err := s.db.QueryRowContext(ctx, `SELECT COALESCE(last_deploy_at,''),COALESCE(deployed_settings,''),
 		COALESCE((SELECT pending FROM deploy_settings WHERE server_id=servers.id),'') FROM servers WHERE id=?`, serverID).Scan(&r.At, &r.Settings, &r.Pending)
+	if err != nil {
+		return r, err
+	}
+	values := make([]any, len(r.keys))
+	for i := range r.keys {
+		values[i] = &r.keys[i]
+	}
+	err = s.db.QueryRowContext(ctx, `SELECT `+strings.Join(keyColumns[:], ",")+` FROM servers WHERE id=?`, serverID).Scan(values...) // #nosec G202 -- fixed names.
 	return r, err
 }
 
@@ -85,6 +149,15 @@ func (s *Store) DeployRecord(ctx context.Context, serverID int64) (DeployRecord,
 func (s *Store) RestoreDeployRecord(ctx context.Context, serverID int64, r DeployRecord) error {
 	if _, err := s.db.ExecContext(ctx, `UPDATE servers SET last_deploy_at=NULLIF(?,''), deployed_settings=? WHERE id=?`, r.At, r.Settings, serverID); err != nil {
 		return err
+	}
+	if r.keys[0] != "" {
+		values := make([]any, 0, len(r.keys)+1)
+		for _, value := range r.keys {
+			values = append(values, value)
+		}
+		if _, err := s.db.ExecContext(ctx, `UPDATE servers SET `+strings.Join(keyColumns[:], "=?,")+`=? WHERE id=?`, append(values, serverID)...); err != nil { // #nosec G202 -- fixed names.
+			return err
+		}
 	}
 	_, err := s.db.ExecContext(ctx, `UPDATE deploy_settings SET pending=? WHERE server_id=?`, r.Pending, serverID)
 	return err
@@ -110,10 +183,10 @@ func (s *Store) ServerDeployState(ctx context.Context, serverID int64) (model.Se
 	var srv model.Server
 	var lastDeploy, deployed string
 	err = s.db.QueryRowContext(ctx, `SELECT id,role,host,domain,xray_version,reality_target,reality_server_name,
-		reality_min_client_version,primary_profile,enabled_profiles,proxy_preset,proxy_service_uuid,COALESCE(last_deploy_at,''),`+column+`
+		reality_min_client_version,primary_profile,enabled_profiles,`+s.portsColumn()+`,proxy_preset,proxy_service_uuid,COALESCE(last_deploy_at,''),`+column+`
 		FROM servers WHERE id=?`, serverID).Scan(&srv.ID, &srv.Role, &srv.Host, &srv.Domain, &srv.XrayVersion,
 		&srv.RealityTarget, &srv.RealityServerName, &srv.RealityMinClientVersion, &srv.PrimaryProfile,
-		&srv.EnabledProfiles, &srv.ProxyPreset, &srv.ProxyServiceUUID, &lastDeploy, &deployed)
+		&srv.EnabledProfiles, &srv.ProfilePorts, &srv.ProxyPreset, &srv.ProxyServiceUUID, &lastDeploy, &deployed)
 	if err != nil {
 		return state, err
 	}
@@ -152,7 +225,13 @@ func (s *Store) ServerDeployState(ctx context.Context, serverID int64) (model.Se
 			return state, err
 		}
 		state.Deploy = model.DeployCurrent
-		if pending || current != strings.TrimPrefix(deployed, prefix) {
+		waits := false
+		if !s.noPorts {
+			if waits, err = s.optionalFlag(ctx, "servers", `SELECT COUNT(*) FROM servers WHERE id=? AND waiting_settings<>''`, serverID); err != nil {
+				return state, err
+			}
+		}
+		if pending || waits || current != strings.TrimPrefix(deployed, prefix) {
 			state.Deploy = model.DeployPending
 		}
 		if state.Deployed, err = s.deployedProfiles(ctx, srv, state.Deploy); err != nil {
@@ -170,12 +249,13 @@ func (s *Store) deployedProfiles(ctx context.Context, srv model.Server, deploy s
 		return model.DeployedProfiles{}, err
 	}
 	if primary, enabled := rev.Field("default"), rev.Field("profiles"); primary != "" && enabled != "" {
-		return model.DeployedProfiles{Known: true, Primary: primary, Enabled: strings.Split(enabled, ","), OwnSite: rev.Field("own_site") == "true"}, nil
+		return model.DeployedProfiles{Known: true, Primary: primary, Enabled: strings.Split(enabled, ","), OwnSite: rev.Field("own_site") == "true",
+			Ports: model.ProfilePorts(rev.Field("ports"))}, nil
 	}
 	if deploy != model.DeployCurrent {
 		return model.DeployedProfiles{}, nil
 	}
-	return model.DeployedProfiles{Known: true, Primary: srv.NormalizedPrimaryProfile(), Enabled: srv.NormalizedEnabledProfiles()}, nil
+	return model.DeployedProfiles{Known: true, Primary: srv.NormalizedPrimaryProfile(), Enabled: srv.NormalizedEnabledProfiles(), Ports: srv.ProfilePorts}, nil
 }
 
 // ProfileFacts reads what the rules for profiles need besides the server record.

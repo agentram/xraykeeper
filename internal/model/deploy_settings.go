@@ -52,6 +52,7 @@ type deploySettings struct {
 	RealityMinClientVersion string          `json:"reality_min_client_version"`
 	PrimaryProfile          string          `json:"primary_profile"`
 	Profiles                []string        `json:"profiles"`
+	Ports                   ProfilePorts    `json:"ports,omitempty"` // left out when empty, so older records still match
 	ProxyPreset             string          `json:"proxy_preset"`
 	ProxyServiceUUID        string          `json:"proxy_service_uuid"`
 	Backends                []DeployBackend `json:"backends"`
@@ -73,6 +74,7 @@ func (s Server) DeploySettingsHash(relations DeployRelations) string {
 		RealityMinClientVersion: strings.TrimSpace(s.RealityMinClientVersion),
 		PrimaryProfile:          s.NormalizedPrimaryProfile(),
 		Profiles:                s.NormalizedEnabledProfiles(),
+		Ports:                   s.ProfilePorts,
 		ProxyPreset:             s.NormalizedProxyPreset(),
 		ProxyServiceUUID:        strings.TrimSpace(s.ProxyServiceUUID),
 		Backends:                append([]DeployBackend{}, relations.Backends...),

@@ -1015,19 +1015,6 @@ func (a *App) takeServerIntoUse(srv model.Server) (removed, outside []string, er
 			return nil, nil, err
 		}
 	}
-	peers, err := a.listEnabledServersByRole(srv.NormalizedRole())
-	if err != nil {
-		return nil, nil, err
-	}
-	peers = append(peers, srv)
-	if err := ensureRealityParityForServers(peers); err != nil {
-		return nil, nil, err
-	}
-	if srv.IsVPN() {
-		if err := ensureVLESSEncryptionParityForServers(peers); err != nil {
-			return nil, nil, err
-		}
-	}
 	wanted, err := a.canonicalUsersOnServer(srv)
 	if err != nil {
 		return nil, nil, err

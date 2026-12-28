@@ -20,6 +20,8 @@ type Store struct {
 	cleanup func()
 	// noCountry marks a read-only workspace without the country columns of servers.
 	noCountry bool
+	// noPorts marks a read-only workspace without own ports and keys of servers.
+	noPorts bool
 	// noDelivery marks one without the table of the servers that deliver subscriptions.
 	noDelivery bool
 	// noLimits marks a read-only workspace without the traffic month and the renewal of users.

@@ -64,6 +64,9 @@ func (a *App) deployServer(srv model.Server, bootstrap bool) (err error) {
 	}
 	// Fingerprint the settings this deploy starts from, before anything else can
 	// change them. A concurrent edit then reads as pending, never as applied.
+	// What waits for a deploy comes with this one, and is in place once it is recorded.
+	waited := srv.Waiting
+	srv = srv.AfterDeploy()
 	settingsHash, hashErr := a.store.DeploySettingsHash(a.ctx, srv)
 	if hashErr != nil {
 		a.log().Warn("deploy state not recorded", "server", srv.Name, "error", hashErr)
@@ -197,7 +200,7 @@ func (a *App) deployServer(srv model.Server, bootstrap bool) (err error) {
 		Status:      "ok",
 		Description: deployRevisionDescription(version.Current(), version.Build(), diagnostics) + deployedProfilesText(srv),
 	}
-	if err := a.store.RecordDeployRevision(a.ctx, rev, settingsHash, settings.stillPending()...); err != nil {
+	if err := a.store.RecordDeployOf(a.ctx, srv, waited, rev, settingsHash, settings.stillPending()...); err != nil {
 		return err
 	}
 	if bootstrap && !srv.Enabled {
@@ -223,12 +226,6 @@ func (a *App) deployServer(srv model.Server, bootstrap bool) (err error) {
 // renderDeployBundle prepares local state and renders the bundle that a deploy uploads.
 // It performs no remote writes, so tests and previews exercise the exact deploy render path.
 func (a *App) renderDeployBundle(srv model.Server, agentBinary, telegramBotBinary string) (*deploy.Bundle, deploy.Input, error) {
-	if err := a.ensureRealityParity(); err != nil {
-		return nil, deploy.Input{}, err
-	}
-	if err := a.ensureVLESSEncryptionParity(); err != nil {
-		return nil, deploy.Input{}, err
-	}
 	var users []model.User
 	if a.dryRun {
 		// A preview renders the users a deploy would materialize without saving them (#107).
@@ -298,6 +295,9 @@ func deployRevisionDescription(coreVersion string, build version.BuildInfo, diag
 // deployedProfilesText names the profiles of a deploy in its record.
 func deployedProfilesText(srv model.Server) string {
 	text := fmt.Sprintf(" default=%s profiles=%s", srv.NormalizedPrimaryProfile(), srv.EnabledProfilesCSV())
+	if srv.ProfilePorts != "" {
+		text += " ports=" + string(srv.ProfilePorts)
+	}
 	if srv.OwnSiteBehindReality() {
 		text += " own_site=true"
 	}
@@ -340,7 +340,7 @@ func (a *App) buildDeployInput(
 	if settings.get(setOwnerUserID) == "" && ownerUserID != "" {
 		a.log().Info("XRAYKEEPER_TELEGRAM_OWNER_USER_ID is empty; using first notify chat id as owner fallback", "owner_user_id", ownerUserID)
 	}
-	agentToken, err := a.agentToken()
+	agentToken, err := a.agentToken(srv)
 	if err != nil {
 		return deploy.Input{}, err
 	}

@@ -15,12 +15,13 @@ func scanServer(row scanner) (*model.Server, error) {
 	var created, updated string
 	var lastDeploy sql.NullString
 	var strict, enabled int
+	var waiting string
 	if err := row.Scan(
 		&srv.ID, &srv.Name, &srv.Role, &srv.Host, &srv.Domain, &srv.SSHUser, &srv.SSHPort, &srv.SSHIdentityFile, &srv.SSHKnownHostsFile,
 		&strict, &srv.XrayVersion, &srv.RealityPrivateKey, &srv.RealityPublicKey, &srv.RealityShortIDs,
 		&srv.RealityServerName, &srv.RealityTarget, &srv.RealityMinClientVersion, &srv.VLESSClientEncryption, &srv.VLESSServerDecryption,
 		&srv.PrimaryProfile, &srv.EnabledProfiles,
-		&srv.ProxyPreset, &srv.ProxyServiceUUID, &enabled, &created, &updated, &lastDeploy, &srv.Country, &srv.CountryManual, &srv.Delivers,
+		&srv.ProxyPreset, &srv.ProxyServiceUUID, &enabled, &created, &updated, &lastDeploy, &srv.Country, &srv.CountryManual, &srv.ProfilePorts, &srv.AgentToken, &waiting, &srv.Delivers,
 	); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
@@ -56,6 +57,15 @@ func scanServer(row scanner) (*model.Server, error) {
 		return nil, err
 	}
 	srv.VLESSServerDecryption = vlessServerDecryption
+	if srv.AgentToken, err = decryptSensitiveField(srv.AgentToken); err != nil {
+		return nil, err
+	}
+	if waiting, err = decryptSensitiveField(waiting); err != nil {
+		return nil, err
+	}
+	if srv.Waiting, err = model.DecodeWaitingSettings(waiting); err != nil {
+		return nil, err
+	}
 	return srv, nil
 }
 

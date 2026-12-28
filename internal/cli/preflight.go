@@ -58,8 +58,8 @@ func (a *App) preflightServer(srv model.Server) (doctor.Report, error) {
 
 // preflightTarget lists what the stack of srv takes on the server.
 func (a *App) preflightTarget(srv model.Server) preflight.Target {
-	// Every stack publishes 443, whichever profiles it has.
-	target := preflight.Target{Ports: []preflight.Port{{Number: 443, Hint: "XrayKeeper needs this port."}}}
+	// Every stack publishes its main port, whichever profiles it has.
+	target := preflight.Target{Ports: []preflight.Port{{Number: srv.MainPort(), Hint: "XrayKeeper needs this port."}}}
 	for _, name := range srv.NormalizedEnabledProfiles() {
 		profile, ok := model.LookupTransportProfile(name)
 		number, udp := srv.TransportProfilePort(name), profile.Network() == "udp"

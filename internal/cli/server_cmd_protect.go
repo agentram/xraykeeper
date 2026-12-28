@@ -234,7 +234,7 @@ func firewallPorts(srv model.Server) []protect.Port {
 		}
 	}
 	// The compose files publish it with every profile.
-	add(protect.Port{Number: 443, Network: "tcp"})
+	add(protect.Port{Number: srv.MainPort(), Network: "tcp"})
 	if srv.UsesCertificate() {
 		add(certificatePort)
 	}

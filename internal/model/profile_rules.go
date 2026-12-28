@@ -219,6 +219,7 @@ func needsCertificate(profile string) bool {
 
 // DeployedProfiles is what a server runs since its last verified deploy.
 type DeployedProfiles struct {
+	Ports   ProfilePorts
 	Known   bool
 	Primary string
 	Enabled []string

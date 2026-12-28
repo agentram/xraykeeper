@@ -23,7 +23,7 @@ If you want to go on with the playbooks, take them from the [last release that h
 
 ### A new profile needs a new port
 
-`deploy` opens ports only in a firewall that `server protect` set up. With the firewall of the playbooks, run `server protect <server>` once, or open the port yourself, for example `ufw allow 13180/tcp`.
+`deploy` opens ports only in a firewall that `server protect` set up. With the firewall of the playbooks, run `server protect <server>` once, or open the port yourself, for example `ufw allow 8443/tcp`.
 
 ### The certificate of certbot
 

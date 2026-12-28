@@ -263,7 +263,7 @@ func TestFirstInstallKeepsTheServerOfAnotherWorkspace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	token, err := app.agentToken()
+	token, err := app.agentToken(*srv)
 	if err != nil {
 		t.Fatal(err)
 	}

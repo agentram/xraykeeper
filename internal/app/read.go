@@ -142,7 +142,7 @@ func deployedProfiles(deployed model.DeployedProfiles) dto.DeployedProfiles {
 	view := dto.DeployedProfiles{Known: deployed.Known, PrimaryProfile: deployed.Primary, Profiles: []dto.DeployedProfile{}}
 	for _, name := range deployed.Enabled {
 		meta, _ := model.LookupTransportProfile(name)
-		view.Profiles = append(view.Profiles, dto.DeployedProfile{Name: name, Port: model.TransportProfilePort(deployed.Enabled, name), Network: meta.Network()})
+		view.Profiles = append(view.Profiles, dto.DeployedProfile{Name: name, Port: model.TransportProfilePort(deployed.Enabled, deployed.Ports, name), Network: meta.Network()})
 	}
 	return view
 }

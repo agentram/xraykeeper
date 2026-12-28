@@ -85,67 +85,6 @@ func (a *App) canonicalUsersFromServers(servers []model.Server, accepts func(use
 	return canonical, nil
 }
 
-// ensureRealityParity verifies that cluster-critical REALITY identity parameters are equal on all registered servers.
-// The external target and SNI are intentionally per-server so operators can test or rotate them independently.
-func (a *App) ensureRealityParity() error {
-	for _, role := range []string{model.ServerRoleVPN, model.ServerRoleProxy} {
-		servers, err := a.listEnabledServersByRole(role)
-		if err != nil {
-			return err
-		}
-		if err := ensureRealityParityForServers(servers); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// ensureTransportKeyParity verifies cluster-wide transport identities.
-func (a *App) ensureTransportKeyParity() error {
-	if err := a.ensureRealityParity(); err != nil {
-		return err
-	}
-	return a.ensureVLESSEncryptionParity()
-}
-
-// ensureRealityParityForServers verifies REALITY parity for provided servers.
-func ensureRealityParityForServers(servers []model.Server) error {
-	if len(servers) <= 1 {
-		return nil
-	}
-	base := servers[0]
-	var issues []string
-	for _, srv := range servers[1:] {
-		diff := realityParityDiff(base, srv, false)
-		if len(diff) == 0 {
-			continue
-		}
-		issues = append(issues, fmt.Sprintf("server %s differs from %s in: %s", srv.Name, base.Name, strings.Join(diff, ", ")))
-	}
-	if len(issues) > 0 {
-		sort.Strings(issues)
-		return fmt.Errorf("REALITY parity check failed:\n- %s", strings.Join(issues, "\n- "))
-	}
-	return nil
-}
-
-func realityParityDiff(base model.Server, srv model.Server, includeProxyServiceUUID bool) []string {
-	var diff []string
-	if strings.TrimSpace(srv.RealityPrivateKey) != strings.TrimSpace(base.RealityPrivateKey) {
-		diff = append(diff, "reality_private_key")
-	}
-	if strings.TrimSpace(srv.RealityPublicKey) != strings.TrimSpace(base.RealityPublicKey) {
-		diff = append(diff, "reality_public_key")
-	}
-	if strings.TrimSpace(srv.RealityShortIDs) != strings.TrimSpace(base.RealityShortIDs) {
-		diff = append(diff, "reality_short_ids")
-	}
-	if includeProxyServiceUUID && strings.TrimSpace(srv.ProxyServiceUUID) != strings.TrimSpace(base.ProxyServiceUUID) {
-		diff = append(diff, "proxy_service_uuid")
-	}
-	return diff
-}
-
 // resolveUserMutationServers resolves target servers for mutating user operations.
 // It leaves out those that the user may not use.
 func (a *App) resolveUserMutationServers() ([]model.Server, error) {
@@ -170,9 +109,6 @@ func (a *App) resolveChangeServers(usernames []string, repairs func(field string
 		return nil, fmt.Errorf("no enabled servers found")
 	}
 	if len(servers) > 1 {
-		if err := a.ensureTransportKeyParity(); err != nil {
-			return nil, err
-		}
 		if _, err := a.canonicalUsersFromServers(servers, func(name, field string) bool {
 			return repairs != nil && slices.Contains(usernames, name) && repairs(field)
 		}); err != nil {

@@ -56,6 +56,11 @@ func ValidatePool(backends []model.Server) error {
 			return fmt.Errorf("vpn backend %s requires %s on 443/tcp for the proxy relay", backend.Name, model.TransportProfileRealityTCPVision)
 		}
 	}
+	for _, backend := range backends {
+		if port := backend.MainPort(); port != 443 {
+			return fmt.Errorf("vpn backend %s has %s on port %d, and an entry server reaches it only on 443/tcp: run `xraykeeper server profile port %s %s 443` and deploy it", backend.Name, model.TransportProfileRealityTCPVision, port, backend.Name, model.TransportProfileRealityTCPVision)
+		}
+	}
 	base := backends[0]
 	var issues []string
 	for _, backend := range backends[1:] {

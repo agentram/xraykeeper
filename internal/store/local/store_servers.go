@@ -51,6 +51,10 @@ func addServer(ctx context.Context, db execer, srv *model.Server) error {
 	if err != nil {
 		return err
 	}
+	agentToken, waiting, err := encryptOwnKeys(srv)
+	if err != nil {
+		return err
+	}
 	now := util.NowUTC().Format(time.RFC3339)
 	res, err := db.ExecContext(ctx, `
 		INSERT INTO servers (
@@ -58,13 +62,13 @@ func addServer(ctx context.Context, db execer, srv *model.Server) error {
 			ssh_strict_host_key, xray_version, reality_private_key, reality_public_key,
 			reality_short_ids, reality_server_name, reality_target, reality_min_client_version, vless_client_encryption,
 			vless_server_decryption, primary_profile, enabled_profiles,
-			proxy_preset, proxy_service_uuid, enabled, created_at, updated_at, country, country_manual
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			proxy_preset, proxy_service_uuid, enabled, created_at, updated_at, country, country_manual, profile_ports, agent_token, waiting_settings
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`, srv.Name, srv.Role, srv.Host, srv.Domain, srv.SSHUser, srv.SSHPort, srv.SSHIdentityFile, srv.SSHKnownHostsFile,
 		boolToInt(srv.SSHStrictHostKey), srv.XrayVersion, realityPrivateKey, srv.RealityPublicKey,
 		srv.RealityShortIDs, srv.RealityServerName, srv.RealityTarget, srv.RealityMinClientVersion, vlessClientEncryption,
 		vlessServerDecryption, srv.PrimaryProfile, srv.EnabledProfiles,
-		srv.ProxyPreset, srv.ProxyServiceUUID, boolToInt(srv.Enabled), now, now, srv.Country, boolToInt(srv.CountryManual))
+		srv.ProxyPreset, srv.ProxyServiceUUID, boolToInt(srv.Enabled), now, now, srv.Country, boolToInt(srv.CountryManual), srv.ProfilePorts, agentToken, waiting)
 	if err != nil {
 		return err
 	}
@@ -95,6 +99,10 @@ func (s *Store) UpdateServer(ctx context.Context, srv *model.Server) error {
 	if err != nil {
 		return err
 	}
+	agentToken, waiting, err := encryptOwnKeys(srv)
+	if err != nil {
+		return err
+	}
 	if err := s.markProfiles(ctx, srv); err != nil {
 		return err
 	}
@@ -105,13 +113,13 @@ func (s *Store) UpdateServer(ctx context.Context, srv *model.Server) error {
 			ssh_strict_host_key=?, xray_version=?, reality_private_key=?, reality_public_key=?,
 			reality_short_ids=?, reality_server_name=?, reality_target=?, reality_min_client_version=?, vless_client_encryption=?,
 			vless_server_decryption=?, primary_profile=?, enabled_profiles=?,
-			proxy_preset=?, proxy_service_uuid=?, enabled=?, updated_at=?
+			proxy_preset=?, proxy_service_uuid=?, enabled=?, profile_ports=?, agent_token=?, waiting_settings=?, updated_at=?
 		WHERE id=?
 	`, srv.Role, srv.Host, srv.Domain, srv.SSHUser, srv.SSHPort, srv.SSHIdentityFile, srv.SSHKnownHostsFile,
 		boolToInt(srv.SSHStrictHostKey), srv.XrayVersion, realityPrivateKey, srv.RealityPublicKey,
 		srv.RealityShortIDs, srv.RealityServerName, srv.RealityTarget, srv.RealityMinClientVersion, vlessClientEncryption,
 		vlessServerDecryption, srv.PrimaryProfile, srv.EnabledProfiles,
-		srv.ProxyPreset, srv.ProxyServiceUUID, boolToInt(srv.Enabled), now, srv.ID)
+		srv.ProxyPreset, srv.ProxyServiceUUID, boolToInt(srv.Enabled), srv.ProfilePorts, agentToken, waiting, now, srv.ID)
 	if err != nil {
 		return err
 	}
@@ -160,7 +168,7 @@ func (s *Store) selectServers() string {
 		ssh_strict_host_key, xray_version, reality_private_key, reality_public_key, reality_short_ids,
 		reality_server_name, reality_target, reality_min_client_version, vless_client_encryption, vless_server_decryption,
 		primary_profile, enabled_profiles,
-		proxy_preset, proxy_service_uuid, enabled, created_at, updated_at, last_deploy_at, ` + s.countryColumns() + `, ` + s.deliveryColumn() + ` FROM servers`
+		proxy_preset, proxy_service_uuid, enabled, created_at, updated_at, last_deploy_at, ` + s.countryColumns() + `, ` + s.portsColumn() + `, ` + s.ownKeysColumns() + `, ` + s.deliveryColumn() + ` FROM servers`
 }
 
 func (s *Store) deliveryColumn() string {
@@ -168,6 +176,30 @@ func (s *Store) deliveryColumn() string {
 		return "0"
 	}
 	return "EXISTS (SELECT 1 FROM delivery_hosts WHERE server_id=servers.id)"
+}
+
+// portsColumn reads as the usual ports in a read-only workspace that an older version created.
+func (s *Store) portsColumn() string {
+	if s.noPorts {
+		return "''"
+	}
+	return "profile_ports"
+}
+
+// ownKeysColumns read as empty in a read-only workspace that an older version created.
+func (s *Store) ownKeysColumns() string {
+	if s.noPorts {
+		return "'', ''"
+	}
+	return "agent_token, waiting_settings"
+}
+
+func encryptOwnKeys(srv *model.Server) (token, waiting string, err error) {
+	if token, err = encryptSensitiveField(srv.AgentToken); err != nil {
+		return "", "", err
+	}
+	waiting, err = encryptSensitiveField(srv.Waiting.Encode())
+	return token, waiting, err
 }
 
 // countryColumns read as unset in a read-only workspace that an older version created.

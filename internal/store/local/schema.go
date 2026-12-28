@@ -36,8 +36,13 @@ const (
 	groupsSchemaVersion = 4
 	groupsSchemaRelease = model.GroupsRelease
 
+	// An older release would drop the ports of a server and move its profiles back with the next deploy, and it
+	// wants the same keys on all servers.
+	ownPortsSchemaVersion = 5
+	ownPortsSchemaRelease = model.OwnPortsRelease
+
 	// schemaSupported is the highest number that this program can use.
-	schemaSupported = groupsSchemaVersion
+	schemaSupported = ownPortsSchemaVersion
 )
 
 // CodeWorkspaceNewer is the stable code of NewerWorkspaceError for XrayKeeper Desk.
@@ -67,21 +72,32 @@ func (s *Store) MarkMoved(ctx context.Context) error {
 
 // markProfiles comes before the server is saved: a mark without the profile does no harm.
 func (s *Store) markProfiles(ctx context.Context, srv *model.Server) error {
-	if !srv.UsesNewProfiles() {
-		return nil
+	if number, release := neededSchema(*srv); number != 0 {
+		return s.stampSchema(ctx, number, release)
 	}
-	return s.stampSchema(ctx, profilesSchemaVersion, profilesSchemaRelease)
+	return nil
 }
 
-// ClosesToOlder reports whether saving this server keeps programs before model.NewProfilesRelease away
-// from a workspace that they can open now.
-func (s *Store) ClosesToOlder(ctx context.Context, srv model.Server) (bool, error) {
-	if !srv.UsesNewProfiles() {
-		return false, nil
+// neededSchema returns the number and the first release that can keep this server, or 0 when all can.
+func neededSchema(srv model.Server) (int, string) {
+	switch {
+	case srv.ProfilePorts != "" || srv.AgentToken != "" || srv.Waiting != nil:
+		return ownPortsSchemaVersion, ownPortsSchemaRelease
+	case srv.UsesNewProfiles():
+		return profilesSchemaVersion, profilesSchemaRelease
 	}
+	return 0, ""
+}
+
+// ClosesToOlder returns the first release that can open the workspace after this server is saved, or
+// nothing when the programs that can open it now still can.
+func (s *Store) ClosesToOlder(ctx context.Context, srv model.Server) (string, error) {
+	number, release := neededSchema(srv)
 	var found int
-	err := s.db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&found)
-	return found < profilesSchemaVersion, err
+	if err := s.db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&found); err != nil || found >= number {
+		return "", err
+	}
+	return release, nil
 }
 
 // checkSchema refuses a database that only a newer program may use.

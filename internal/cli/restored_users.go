@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"xraykeeper/internal/deploy"
@@ -228,7 +229,21 @@ func (c serverConfig) withItsProfiles(srv model.Server) model.Server {
 		inbound, _ := item.(map[string]any)
 		return inbound["tag"] == xraycfg.OwnSiteTag
 	})
-	return withProfiles(srv, c.profiles())
+	ports := map[string]int{}
+	for _, item := range inbounds {
+		inbound, _ := item.(map[string]any)
+		tag, _ := inbound["tag"].(string)
+		if profile, ok := model.TransportProfileByInboundTag(tag); ok {
+			ports[profile.Name] = inboundPort(inbound["port"])
+		}
+	}
+	return withProfiles(srv, c.profiles()).WithDeployedPorts(ports)
+}
+
+// inboundPort reads a port of the Xray configuration, 0 without one.
+func inboundPort(value any) int {
+	number, _ := strconv.Atoi(fmt.Sprint(value))
+	return number
 }
 
 // profiles lists the profiles that this configuration has.

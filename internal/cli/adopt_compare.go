@@ -184,6 +184,7 @@ func (p *adoptPlan) render(a *App, target adoptTarget, scratch string) (*deploy.
 	}
 	defer store.Close()
 	srv := target.server
+	srv.AgentToken = target.token
 	users := make([]*model.User, len(target.users))
 	for i, u := range target.users {
 		users[i] = &u
@@ -192,7 +193,7 @@ func (p *adoptPlan) render(a *App, target adoptTarget, scratch string) (*deploy.
 	for _, u := range p.users {
 		quota.Users = append(quota.Users, model.QuotaUserStatus{Email: u.Email, BlockedByQuota: u.QuotaBlocked, BlockedAt: u.QuotaBlockedAt})
 	}
-	if err := store.SaveAdopted(a.ctx, local.Adopted{Server: &srv, Users: users, Settings: target.settings, Files: agentTokenFile(dir, target.token)}); err != nil {
+	if err := store.SaveAdopted(a.ctx, local.Adopted{Server: &srv, Users: users, Settings: target.settings}); err != nil {
 		return nil, err
 	}
 	app := &App{ctx: a.ctx, dataDir: dir, store: store, bundleDir: scratch, offlineSSH: true, remoteHTTPHook: func(_ model.Server, method, url string, _ any) ([]byte, error) {
