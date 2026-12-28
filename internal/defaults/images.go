@@ -16,7 +16,7 @@ const (
 	DefaultAlertmanagerImage = "prom/alertmanager:v0.35.1@sha256:4e3d029e69c7f61dd53a2b31a3dc427a2b81736cffca185c0854075e07969e36"
 	DefaultGrafanaImage      = "grafana/grafana:12.4.18@sha256:89a5cff883122647a8e6bedd628d747264cc657c0bdedc04e9e281388bff8dcc"
 	DefaultNodeExporterImage = "prom/node-exporter:v1.13.1@sha256:7296504d4ada44b7d7ab4431e27e9f9900d8488f8d55842f4b12ae2704e16dfe"
-	DefaultCAdvisorImage     = "ghcr.io/google/cadvisor:0.61.1@sha256:4929b70e82079d001d0028b85d6a4dd25ad4666b719455c9542b983489963916"
+	DefaultCAdvisorImage     = "ghcr.io/google/cadvisor:0.62.0@sha256:9147ad910480c9e00cc47cd5519b9477de2e91c643faa9f85f1226cb3a23d8f3"
 )
 
 // DefaultXrayImage returns the image of an Xray version. The digest is known for the default version only.

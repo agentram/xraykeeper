@@ -483,8 +483,8 @@ Client support differs by transport and version:
 - TCP + REALITY + vision is the compatibility baseline.
 - XHTTP is newer. Test the exact client and version before sending it broadly. sing-box and apps based on it do not
   support XHTTP.
-- XHTTP + REALITY and XHTTP + TLS are tested with Xray and Mihomo 1.19.35.
-- Hysteria2 is tested with Xray, sing-box 1.14.11 and Mihomo 1.19.35, also with obfuscation. Without it the oldest tested Xray is 26.3.27.
+- XHTTP + REALITY and XHTTP + TLS are tested with Xray and Mihomo 1.19.36.
+- Hysteria2 is tested with Xray, sing-box 1.14.12 and Mihomo 1.19.36, also with obfuscation. Without it the oldest tested Xray is 26.3.27.
 - Plain XHTTP works in XrayKeeper Tunnel. Apps on Xray released since July 2026 import it but refuse to connect.
 - VLESS Encryption + XHTTP requires a client implementation that supports the generated `encryption` parameter. XrayKeeper Tunnel and Mihomo are confirmed; other clients are not yet confirmed.
 - TCP/TLS self-SNI needs a real certificate and a client that supports VLESS TCP TLS with vision flow. It is useful when you want the domain to answer like an ordinary HTTPS endpoint.

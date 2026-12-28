@@ -10,4 +10,5 @@ var EarlierImages = []string{
 	"grafana/grafana:12.4.18",
 	"prom/node-exporter:v1.13.1",
 	"ghcr.io/google/cadvisor:0.61.1",
+	"ghcr.io/google/cadvisor:0.61.1@sha256:4929b70e82079d001d0028b85d6a4dd25ad4666b719455c9542b983489963916",
 }

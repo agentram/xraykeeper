@@ -44,6 +44,8 @@ Safer downloads and names:
 
 Smaller things:
 
+- `server protect` turns BBR on, so downloads stay fast on a line that loses packets. `--skip bbr` leaves it out (#221).
+- cAdvisor 0.62.0 for the monitoring with Grafana closes CVE-2026-137717 and CVE-2026-144713 (#225).
 - `user list`, the metrics and the Telegram bot count blocked BitTorrent by person for 7 days (#221).
 - When Telegram gives a group a new number, `monitor status` names that as the reason why messages do not get out (#221).
 - `server init` on a server that is out of use says how to go on (#221).

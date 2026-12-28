@@ -32,6 +32,12 @@ import (
 	"xraykeeper/internal/xraycfg"
 )
 
+// The apps of other people that the links are tried with.
+const (
+	singBoxTestImage = "ghcr.io/sagernet/sing-box:v1.14.12"
+	mihomoTestImage  = "metacubex/mihomo:v1.19.36"
+)
+
 // This opt-in regression uses synthetic identities and an isolated Docker network.
 // Only image downloads need Internet access; tunnel traffic stays in the fixture.
 func TestClientCoreCompatibility(t *testing.T) {
@@ -41,8 +47,8 @@ func TestClientCoreCompatibility(t *testing.T) {
 	images := map[string]string{
 		"xray":      defaults.DefaultXrayImage(""),
 		"xray-link": defaults.DefaultXrayImage(""),
-		"sing-box":  "ghcr.io/sagernet/sing-box:v1.14.11",
-		"mihomo":    "metacubex/mihomo:v1.19.35",
+		"sing-box":  singBoxTestImage,
+		"mihomo":    mihomoTestImage,
 	}
 	// The complete profiles that a subscription link gives with ?format=.
 	images["xray-profile"], images["mihomo-profile"] = images["xray"], images["mihomo"]

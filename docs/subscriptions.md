@@ -86,7 +86,7 @@ address, the page asks to copy the address from the browser.
 - The Xray format contains Hysteria2 when the server offers it. It is tested with Xray 26.3.27 and later; an app with an Xray that does not know Hysteria2 cannot use this format.
 - An older delivery server ignores the parameter and sends the list.
 
-`make client-compatibility` sends traffic through both formats with the pinned Xray and with Mihomo 1.19.35.
+`make client-compatibility` sends traffic through both formats with the pinned Xray and with Mihomo 1.19.36.
 Import in the apps themselves is not part of the tests.
 
 ### Support contact and announcement
