@@ -146,7 +146,7 @@ can hide it with Salamander: every packet is mixed with a password, and what is 
 - Links that people have for Hysteria2 stop working with the next deploy, and again when you turn it `off`.
   Subscriptions update themselves. Turning it off and on makes a new password.
 - With managed subscriptions, deploy the server that delivers them with 2.7.0 first; until then the lists leave this
-  profile out. XrayKeeper Tunnel does not know the obfuscation yet and gets a list without the profile.
+  profile out. XrayKeeper Tunnel reads the obfuscation since 0.9.0; an older one gets a list without the profile.
 - After the first time the workspace opens only in XrayKeeper 2.7.0 or later, also when the obfuscation is off again.
 
 ### Plain XHTTP

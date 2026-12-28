@@ -26,7 +26,7 @@ Hysteria2 where it is blocked:
 
 - `xraykeeper server profile obfuscation <server> on` hides Hysteria2 behind a generated password (Salamander), for
   networks that recognize and block QUIC. Links, QR codes and every format of the subscription carry it. It is off until
-  you turn it on. XrayKeeper Tunnel does not know it yet and gets another method (#185).
+  you turn it on. XrayKeeper Tunnel for Android reads it since 0.9.0; an older one gets another method (#185).
 
 Safer downloads and names:
 
