@@ -3,7 +3,7 @@ package monitor
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
+	cryptorand "crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -11,6 +11,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"math/rand/v2"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -24,9 +25,9 @@ import (
 
 // The times of the buttons. Without a source they are guesses.
 const (
-	pollEvery = 15 * time.Second
-	// After a press somebody has the phone in the hand. Below 3 seconds Telegram makes a request wait.
-	pollQuick = 4 * time.Second
+	pollEvery = 5 * time.Second
+	// After a press somebody has the phone in the hand.
+	pollQuick = 3 * time.Second
 	quickFor  = 5 * time.Minute
 	// pollLongest is the longest wait when Telegram cannot be reached; a refused token waits up to longestWait.
 	pollLongest = 5 * time.Minute
@@ -82,16 +83,12 @@ const (
 
 // Why presses do not come although Telegram answers.
 const (
-	PressesCrowded = "messages" // unread messages of the bot hide them
-	PressesWebhook = "webhook"  // another program gets them
+	PressesWebhook = "webhook" // another program gets them
 )
 
 // PressesText explains to a person why the buttons do not work.
 func PressesText(problem string) string {
-	switch problem {
-	case PressesCrowded:
-		return "The bot has 100 unread messages or more, so presses can get lost. Telegram drops these messages after a day."
-	case PressesWebhook:
+	if problem == PressesWebhook {
 		return "Another program takes everything that the bot gets (a webhook), so the buttons do not work. Connect a new bot with `xraykeeper monitor token --all`."
 	}
 	return ""
@@ -125,7 +122,8 @@ type Phone struct {
 	Answers string // the folder with the answers of root
 	Boot    func() string
 	Now     func() time.Time
-	Facts   func() *Facts // what is known about this server, or nil
+	After   func(time.Duration) <-chan time.Time // nil for the real one
+	Facts   func() *Facts                        // what is known about this server, or nil
 
 	next, quickUntil time.Time
 	webhookUntil     time.Time // until then nobody asks for presses, because another program gets them
@@ -140,6 +138,8 @@ type Phone struct {
 	shownAt    time.Time
 	nextShow   time.Time
 	nextDelete time.Time
+	offset     int64 // the next request drops the updates before it
+	commands   bool  // the list of commands is set
 	nextOld    time.Time
 	order      *Order // written after the message says so
 }
@@ -269,26 +269,38 @@ func (p *Phone) step(ctx context.Context, state *State, s *Sender, save func() k
 
 // poll asks for presses.
 func (p *Phone) poll(ctx context.Context, state *State, s *Sender, save func() kept) {
-	presses, crowded, date, err := s.Telegram.presses(ctx)
+	box, err := p.ask(ctx, state.Phone, s)
 	now := p.Now()
-	s.answered(now, date)
-	p.next = now.Add(pollEvery)
+	s.answered(now, box.date)
+	p.next = now.Add(uneven(pollEvery))
 	if now.Before(p.quickUntil) {
-		p.next = now.Add(pollQuick)
+		p.next = now.Add(uneven(pollQuick))
 	}
 	d := state.Phone
 	switch {
 	case webhook(err):
 		d.Problem, p.webhookUntil = PressesWebhook, now.Add(longestWait)
-	case err == nil && crowded:
-		d.Problem = PressesCrowded
 	case err == nil:
 		d.Problem = ""
 	}
 	if err != nil {
 		p.fail(state, err)
 	}
-	for _, one := range presses {
+	if err == nil && !p.commands {
+		p.commands = s.Telegram.setCommands(ctx, s.ChatID) == nil // only a help, so nobody hears of an error
+	}
+	for _, got := range box.updates {
+		if p.wrote(d, s, got, box.date) {
+			// /start, /menu or anything else that the person writes brings the buttons to the end of the chat.
+			d.Handled = append(d.Handled, Handled{ID: got.key(), Until: now.Add(pressKept).UTC()})
+			d.Move, p.view, p.shown = MoveQuiet, nil, ""
+			p.quickUntil, p.next, p.nextShow = now.Add(quickFor), now.Add(uneven(pollQuick)), time.Time{}
+			save()
+		}
+		if got.Press == nil {
+			continue
+		}
+		one := *got.Press
 		// Only the saved person, and only in the chat with the bot. In a private chat both have one number.
 		if strconv.FormatInt(one.From.ID, 10) != s.ChatID || strconv.FormatInt(one.Message.Chat.ID, 10) != s.ChatID || one.Message.Chat.Type != "private" {
 			continue
@@ -298,7 +310,7 @@ func (p *Phone) poll(ctx context.Context, state *State, s *Sender, save func() k
 			continue
 		}
 		d.Handled = append(d.Handled, Handled{ID: one.ID, Until: now.Add(pressKept).UTC()})
-		p.quickUntil, p.next = now.Add(quickFor), now.Add(pollQuick)
+		p.quickUntil, p.next = now.Add(quickFor), now.Add(uneven(pollQuick))
 		if one.Message.ID != 0 && one.Message.ID != d.Message {
 			// The buttons of another message, for example the one of `monitor test`. It takes the place, so a
 			// message that the person deleted only on the phone comes back this way.
@@ -319,6 +331,58 @@ func (p *Phone) poll(ctx context.Context, state *State, s *Sender, save func() k
 			}
 		}
 	}
+}
+
+// ask gets what the bot got. A request within half a second after one of another server gets only the oldest update
+// (measured on 28 December 2026), so an answer with one that is known already is asked for again.
+func (p *Phone) ask(ctx context.Context, d *PhoneState, s *Sender) (box inbox, err error) {
+	for try := range 3 {
+		if try > 0 {
+			select {
+			case <-ctx.Done():
+				return box, ctx.Err()
+			case <-p.after(uneven(time.Second)):
+			}
+		}
+		if box, err = s.Telegram.inbox(ctx, p.offset); err != nil {
+			return box, err
+		}
+		p.offset = box.done()
+		if len(box.updates) != 1 {
+			break
+		}
+		one := box.updates[0]
+		if p.wrote(d, s, one, box.date) {
+			break
+		}
+		if one.Press != nil && !d.handled(one.Press.ID) {
+			if _, _, ours := p.Key.read(s.ChatID, one.Press.Data); ours {
+				break
+			}
+		}
+	}
+	return box, nil
+}
+
+func (p *Phone) after(d time.Duration) <-chan time.Time {
+	if p.After != nil {
+		return p.After(d)
+	}
+	return time.After(d)
+}
+
+// uneven keeps servers with one bot from asking at the same moment every time.
+func uneven(d time.Duration) time.Duration {
+	return d*3/4 + time.Duration(rand.Int64N(int64(d/2)))
+}
+
+func (u update) key() string { return "message " + strconv.FormatInt(u.ID, 10) }
+
+// wrote reports whether the person of this chat wrote something just now.
+func (p *Phone) wrote(d *PhoneState, s *Sender, one update, now time.Time) bool {
+	m := one.Message
+	return m != nil && m.Chat.Type == "private" && strconv.FormatInt(m.Chat.ID, 10) == s.ChatID &&
+		now.Sub(time.Unix(m.Date, 0)) <= pressLives && !d.handled(one.key())
 }
 
 func (d *PhoneState) handled(id string) bool {
@@ -402,13 +466,13 @@ func seconds(t time.Time) uint32 { return uint32(t.Unix()) } // #nosec G115 -- u
 
 func randomNumber() uint32 {
 	var raw [4]byte
-	_, _ = rand.Read(raw[:]) // it never fails, see its documentation
+	_, _ = cryptorand.Read(raw[:]) // it never fails, see its documentation
 	return uint32(raw[0])<<24 | uint32(raw[1])<<16 | uint32(raw[2])<<8 | uint32(raw[3])
 }
 
 func randomID() string {
 	raw := make([]byte, buttonCode)
-	_, _ = rand.Read(raw)
+	_, _ = cryptorand.Read(raw)
 	return hex.EncodeToString(raw)
 }
 

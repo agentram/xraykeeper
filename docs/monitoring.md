@@ -118,7 +118,7 @@ Servers that still have the old bot with the same token take presses away from t
 all of them first.
 
 Every server then has one message in the chat that shows its state and changes in place. It moves to the end of the chat
-when the server sends something. The messages of `monitor test` have the same buttons and stay. If it is gone, a new one comes within an hour, or at once with `monitor test`.
+when the server sends something or you write anything to the bot, for example `/menu`. The messages of `monitor test` have the same buttons and stay. If it is gone, a new one comes within an hour, or at once with `monitor test`.
 
 | Button | What happens | At most |
 |---|---|---|
@@ -129,7 +129,7 @@ when the server sends something. The messages of `monitor test` have the same bu
 | Restart VPN | asks first; restarts Xray, and HAProxy on an entry server. Connections break for a few seconds | 3 times an hour |
 | Restart server | asks first; the message says when the server is back | once an hour |
 
-- An answer takes up to 15 seconds, the next ones about 4. Every screen goes back to the state after 2 minutes, a question
+- An answer takes a few seconds. Every screen goes back to the state after 2 minutes, a question
   ends then too, and each "Yes" works once.
 - Numbers are up to a minute old.
 - Only your own chat with the bot counts. Buttons do not work in a group.

@@ -272,5 +272,5 @@ People and links: access, limits, and the link with its QR code. The link is the
 	return text + `
 Restart VPN, Restart server: both ask first.
 
-Every server has a message of its own. A screen goes back to the state after ` + short(questionFor) + `, and a link is deleted after ` + short(linkKept) + `. An answer takes up to ` + away(pollEvery) + `, the next ones are faster.`
+Write anything, or /menu, and the buttons come to the end of the chat. Every server has a message of its own. A screen goes back to the state after ` + short(questionFor) + `, and a link is deleted after ` + short(linkKept) + `. An answer takes a few seconds.`
 }

@@ -39,10 +39,17 @@ type chatMessage struct {
 type queuedPress struct {
 	press
 	at time.Time
+	id int64
+}
+
+// wrote is a message to the bot.
+type wrote struct {
+	id, chat int64
+	at       time.Time
 }
 
 // falseChat is one bot with one queue, as the server program of Telegram keeps it: a press stays 150 seconds,
-// everybody who asks without an offset sees the first 100, and nothing is confirmed.
+// everybody who asks without an offset sees the first 100, and an offset drops the ones before it.
 type falseChat struct {
 	*httptest.Server
 	t        *testing.T
@@ -53,7 +60,9 @@ type falseChat struct {
 	refuse   map[string]string // the answer to a method
 	notes    []string          // the texts at the buttons
 	silent   int
-	unread   int             // messages in the queue before all presses
+	wrote    []wrote // messages in the queue, before all presses
+	short    int     // so many answers have only the oldest update
+	updates  int64
 	lose     map[string]bool // methods that work and whose answer does not arrive
 	before   func(method string)
 }
@@ -83,7 +92,7 @@ func (c *falseChat) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Message int64    `json:"message_id"`
 		Text    string   `json:"text"`
 		Silent  bool     `json:"disable_notification"`
-		Offset  *int     `json:"offset"`
+		Offset  *int64   `json:"offset"`
 		Timeout *int     `json:"timeout"`
 		Kinds   []string `json:"allowed_updates"`
 		Markup  struct {
@@ -112,7 +121,7 @@ func (c *falseChat) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	} else if err := json.NewDecoder(r.Body).Decode(&ask); err != nil {
 		c.t.Error(err)
 	}
-	if ask.Chat != "42" && method != "getUpdates" && method != "answerCallbackQuery" {
+	if ask.Chat != "42" && method != "getUpdates" && method != "answerCallbackQuery" && method != "setMyCommands" {
 		c.t.Errorf("%s to the chat %q", method, ask.Chat)
 	}
 	if c.before != nil {
@@ -122,19 +131,28 @@ func (c *falseChat) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var result any = true
 	switch method {
 	case "getUpdates":
-		if ask.Offset != nil || ask.Timeout == nil || *ask.Timeout != 0 || !slices.Equal(ask.Kinds, []string{"callback_query"}) {
+		if ask.Timeout == nil || *ask.Timeout != 0 || !slices.Equal(ask.Kinds, []string{"callback_query", "message"}) {
 			c.t.Errorf("getUpdates %+v", ask)
 		}
+		if ask.Offset != nil {
+			c.wrote = slices.DeleteFunc(c.wrote, func(w wrote) bool { return w.id < *ask.Offset })
+			c.queue = slices.DeleteFunc(c.queue, func(q queuedPress) bool { return q.id < *ask.Offset })
+		}
 		updates := []any{}
-		for range c.unread {
-			updates = append(updates, map[string]any{"update_id": len(updates), "message": map[string]any{"text": "hello"}})
+		for _, one := range c.wrote {
+			updates = append(updates, map[string]any{"update_id": one.id, "message": map[string]any{"text": "/start", "date": one.at.Unix(), "chat": map[string]any{"id": one.chat, "type": "private"}}})
 		}
 		for _, one := range c.queue {
 			if c.now.Sub(one.at) < 150*time.Second && len(updates) < 100 {
-				updates = append(updates, map[string]any{"update_id": len(updates), "callback_query": one.press})
+				updates = append(updates, map[string]any{"update_id": one.id, "callback_query": one.press})
 			}
 		}
+		if c.short > 0 && len(updates) > 1 { // another server asked just before
+			c.short--
+			updates = updates[:1]
+		}
 		result = updates
+		w.Header().Set("Date", c.now.UTC().Format(http.TimeFormat))
 	case "sendMessage", "sendPhoto":
 		c.last++
 		c.messages = append(c.messages, &chatMessage{c.last, ask.Text, ask.Markup.Keys, method == "sendPhoto"})
@@ -159,6 +177,7 @@ func (c *falseChat) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		c.messages = slices.Delete(c.messages, at, at+1)
+	case "setMyCommands":
 	case "answerCallbackQuery":
 		c.notes = append(c.notes, ask.Text)
 	default:
@@ -201,9 +220,15 @@ func (m *chatMessage) button(t *testing.T, text string) string {
 // pressAs puts a press into the queue.
 func (c *falseChat) pressAs(from, chat int64, kind string, message int64, data string) {
 	var one press
-	one.ID, one.Data = fmt.Sprintf("press-%d", len(c.queue)), data
+	one.ID, one.Data = fmt.Sprintf("press-%d", c.updates), data
 	one.From.ID, one.Message.Chat.ID, one.Message.Chat.Type, one.Message.ID = from, chat, kind, message
-	c.queue = append(c.queue, queuedPress{one, c.now})
+	c.updates++
+	c.queue = append(c.queue, queuedPress{one, c.now, c.updates})
+}
+
+func (c *falseChat) write(chat int64, at time.Time) {
+	c.updates++
+	c.wrote = append(c.wrote, wrote{c.updates, chat, at})
 }
 
 func (c *falseChat) press(label, text string) string {
@@ -284,7 +309,7 @@ func (s *phoneServer) start(first byte) {
 	s.t.Helper()
 	var key ButtonKey
 	key[0], key[4] = first, first
-	s.phone = &Phone{On: true, Links: true, Key: key, Now: func() time.Time { return s.chat.now.Add(s.skew) }, Orders: s.path("orders"), Answers: s.path("answers"), Boot: func() string { return s.boot }, Facts: func() *Facts { return s.facts }}
+	s.phone = &Phone{On: true, Links: true, Key: key, Now: func() time.Time { return s.chat.now.Add(s.skew) }, Orders: s.path("orders"), Answers: s.path("answers"), Boot: func() string { return s.boot }, Facts: func() *Facts { return s.facts }, After: func(time.Duration) <-chan time.Time { return time.After(0) }}
 	s.state, _ = LoadState(s.path("state.json"))
 }
 
@@ -550,7 +575,7 @@ func TestManyPressesAndAnotherProgram(t *testing.T) {
 		chat.pressAs(42, 42, "private", m.id, m.button(t, "Restart VPN"))
 	}
 	chat.pass(20*time.Second, s)
-	if len(chat.notes) != 100 || len(s.docker.restarts) != 0 || !strings.Contains(chat.message("main").text, "restart the VPN?") {
+	if len(chat.notes) != 150 || len(s.docker.restarts) != 0 || !strings.Contains(chat.message("main").text, "restart the VPN?") {
 		t.Fatalf("%d notes, %q", len(chat.notes), chat.message("main").text)
 	}
 	chat.now = chat.now.Add(pressKept)
@@ -573,18 +598,40 @@ func TestManyPressesAndAnotherProgram(t *testing.T) {
 	s.skew = 0
 	s.start(1)
 	chat.pass(5*time.Minute, s)
-	// Messages from before the buttons hide the presses. They are not dropped, and the person hears why.
-	chat.unread = updatesAtMost
-	chat.press("main", "Restart VPN")
+	// Old messages hide the presses, also when Telegram shows only the first one. They are dropped, new ones are not.
+	for range updatesAtMost {
+		chat.write(7, chat.now.Add(-time.Hour))
+	}
+	chat.write(7, chat.now)
+	chat.short = 2
+	chat.press("main", "Status")
+	chat.notes = nil
 	chat.pass(20*time.Second, s)
-	if text := chat.message("main").text; !strings.Contains(text, "100 unread messages") || s.state.Phone.Problem != PressesCrowded {
-		t.Fatalf("%q", text)
+	if len(chat.notes) != 1 || len(chat.wrote) != 1 {
+		t.Fatalf("%q, %d messages", chat.notes, len(chat.wrote))
 	}
-	chat.unread = 0
+	// A flood that Telegram got just now goes, too.
+	for range updatesAtMost {
+		chat.write(7, chat.now)
+	}
+	chat.press("main", "Status")
+	chat.pass(20*time.Second, s)
+	if len(chat.notes) != 2 {
+		t.Fatalf("%q, %d messages", chat.notes, len(chat.wrote))
+	}
+	// What a stranger writes changes nothing, and what the person writes brings the buttons to the end, once.
+	before := chat.message("main").id
+	chat.write(7, chat.now)
+	chat.pass(20*time.Second, s)
+	if chat.message("main").id != before {
+		t.Fatal("a stranger moved the buttons")
+	}
+	chat.write(42, chat.now)
+	chat.pass(time.Minute, s)
+	if got := chat.message("main").id; got != before+1 {
+		t.Fatalf("message %d after %d", got, before)
+	}
 	chat.pass(5*time.Minute, s)
-	if text := chat.message("main").text; strings.Contains(text, "unread") || s.state.Phone.Problem != "" {
-		t.Fatalf("%q", text)
-	}
 	// Another program with a webhook is not over in the next round.
 	asked := 0
 	chat.refuse["getUpdates"] = `{"ok":false,"error_code":409,"description":"Conflict: can't use getUpdates method while webhook is active; use deleteWebhook to delete the webhook first"}`

@@ -204,21 +204,59 @@ type press struct {
 // updatesAtMost is the limit of Telegram for one answer.
 const updatesAtMost = 100
 
-// presses returns every press that Telegram still keeps, which is 150 seconds. It confirms nothing (no offset) and
-// does not wait, so all servers with this bot see the same ones. Only presses are asked for, so messages of
-// strangers do not get into the queue. The ones from before stay there for a day; crowded says that they fill
-// the answer, so that presses behind them do not come. They are not ours to drop.
-func (t Telegram) presses(ctx context.Context) (out []press, crowded bool, date time.Time, err error) {
-	var updates []struct {
-		Press *press `json:"callback_query"`
+// inbox is one answer of Telegram: what the bot got and nobody confirmed.
+type inbox struct {
+	updates []update
+	date    time.Time // the clock of Telegram
+}
+
+type update struct {
+	ID      int64  `json:"update_id"`
+	Press   *press `json:"callback_query"`
+	Message *struct {
+		Date int64 `json:"date"`
+		Chat struct {
+			ID   int64  `json:"id"`
+			Type string `json:"type"`
+		} `json:"chat"`
+	} `json:"message"`
+}
+
+// pressLives is how long Telegram keeps a press; measured. A message stays for a day.
+const pressLives = 150 * time.Second
+
+// inbox asks without waiting, so all servers with this bot see the same updates. An offset drops the ones before it for
+// all of them, see done.
+func (t Telegram) inbox(ctx context.Context, offset int64) (box inbox, err error) {
+	ask := map[string]any{"timeout": 0, "allowed_updates": []string{"callback_query", "message"}}
+	if offset > 0 {
+		ask["offset"] = offset
 	}
-	date, err = t.call(ctx, "getUpdates", map[string]any{"timeout": 0, "allowed_updates": []string{"callback_query"}}, &updates)
-	for _, update := range updates {
-		if update.Press != nil {
-			out = append(out, *update.Press)
+	box.date, err = t.call(ctx, "getUpdates", ask, &box.updates)
+	return box, err
+}
+
+// done returns the offset that drops messages older than a press can be, or 0. Otherwise they stay in front of the
+// presses for a day, and a full answer has no place for a new press.
+func (b inbox) done() (offset int64) {
+	for _, one := range b.updates {
+		if one.Message != nil && b.date.Sub(time.Unix(one.Message.Date, 0)) > pressLives {
+			offset = one.ID + 1
 		}
 	}
-	return out, len(updates) >= updatesAtMost && len(out) < len(updates), date, err
+	if offset == 0 && len(b.updates) >= updatesAtMost {
+		offset = b.updates[len(b.updates)-1].ID + 1
+	}
+	return offset
+}
+
+// setCommands puts "menu" into the list of commands of this chat.
+func (t Telegram) setCommands(ctx context.Context, chat string) error {
+	_, err := t.call(ctx, "setMyCommands", map[string]any{
+		"commands": []map[string]string{{"command": "menu", "description": "Show the buttons"}},
+		"scope":    map[string]string{"type": "chat", "chat_id": chat},
+	}, nil)
+	return err
 }
 
 // answer ends the waiting sign on a button, with a short text or without.
