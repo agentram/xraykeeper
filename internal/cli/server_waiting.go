@@ -104,8 +104,8 @@ func firstName(waiting map[string]error) string {
 	return slices.Min(slices.Collect(maps.Keys(waiting)))
 }
 
-// refuseWaiting stops a command that would change a server which waits, or make keys that it could not
-// join later. Records of it may change: the acceptance compares again.
+// refuseWaiting stops a command that would change a server which waits, or add
+// one beside it. Records of it may change: the acceptance compares again.
 func refuseWaiting(waiting map[string]error, action *operations.Action, request operations.Request) error {
 	if len(waiting) == 0 || !action.Mutation {
 		return nil
