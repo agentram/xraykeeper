@@ -113,10 +113,10 @@ func TestTheOldMonitoringGoesAndComesBack(t *testing.T) {
 				s.sh("systemd-run --quiet --unit exporter python3 -c 'import time; time.sleep(1000)' --collector.textfile.directory=" + conntrackDir + "; sleep 1; " + timer)
 			}
 			for range 2 { // a second run changes nothing
-				s.sh(RemoveOldMonitoringCommand(history))
+				s.sh(RemoveOldMonitoringCommand(before.Containers, history))
 			}
 			if round == 1 {
-				s.sh(timer + "; systemctl stop exporter; " + RemoveOldMonitoringCommand(history))
+				s.sh(timer + "; systemctl stop exporter; " + RemoveOldMonitoringCommand(before.Containers, history))
 			}
 			s.sh("! " + timer + " && ! systemctl is-active --quiet xraykeeper-conntrack-metrics.timer")
 			after := s.lookOld()
@@ -157,12 +157,45 @@ func TestTheOldMonitoringGoesAndComesBack(t *testing.T) {
 			s.sh(buildMonitoringUpCommand() + "; " + timer)
 			volumes = s.sh("docker volume ls -q")
 		}
+
+		// A removal that stopped halfway, beside the new monitoring: a deploy neither starts nor removes the rest.
+		s.sh(up240)
+		s.sh("docker rm -f xraykeeper-grafana xraykeeper-cadvisor >/dev/null")
+		const rest = "docker ps -a --no-trunc --format '{{.Names}} {{.ID}}' | grep -E '" + monitorServices + "' | sort"
+		left := s.sh(rest)
+		s.sh(buildDeployUpCommand())
+		if now := s.sh(rest); now != left || len(strings.Fields(now)) != 8 {
+			t.Fatalf("%q, before %q", now, left)
+		}
+		s.sh("! " + timer)
+
+		// What the replacement compares: a restart changes the time only, and a lost network is seen.
+		was := s.lookOld().Others["xraykeeper-xray"]
+		s.sh("docker compose -p xraykeeper --env-file " + RemoteDir + "/.env -f " + RemoteDir + "/docker-compose.yml run -d --name single xray >/dev/null; docker restart -t 1 xraykeeper-xray >/dev/null")
+		old := s.lookOld()
+		now := old.Others["xraykeeper-xray"]
+		if len(old.Others) != 2 || was.Status != "running" || was.Networks != "xraykeeper_xraykeeper-net" || now.Started == was.Started {
+			t.Fatalf("%+v, before %+v", old.Others, was)
+		}
+		if now.Started = was.Started; now != was {
+			t.Fatalf("%+v, before %+v", now, was)
+		}
+		s.sh("docker rm -f single >/dev/null; docker network disconnect xraykeeper_xraykeeper-net xraykeeper-xray")
+		if now := s.lookOld().Others["xraykeeper-xray"]; now.Networks != "" {
+			t.Fatalf("%+v", now)
+		}
+		s.sh(RemoveOldMonitoringCommand(old.Containers, false))
 		for range 2 {
 			s.sh(RemoveOldHistoryCommand())
 		}
 		if old := s.lookOld(); len(old.History) != 0 {
 			t.Fatalf("%+v", old)
 		}
-		t.Log(s.sh("docker version -f '{{.Server.Version}}'; docker volume ls"))
+		version := s.sh("docker version -f '{{.Server.Version}}'; docker volume ls")
+		s.sh("systemctl stop docker.socket docker.service")
+		if look := s.look(); !look.NoDocker || !look.Installed() {
+			t.Fatalf("%+v", look)
+		}
+		t.Log(version)
 	})
 }

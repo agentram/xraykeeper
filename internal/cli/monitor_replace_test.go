@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -25,15 +26,20 @@ type oldServer struct {
 	containers []string
 	images     map[string]string // letter of the ID to state
 	history    bool
-	token      bool
-	xray       string // ID of a container of the VPN
-	fail       string // the step that fails: remove, left, vpn, images, history
+	token      string // of the old bot, in its file
+	xray       string // a container of the VPN as Docker prints it; "" is none
+	small      bool   // another computer installed the new monitoring
+	noDocker   bool   // Docker does not answer
+	fail       string // the step that fails: remove, left, vpn, restart, network, images, history
 	steps      []string
 }
 
 func (o *oldServer) text() string {
 	id := func(letter string) string { return "sha256:" + strings.Repeat(letter, 64) }
-	out := "OTHER xraykeeper-xray " + o.xray + "\n"
+	out := ""
+	if o.xray != "" {
+		out = "OTHER /xraykeeper-xray " + o.xray + "\n"
+	}
 	for _, name := range o.containers {
 		out += "CONTAINER " + name + "\nMEMORY " + name + " 100MiB / 512MiB\n"
 	}
@@ -43,8 +49,8 @@ func (o *oldServer) text() string {
 	if o.history {
 		out += "VOLUME xraykeeper_xraykeeper-prometheus-data " + time.Now().Add(-100*24*time.Hour).Format(time.RFC3339) + " 300\n"
 	}
-	if o.token {
-		out += "TOKEN\n"
+	if o.token != "" {
+		out += "TOKEN " + deploy.TokenHash(o.token) + "\n"
 	}
 	return out + "END\n"
 }
@@ -63,7 +69,11 @@ func (o *oldServer) exec(cmd string) (string, error) {
 		case "left":
 			return "", nil
 		case "vpn":
-			o.xray = "another"
+			o.xray = "another running 10:00 net"
+		case "restart":
+			o.xray = "same running 11:00 net"
+		case "network":
+			o.xray = "same running 10:00"
 		}
 		o.containers = nil
 	case strings.Contains(cmd, `docker image rm "$id"`):
@@ -97,11 +107,16 @@ func oldMonitoringFixture(t *testing.T, names ...func(*updateFixture) *model.Ser
 	t.Helper()
 	f, _ := monitorFixture(t)
 	b := newFalseBot(t, f)
-	ask = func(io.Writer, string) string { return "yes" }
+	ask = func(_ io.Writer, question string) string {
+		if strings.Contains(question, "Address for the signs of life") {
+			return ""
+		}
+		return "yes"
+	}
 	var servers []*oldServer
 	for _, name := range names {
 		srv := name(f)
-		servers = append(servers, &oldServer{srv: srv, containers: []string{"xraykeeper-grafana", "xraykeeper-telegram-bot"}, history: true, token: true, xray: "same",
+		servers = append(servers, &oldServer{srv: srv, containers: []string{"xraykeeper-grafana", "xraykeeper-telegram-bot"}, history: true, token: botToken, xray: "same running 10:00 net",
 			images: map[string]string{"a": deploy.ImageGoes, "b": deploy.ImageUsed, "c": deploy.ImageFound}})
 		if err := f.app.store.SaveDeploySettings(t.Context(), srv.ID, local.DeploySettings{Values: map[string]string{setBotToken: botToken, setNotifyChatIDs: "42,43"}}); err != nil {
 			t.Fatal(err)
@@ -110,14 +125,20 @@ func oldMonitoringFixture(t *testing.T, names ...func(*updateFixture) *model.Ser
 	f.app.remoteExecHook = func(cfg ssh.Config, long time.Duration, cmd string) (ssh.Result, error) {
 		i := slices.IndexFunc(servers, func(o *oldServer) bool { return o.srv.Host == cfg.Host })
 		if i < 0 {
+			if strings.Contains(cmd, "docker stats --no-stream") {
+				return ssh.Result{Stdout: "END\n"}, nil
+			}
 			return f.remoteExec(cfg, long, cmd)
 		}
 		o := servers[i]
 		switch {
 		case strings.Contains(cmd, "echo \"INSTALLED="):
 			mark := ""
-			if f.commands(t, o.srv, monitorInstallCommand) > f.commands(t, o.srv, "userdel") {
+			if o.small || f.commands(t, o.srv, monitorInstallCommand) > f.commands(t, o.srv, "userdel") {
 				mark = "SERVICE=active\nTIMER=active\nREPAIR=active\nINSTALLED=older\n"
+			}
+			if o.noDocker {
+				mark += "NODOCKER=1\n"
 			}
 			return ssh.Result{Stdout: "SYSTEMD=1\nDEPLOYED=1\n" + mark + "OLD=" + strings.Join(o.containers, " ") + "\n" + fmt.Sprintf("NOW=%d\nEND=1\n", time.Now().Unix())}, nil
 		case strings.Contains(cmd, "xraykeeper-monitor test"):
@@ -198,6 +219,7 @@ func TestEachStepOfTheReplacementCanFail(t *testing.T) {
 		{"remove", "", 1, 3, true, true},
 		{"left", "", 2, 3, true, true},
 		{"vpn", "", 0, 3, true, false},
+		{"network", "", 0, 3, true, false},
 		{"images", "", 0, 3, true, true},
 		{"history", "", 0, 2, true, true},
 	} {
@@ -286,6 +308,7 @@ func TestReplaceOnlyWithAnAnswer(t *testing.T) {
 	unchanged("no bot")
 	// The operator gives the token of the old bot, which the old service still uses.
 	b.answer["getUpdates"] = `{"ok":false,"error_code":409,"description":"Conflict"}`
+	b.asked = nil
 	file := filepath.Join(t.TempDir(), "token")
 	if err := os.WriteFile(file, []byte(botToken), 0o600); err != nil {
 		t.Fatal(err)
@@ -293,15 +316,15 @@ func TestReplaceOnlyWithAnAnswer(t *testing.T) {
 	if out, err := f.run(t, "monitor", "on", "main", "--replace", "--token-file", file); err != nil || len(o.containers) != 0 {
 		t.Fatalf("%s, %v", out, err)
 	}
-	if shared, _ := bots(t, f, f.main.ID); shared == nil || shared.ChatID != "42" || shared.Name != "test_bot" {
-		t.Fatalf("%+v", shared)
+	if shared, _ := bots(t, f, f.main.ID); shared == nil || shared.ChatID != "42" || shared.Name != "test_bot" || slices.Contains(b.asked, "main getUpdates") {
+		t.Fatalf("%+v, %v", shared, b.asked)
 	}
 }
 
 func TestReplaceWithoutMessagesOnBothSides(t *testing.T) {
 	f, _, servers := oldMonitoringFixture(t, onMain)
 	canAsk = func() bool { return false }
-	servers[0].token = false
+	servers[0].token = ""
 	if err := f.app.store.SaveDeploySettings(t.Context(), f.main.ID, local.DeploySettings{}); err != nil {
 		t.Fatal(err)
 	}
@@ -372,7 +395,7 @@ func TestAFailedReplacementKeepsWhatWasOnBefore(t *testing.T) {
 	f, b, servers := oldMonitoringFixture(t, onMain)
 	canAsk = func() bool { return false }
 	o := servers[0]
-	o.token = false
+	o.token = ""
 	if err := f.app.store.SaveDeploySettings(t.Context(), f.main.ID, local.DeploySettings{}); err != nil {
 		t.Fatal(err)
 	}
@@ -398,4 +421,200 @@ func TestAFailedReplacementKeepsWhatWasOnBefore(t *testing.T) {
 	if on, off := f.commands(t, f.main, monitorInstallCommand), f.commands(t, f.main, "userdel"); on != 2 || off != 1 {
 		t.Fatalf("%d installations, %d removals", on, off)
 	}
+}
+
+func TestOnlyTheOldBotMayBeInUse(t *testing.T) {
+	for _, test := range []struct {
+		name, server, chats, webhook, code string
+	}{
+		{"the bot of somebody else", otherToken, "42", "", codeMonitorBotInUse},
+		{"a bot with a webhook", botToken, "42", "https://example.com", codeMonitorBotInUse},
+		{"a chat that is not known", botToken, "", "", codeMonitorBotInUse},
+		{"the old bot", botToken, "42", "", ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f, b, servers := oldMonitoringFixture(t, onMain)
+			servers[0].token = test.server
+			if err := f.app.store.SaveDeploySettings(t.Context(), f.main.ID, local.DeploySettings{Values: map[string]string{setNotifyChatIDs: test.chats}}); err != nil {
+				t.Fatal(err)
+			}
+			b.answer["getUpdates"] = `{"ok":false,"error_code":409,"description":"Conflict"}`
+			b.answer["getWebhookInfo"] = `{"ok":true,"result":{"url":"` + test.webhook + `"}}`
+			out, err := f.run(t, "monitor", "on", "main", "--no-remote")
+			if errtext.Code(err) != test.code {
+				t.Fatalf("%s, %v", out, err)
+			}
+			if err != nil {
+				servers[0].untouched(t)
+			}
+			if test.chats == "" && !strings.Contains(err.Error(), "--token-file <file> --chat-id <number>") {
+				t.Fatalf("%v", err)
+			}
+		})
+	}
+}
+
+func TestTheSameCommandGoesOnWithItsTokenFile(t *testing.T) {
+	f, _, servers := oldMonitoringFixture(t, onMain)
+	canAsk = func() bool { return false }
+	if err := f.app.store.SaveDeploySettings(t.Context(), f.main.ID, local.DeploySettings{}); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(t.TempDir(), "token")
+	write := func(token string) {
+		t.Helper()
+		if err := os.WriteFile(file, []byte(token+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := func(chat string) error {
+		_, err := f.run(t, "monitor", "on", "main", "--replace", "--token-file", file, "--chat-id", chat)
+		return err
+	}
+	write(botToken)
+	servers[0].fail = "remove"
+	if err := run("42"); exitStatus(err) != exitPartial {
+		t.Fatalf("%v", err)
+	}
+	servers[0].fail = ""
+	if err := run("43"); exitStatus(err) != exitUsage {
+		t.Fatalf("another chat: %v", err)
+	}
+	write(otherToken)
+	if err := run("42"); exitStatus(err) != exitUsage || len(servers[0].containers) != 1 {
+		t.Fatalf("another bot: %v", err)
+	}
+	write(botToken)
+	if err := run("42"); err != nil || len(servers[0].containers) != 0 {
+		t.Fatalf("%v, %+v", err, servers[0])
+	}
+}
+
+func TestTheReplacementLooksAtTheVPN(t *testing.T) {
+	f, _, servers := oldMonitoringFixture(t, onMain)
+	vpn := servers[0].xray
+	servers[0].xray = ""
+	if _, err := f.run(t, "monitor", "on", "main", "--replace", "--no-remote"); err == nil || !strings.Contains(err.Error(), "no containers of the VPN") || f.commands(t, f.main, monitorInstallCommand) != 0 {
+		t.Fatalf("%v", err)
+	}
+	servers[0].untouched(t)
+	servers[0].xray, servers[0].fail = vpn, "restart"
+	if out, err := f.run(t, "monitor", "on", "main", "--replace", "--no-remote"); err != nil || !strings.Contains(out, "xraykeeper-xray restarted meanwhile") || strings.Contains(out, "same as before") {
+		t.Fatalf("%s, %v", out, err)
+	}
+}
+
+func TestNothingIsInstalledWhileDockerIsDown(t *testing.T) {
+	f, _, servers := oldMonitoringFixture(t, onMain)
+	o := servers[0]
+	o.containers, o.noDocker = nil, true
+	if _, err := f.run(t, "monitor", "on", "main"); errtext.Code(err) != codeMonitorNoDocker || exitStatus(err) != exitConflict || f.commands(t, f.main, monitorInstallCommand) != 0 {
+		t.Fatalf("%v", err)
+	}
+	// The one that is there can be changed: it is the one that reports the problem.
+	o.small = true
+	if out, err := f.run(t, "monitor", "on", "main", "--set", "disk=20", "--no-remote"); err != nil {
+		t.Fatalf("%s, %v", out, err)
+	}
+}
+
+func TestTheOldMonitoringDoesNotStartBesideTheNewOne(t *testing.T) {
+	f, _, servers := oldMonitoringFixture(t, onMain)
+	servers[0].containers, servers[0].small = nil, true // installed from another computer
+	for _, args := range [][]string{{"up", "main"}, {"telegram-setup", "main", "--token", botToken, "--owner-user-id", "7"}} {
+		if _, err := f.run(t, append([]string{"server", "monitor"}, args...)...); errtext.Code(err) != codeMonitorOn {
+			t.Fatalf("%v: %v", args, err)
+		}
+	}
+	if n := f.commands(t, f.main, "--profile monitoring"); n != 0 {
+		t.Fatalf("%d commands for the old monitoring", n)
+	}
+}
+
+// Both old monitorings use one bot, so nobody gets buttons before both are gone.
+func TestButtonsWaitForEveryOldBot(t *testing.T) {
+	f, _, servers := oldMonitoringFixture(t, onMain, onFirst)
+	remote := func(srv *model.Server) bool {
+		t.Helper()
+		settings, err := f.app.store.MonitorSettings(t.Context(), srv.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return settings.Remote
+	}
+	servers[1].fail = "remove"
+	servers[1].containers = []string{telegramBotService, "xraykeeper-grafana"}
+	_, err := f.run(t, "monitor", "on", f.second.Name, "main", f.first.Name, "--replace", "--remote")
+	if exitStatus(err) != exitPartial || !strings.Contains(err.Error(), "Run `xraykeeper monitor on "+f.first.Name+" --replace` first, then `xraykeeper monitor on main --remote`") {
+		t.Fatalf("%v", err)
+	}
+	if remote(f.main) || remote(f.first) || remote(f.second) || len(servers[0].containers) != 0 {
+		t.Fatalf("buttons beside an old bot: %+v", servers)
+	}
+	// The other server is not named, but its bot is known here.
+	if err := f.app.store.ClearMonitorSettings(t.Context(), f.first.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.run(t, "monitor", "on", "main", "--remote"); errtext.Code(err) != codeMonitorBotInUse || remote(f.main) {
+		t.Fatalf("%v", err)
+	}
+	servers[1].fail = ""
+	if out, err := f.run(t, "monitor", "on", f.second.Name, "main", f.first.Name, "--replace", "--remote"); err != nil || !remote(f.main) || !remote(f.first) || !remote(f.second) {
+		t.Fatalf("%s, %v", out, err)
+	}
+}
+
+func TestTheWayBackCanFail(t *testing.T) {
+	f, b, servers := oldMonitoringFixture(t, onMain)
+	b.answer["test"] = `{"sent":false,"reason":"unreachable"}`
+	f.failOnce(t, "userdel")
+	_, err := f.run(t, "monitor", "on", "main", "--replace", "--no-remote")
+	if err == nil || !strings.Contains(err.Error(), "could not be removed") || !strings.Contains(err.Error(), "`xraykeeper monitor off main`") {
+		t.Fatalf("%v", err)
+	}
+	servers[0].untouched(t)
+	b.answer["test"] = ""
+	if out, err := f.run(t, "monitor", "on", "main", "--replace", "--no-remote"); err != nil || len(servers[0].containers) != 0 {
+		t.Fatalf("%s, %v", out, err)
+	}
+}
+
+func TestDoctorNamesWhatAReplacementLeft(t *testing.T) {
+	f, _, servers := oldMonitoringFixture(t, onMain)
+	servers[0].small = true
+	checks := f.app.checkMonitor(f.app.newRunner("doctor"), sshFromServer(*f.main), *f.main)
+	if len(checks) == 0 || checks[0].Status != doctor.StatusWarn || !strings.Contains(checks[0].Hint, "`xraykeeper monitor on main --replace`") {
+		t.Fatalf("%+v", checks)
+	}
+	states := "NOW=1\nCONTAINER=grafana running 0 2026-12-01T00:00:00Z\nCONTAINER=xray running 0 2026-12-01T00:00:00Z\n"
+	for text, want := range map[string]bool{states + "END=1\n": true, states + "SMALL=1\nEND=1\n": false} {
+		problems, err := parseContainerStates(text)
+		if _, on := brokenMonitoring(problems); err != nil || on != want || len(problems) == 0 {
+			t.Fatalf("%q: %v, %v", text, problems, err)
+		}
+	}
+}
+
+// The lock of the server is gone after the installation, for example with the connection.
+func TestALostLockTakesTheNewMonitoringBack(t *testing.T) {
+	f, _, servers := oldMonitoringFixture(t, onMain)
+	ctx, lose := context.WithCancel(t.Context())
+	f.app.ctx, f.app.lockHook = ctx, func(ssh.Config) (func(), error) { return func() {}, nil }
+	exec := f.app.remoteExecHook
+	f.app.remoteExecHook = func(cfg ssh.Config, long time.Duration, cmd string) (ssh.Result, error) {
+		if strings.Contains(cmd, "xraykeeper-monitor test") {
+			lose()
+			return ssh.Result{}, ctx.Err()
+		}
+		return exec(cfg, long, cmd)
+	}
+	if err := f.app.saveSharedBot(&local.MonitorBot{Token: botToken, ChatID: "42", Name: "test_bot"}); err != nil {
+		t.Fatal(err)
+	}
+	plan := &replacePlan{servers: map[int64]*replacement{f.main.ID: {old: deploy.OldMonitoring{Containers: servers[0].containers, Token: true}}}}
+	err := f.app.replaceMonitoring(*f.main, plan, func(*local.MonitorSettings) {})
+	if err == nil || !strings.Contains(err.Error(), "was taken back and the old one goes on") || f.commands(t, f.main, "userdel") != 1 {
+		t.Fatalf("%v", err)
+	}
+	servers[0].untouched(t)
 }

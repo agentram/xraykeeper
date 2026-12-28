@@ -17,7 +17,7 @@ func TestConntrackWriterComesWithMonitoringOnly(t *testing.T) {
 	if !strings.Contains(buildMonitoringUpCommand(), install) {
 		t.Error("monitoring starts without the writer")
 	}
-	if !strings.Contains(buildDeployUpCommand(), `if [ -n "$monitor_files" ]; then `+install+"; fi") {
+	if !strings.Contains(buildDeployUpCommand(), `if [ -n "$monitor_on" ]; then `+install+"; fi") {
 		t.Error("a deploy must install the writer when the server has monitoring, and only then")
 	}
 	r := &fakeRunner{}

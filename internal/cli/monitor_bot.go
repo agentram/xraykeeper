@@ -103,8 +103,9 @@ type telegramUpdate struct {
 	} `json:"message"`
 }
 
-// checkBot returns the name of a bot that nobody else uses, and also the name when somebody does. The server is the first that reaches Telegram.
-func (a *App) checkBot(servers []model.Server, token string) (string, model.Server, error) {
+// checkBot returns the name of a bot that nobody else uses. The server is the first that reaches Telegram. The bot of
+// the old monitoring is in use until that is gone, so nobody asks for its messages here.
+func (a *App) checkBot(servers []model.Server, token string, old bool) (string, model.Server, error) {
 	var me struct {
 		Username string `json:"username"`
 	}
@@ -128,13 +129,16 @@ func (a *App) checkBot(servers []model.Server, token string) (string, model.Serv
 		return "", srv, err
 	}
 	if hook.URL != "" {
-		return me.Username, srv, botInUse()
+		return "", srv, botInUse()
+	}
+	if old {
+		return me.Username, srv, nil
 	}
 	// Two programs that wait for messages of one bot interrupt each other. Three short waits are a guess: another
 	// program asks again within seconds.
 	for range 3 {
 		if err := a.telegram(srv, token, "getUpdates", 2, nil); err != nil {
-			return me.Username, srv, err
+			return "", srv, err
 		}
 		a.sleep(time.Second)
 	}
@@ -163,7 +167,7 @@ func (a *App) findChat(srv model.Server, token, name string) (string, error) {
 			}
 		}
 		if len(updates) >= 100 {
-			return "", &detailedError{code: codeMonitorNoChat, detail: errors.New("the bot has too many unread messages to find yours; make a new bot with @BotFather, or name the chat with --chat-id")}
+			return "", &detailedError{code: codeMonitorNoChat, detail: errors.New("the bot has too many unread messages to find yours; make a new bot with @BotFather, or name the chat with --token-file <file> --chat-id <number>")}
 		}
 		if len(updates) > 0 { // Telegram answers at once while there are unread messages
 			a.sleep(2 * time.Second)
@@ -173,13 +177,7 @@ func (a *App) findChat(srv model.Server, token, name string) (string, error) {
 }
 
 // botOptions are the flags that connect a bot.
-type botOptions struct {
-	tokenFile, chat string
-	// old is set when the bot can be the one of the old monitoring, which uses it until it is gone; oldChat is
-	// its chat, when this computer knows it.
-	old     bool
-	oldChat string
-}
+type botOptions struct{ tokenFile, chat string }
 
 func (o *botOptions) register(cmd *cobra.Command) {
 	cmd.Flags().StringVar(&o.tokenFile, "token-file", "", "File with the token of the Telegram bot, instead of the question; - reads it from the input")
@@ -193,8 +191,9 @@ func (o *botOptions) check() error {
 	return nil
 }
 
-// connectBot asks for the token and finds the chat. It returns nil when the operator wants no messages.
-func (a *App) connectBot(servers []model.Server, options botOptions, question string) (*local.MonitorBot, error) {
+// connectBot asks for the token and finds the chat. It returns nil when the operator wants no messages. oldChats are the
+// chats of old bots by the hash of their token; an empty one is not known here.
+func (a *App) connectBot(servers []model.Server, options botOptions, oldChats map[string]string, question string) (*local.MonitorBot, error) {
 	for attempt := 1; ; attempt++ {
 		var raw string
 		if options.tokenFile != "" {
@@ -220,19 +219,13 @@ func (a *App) connectBot(servers []model.Server, options botOptions, question st
 			return nil, err
 		}
 		name, srv := "", model.Server{}
+		oldChat, old := oldChats[deploy.TokenHash(token)]
 		err := monitor.CheckToken(token)
 		if err != nil {
 			err = &detailedError{code: codeMonitorTokenInvalid, detail: err}
 		} else {
 			fmt.Fprintln(a.output(), "Checking the bot...")
-			name, srv, err = a.checkBot(servers, token)
-		}
-		chat := options.chat
-		if errtext.Code(err) == codeMonitorBotInUse && options.old {
-			if chat = firstNonEmpty(chat, options.oldChat); chat == "" {
-				return nil, &detailedError{code: codeMonitorBotInUse, detail: errors.New("another program uses this bot. If that is the old monitoring, name the chat for the messages with --chat-id; otherwise make another bot with @BotFather")}
-			}
-			err = nil
+			name, srv, err = a.checkBot(servers, token, old)
 		}
 		if err != nil {
 			if errtext.Code(err) == codeMonitorTokenInvalid && options.tokenFile == "" && attempt < 3 {
@@ -241,7 +234,10 @@ func (a *App) connectBot(servers []model.Server, options botOptions, question st
 			}
 			return nil, err
 		}
-		bot := &local.MonitorBot{Token: token, ChatID: chat, Name: name}
+		bot := &local.MonitorBot{Token: token, ChatID: firstNonEmpty(options.chat, oldChat), Name: name}
+		if bot.ChatID == "" && old {
+			return nil, &detailedError{code: codeMonitorBotInUse, detail: errors.New("the old monitoring uses this bot until it is gone, so a link cannot find your chat; run the command again with --token-file <file> --chat-id <number>, or make another bot with @BotFather")}
+		}
 		if bot.ChatID == "" {
 			if bot.ChatID, err = a.findChat(srv, token, name); err != nil {
 				return nil, err
@@ -507,7 +503,7 @@ is only for these servers, and --shared takes them back to the bot for all. Mess
 				if options.tokenFile == "" && !canAsk() {
 					return usagef("add --token-file: nobody can type the token here, because this is not a terminal")
 				}
-				if bot, err = a.connectBot(servers, options, "Token of the bot from @BotFather (not shown): "); err != nil {
+				if bot, err = a.connectBot(servers, options, nil, "Token of the bot from @BotFather (not shown): "); err != nil {
 					return err
 				}
 				if bot == nil {

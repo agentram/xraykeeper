@@ -246,8 +246,13 @@ const botDockerScript = "bot_docker=''; admin_token=monitoring/secrets/telegram_
 // monitorServices are the containers of the monitoring stack, as a pattern for grep.
 const monitorServices = "xraykeeper-prometheus|xraykeeper-alertmanager|xraykeeper-grafana|xraykeeper-node-exporter|xraykeeper-cadvisor|xraykeeper-telegram-bot"
 
-// monitoringFilesScript sets $monitor_files when this host runs the optional monitoring stack.
-const monitoringFilesScript = botDockerScript + "; monitor_files=''; monitor_services='" + monitorServices + "'; if [ -f docker-compose.monitoring.yml ] && sudo docker ps -a --format '{{.Names}}' | grep -Eq \"^($monitor_services)$\"; then monitor_files=\"-f docker-compose.monitoring.yml $bot_docker --profile monitoring\"; fi"
+// ownContainers limits a list of Docker to the containers of XrayKeeper.
+const ownContainers = "--filter label=com.docker.compose.project=xraykeeper"
+
+// monitoringFilesScript sets $monitor_files when this host has containers of the optional monitoring stack, and
+// $monitor_on when a deploy starts all of it. Beside the small monitoring they are what a replacement left: without
+// the profile Docker neither starts nor removes them.
+const monitoringFilesScript = botDockerScript + "; monitor_files=''; monitor_on=''; monitor_services='" + monitorServices + "'; if [ -f docker-compose.monitoring.yml ] && sudo docker ps -a --format '{{.Names}}' | grep -Eq \"^($monitor_services)$\"; then if sudo test -e " + monitorMark + "; then monitor_files='-f docker-compose.monitoring.yml'; else monitor_on=1; monitor_files=\"-f docker-compose.monitoring.yml $bot_docker --profile monitoring\"; fi; fi"
 
 // logsFolderScript prepares the folder of the raw connection log for a bundle from before 2.4.0, which is
 // live again after a return to it, and sets $logs_mounted. Since 2.4.0 the log is in memory.
@@ -259,7 +264,7 @@ func buildDeployUpCommand() string {
 	// by running containers on every deploy. Preserve an already-enabled monitoring stack
 	// by including the monitoring compose file only when monitoring containers already exist.
 	return fmt.Sprintf(
-		"set -e; cd %[1]s; %[2]s; %[3]s; if [ -n \"$monitor_files\" ]; then %[4]s; fi; if [ -n \"$monitor_files\" ] && [ ! -s monitoring/secrets/telegram_bot_token ]; then eval sudo docker compose --env-file .env -f docker-compose.yml $monitor_files up -d --force-recreate --remove-orphans --scale xraykeeper-telegram-bot=0; else eval sudo docker compose --env-file .env -f docker-compose.yml $monitor_files up -d --force-recreate --remove-orphans; fi; if [ -z \"$logs_mounted\" ]; then sudo rm -rf %[1]s/logs; fi",
+		"set -e; cd %[1]s; %[2]s; %[3]s; if [ -n \"$monitor_on\" ]; then %[4]s; fi; if [ -n \"$monitor_on\" ] && [ ! -s monitoring/secrets/telegram_bot_token ]; then eval sudo docker compose --env-file .env -f docker-compose.yml $monitor_files up -d --force-recreate --remove-orphans --scale xraykeeper-telegram-bot=0; else eval sudo docker compose --env-file .env -f docker-compose.yml $monitor_files up -d --force-recreate --remove-orphans; fi; if [ -z \"$logs_mounted\" ]; then sudo rm -rf %[1]s/logs; fi",
 		RemoteDir, monitoringFilesScript, logsFolderScript, installConntrackWriter(),
 	)
 }

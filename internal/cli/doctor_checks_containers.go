@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"xraykeeper/internal/deploy"
 	"xraykeeper/internal/doctor"
 	"xraykeeper/internal/model"
 	"xraykeeper/internal/ssh"
@@ -30,8 +31,9 @@ const monitoringSettle = 30 * time.Second
 // restarting: Docker waits up to a minute between the attempts.
 const recentRestart = 90 * time.Second
 
-// containerStatesCommand prints the containers of XrayKeeper, of all its compose files.
-const containerStatesCommand = `set -e; ids=$(sudo -n docker ps -aq --filter label=com.docker.compose.project=xraykeeper --filter label=com.docker.compose.oneoff=False); echo "NOW=$(date +%s)"; if [ -n "$ids" ]; then sudo -n docker inspect -f 'CONTAINER={{index .Config.Labels "com.docker.compose.service"}} {{.State.Status}} {{.RestartCount}} {{.State.StartedAt}}' $ids; fi; echo END=1`
+// containerStatesCommand prints the containers of XrayKeeper, of all its compose files. SMALL stands for the monitoring
+// without containers.
+const containerStatesCommand = `set -e; ids=$(sudo -n docker ps -aq --filter label=com.docker.compose.project=xraykeeper --filter label=com.docker.compose.oneoff=False); echo "NOW=$(date +%s)"; if [ -n "$ids" ]; then sudo -n docker inspect -f 'CONTAINER={{index .Config.Labels "com.docker.compose.service"}} {{.State.Status}} {{.RestartCount}} {{.State.StartedAt}}' $ids; fi; if sudo -n test -e ` + deploy.MonitorMark + `; then echo SMALL=1; fi; echo END=1`
 
 // containerProblems tells what is wrong with each container of XrayKeeper; an empty text is a container
 // that runs.
@@ -69,6 +71,11 @@ func parseContainerStates(output string) (map[string]string, error) {
 			problem = "is not running (" + fields[1] + ")"
 		}
 		problems[fields[0]] = problem
+	}
+	if kv["SMALL"] == "1" { // what is left of the old monitoring does not have to run; checkMonitor names it
+		for _, service := range monitoringServices {
+			delete(problems, service)
+		}
 	}
 	return problems, nil
 }

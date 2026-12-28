@@ -1,6 +1,8 @@
 package deploy
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"regexp"
 	"slices"
@@ -19,6 +21,9 @@ const (
 	oldImageSettings = "PROMETHEUS|ALERTMANAGER|GRAFANA|NODE_EXPORTER|CADVISOR|XRAYKEEPER_TELEGRAM_BOT"
 )
 
+// MonitorMark is on a server with the small monitoring.
+const MonitorMark = monitorMark
+
 // OldMonitoringTimeout is for each of the commands here. It is a guess: Docker gives a container 10 seconds to stop,
 // and an image of 800 MB is gone within seconds on a disk that is not busy.
 const OldMonitoringTimeout = 2 * time.Minute
@@ -26,9 +31,14 @@ const OldMonitoringTimeout = 2 * time.Minute
 const oldMonitoringScript = `set -eu
 old='` + monitorServices + `'
 all=$(docker ps -a --format '{{.Names}}')
-present=$(printf '%s\n' "$all" | grep -Ex "$old" || true)
-others=$(printf '%s\n' "$all" | grep -Evx "$old" || true)
-docker ps -a --no-trunc --filter label=com.docker.compose.project=xraykeeper --format 'OTHER {{.Names}} {{.ID}}' | grep -Ev "^OTHER ($old) " || true
+ours=$(docker ps -a ` + ownContainers + ` --format '{{.Names}}')
+present=$(printf '%s\n' "$ours" | grep -Ex "$old" || true)
+others=$(printf '%s\n' "$all" | grep -vxF -e "$present" || true)
+vpn=$(docker ps -a ` + ownContainers + ` --filter label=com.docker.compose.oneoff=False --format '{{.Names}}')
+vpn=$(printf '%s\n' "$vpn" | grep -Evx "$old" || true)
+if [ -n "$vpn" ]; then
+  docker inspect -f 'OTHER {{.Name}} {{.Id}} {{.State.Status}} {{.State.StartedAt}}{{range $name, $network := .NetworkSettings.Networks}} {{$name}}{{end}}' $vpn
+fi
 used=
 if [ -n "$others" ]; then used=$(docker inspect -f '{{.Image}}' $others 2>/dev/null || true); fi
 if [ -n "$present" ]; then
@@ -37,15 +47,15 @@ if [ -n "$present" ]; then
 fi
 {
   for name in $present; do docker inspect -f '{{.Image}} {{.Config.Image}}' "$name"; done
-  for image in $(sed -nE 's/^(` + oldImageSettings + `)_IMAGE=//p' ` + RemoteDir + `/.env 2>/dev/null); do
-    docker image inspect -f "{{.Id}} $image" "$image" 2>/dev/null || true
+  sed -nE 's/^(` + oldImageSettings + `)_IMAGE=//p' ` + RemoteDir + `/.env 2>/dev/null | tr -d "\r\"'" | while read -r image; do
+    if id=$(docker image inspect -f '{{.Id}}' -- "$image" 2>/dev/null); then printf '%s %s\n' "$id" "$image"; fi
   done
 } | sort -u | while read -r id image; do
   about=$(docker image inspect -f '{{.Size}} {{len .RepoDigests}}' "$id" 2>/dev/null) || continue
   state=goes
   # An image without a digest was built or copied here, so nobody can download it again.
   if [ "${about#* }" = 0 ]; then state=local; fi
-  if grep -qxF -e "found $image" ` + imageRecord + ` 2>/dev/null; then state=found; fi
+  if grep -qxF -e "found $image" -e "found ${image%%@*}" ` + imageRecord + ` 2>/dev/null; then state=found; fi
   if printf '%s\n' "$used" | grep -qxF -e "$id"; then state=used; fi
   echo "IMAGE $id ${about% *} $state $image"
 done
@@ -54,7 +64,9 @@ for name in ` + oldHistory + `; do
     echo "VOLUME $name $created $(du -sm "$place" 2>/dev/null | cut -f 1)"
   done
 done
-if [ -s ` + RemoteDir + `/monitoring/secrets/telegram_bot_token ]; then echo TOKEN; fi
+if [ -s ` + RemoteDir + `/monitoring/secrets/telegram_bot_token ]; then
+  echo "TOKEN $(tr -d '[:space:]' <` + RemoteDir + `/monitoring/secrets/telegram_bot_token | sha256sum | cut -d ' ' -f 1)"
+fi
 echo END`
 
 // OldMonitoringCommand prints what a server has of the old monitoring; see ParseOldMonitoring. It changes nothing.
@@ -78,10 +90,20 @@ type OldMonitoring struct {
 	Images []OldMonitoringImage
 	// History are the volumes. They are there without the containers too.
 	History []OldHistory
-	// Token says that the server has the token of the old Telegram bot.
-	Token bool
-	// Others are the other containers of XrayKeeper with their IDs.
-	Others map[string]string
+	// Token says that the server has the token of the old Telegram bot, and TokenHash is its TokenHash.
+	Token     bool
+	TokenHash string
+	// Others are the other containers of XrayKeeper, without the ones that run a single command.
+	Others map[string]OtherContainer
+}
+
+// OtherContainer is what the replacement must not change, as Docker prints it.
+type OtherContainer struct{ ID, Status, Started, Networks string }
+
+// TokenHash is the SHA-256 of a token, to compare it with the one of a server that does not show it.
+func TokenHash(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
 }
 
 // OldMonitoringImage is an image of the old monitoring. State is one of the Image constants.
@@ -106,7 +128,7 @@ var imageID = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 
 // ParseOldMonitoring reads the answer of OldMonitoringCommand.
 func ParseOldMonitoring(output string) (OldMonitoring, error) {
-	old, complete := OldMonitoring{Others: map[string]string{}}, false
+	old, complete := OldMonitoring{Others: map[string]OtherContainer{}}, false
 	for line := range strings.Lines(output) {
 		fields := strings.Fields(line)
 		if len(fields) == 0 {
@@ -117,8 +139,8 @@ func ParseOldMonitoring(output string) (OldMonitoring, error) {
 			old.Containers = append(old.Containers, rest[0])
 		case kind == "MEMORY" && len(rest) >= 2:
 			old.Memory += dockerBytes(rest[1])
-		case kind == "OTHER" && len(rest) == 2:
-			old.Others[rest[0]] = rest[1]
+		case kind == "OTHER" && len(rest) >= 4:
+			old.Others[strings.TrimPrefix(rest[0], "/")] = OtherContainer{ID: rest[1], Status: rest[2], Started: rest[3], Networks: strings.Join(rest[4:], " ")}
 		case kind == "IMAGE" && len(rest) == 4 && imageID.MatchString(rest[0]):
 			size, _ := strconv.ParseInt(rest[1], 10, 64)
 			image := OldMonitoringImage{ID: rest[0], Bytes: size, State: rest[2], Name: shortImage(rest[3])}
@@ -138,7 +160,7 @@ func ParseOldMonitoring(output string) (OldMonitoring, error) {
 			}
 			old.History = append(old.History, volume)
 		case kind == "TOKEN":
-			old.Token = true
+			old.Token, old.TokenHash = true, strings.Join(rest, "")
 		case kind == "END":
 			complete = true
 		}
@@ -170,14 +192,17 @@ func dockerBytes(text string) int64 {
 }
 
 // removeOldMonitoringScript runs as root; $1 is -v when the history goes too: Alertmanager keeps its silences in a
-// volume without a name, which nobody finds without the container. The writer of the connection numbers stays when
-// another node-exporter reads its file, in a container or on the host.
+// volume without a name, which nobody finds without the container. The other arguments are the containers. The writer
+// of the connection numbers stays when another node-exporter reads its file, in a container or on the host.
 var removeOldMonitoringScript = `set -eu
-present=$(docker ps -a --format '{{.Names}}')
-present=$(printf '%s\n' "$present" | grep -Ex '` + monitorServices + `' || true)
+volumes=$1; shift
+ours=$(docker ps -a ` + ownContainers + ` --format '{{.Names}}')
+ours=$(printf '%s\n' "$ours" | grep -Ex '` + monitorServices + `' || true)
+present=
+for name; do if printf '%s\n' "$ours" | grep -qxF -e "$name"; then present="$present $name"; fi; done
 if [ -n "$present" ]; then
   docker stop $present >/dev/null
-  docker rm ${1:-} $present >/dev/null
+  docker rm $volumes $present >/dev/null
 fi
 folder=` + conntrackDir + `
 ids=$(docker ps -aq)
@@ -185,11 +210,15 @@ if [ -n "$ids" ] && docker inspect -f '{{range .Mounts}}{{println .Source}}{{end
 if cat /proc/[0-9]*/cmdline 2>/dev/null | tr '\0' '\n' | grep -Eqx -e "(--?collector[.]textfile[.]directory=)?(/[^ ]*)?$folder/?"; then exit 0; fi
 ` + removeConntrackWriter()
 
-// RemoveOldMonitoringCommand stops and removes the containers of the old monitoring. It can run again.
-func RemoveOldMonitoringCommand(history bool) string {
-	command := "sudo -n sh -c " + shellQuote(removeOldMonitoringScript) + " sh"
+// RemoveOldMonitoringCommand stops and removes the named containers of the old monitoring. It can run again.
+func RemoveOldMonitoringCommand(names []string, history bool) string {
+	volumes := "''"
 	if history {
-		command += " -v"
+		volumes = "-v"
+	}
+	command := "sudo -n sh -c " + shellQuote(removeOldMonitoringScript) + " sh " + volumes
+	for _, name := range names {
+		command += " " + shellQuote(name)
 	}
 	return command
 }

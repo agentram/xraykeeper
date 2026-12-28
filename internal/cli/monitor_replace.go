@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"os/signal"
 	"slices"
 	"strings"
 	"time"
@@ -68,10 +70,21 @@ type replacePlan struct {
 	shared *local.MonitorBot
 	// bot becomes the bot for all servers, because there was none.
 	bot *local.MonitorBot
+	// oldChats are the chats of the bots that the servers use now, by the hash of the token; "" is not known here.
+	oldChats map[string]string
 	// stop is set when the operator said no.
 	stop bool
 	// worked is set when a server uses the bot, so it stays saved.
 	worked bool
+}
+
+func (p *replacePlan) replaces() bool {
+	for _, r := range p.servers {
+		if r.replaces() {
+			return true
+		}
+	}
+	return false
 }
 
 // reading is a runner for commands that change nothing: they answer in a preview too.
@@ -102,8 +115,8 @@ func (a *App) changeOldMonitoring(srv model.Server, operation, command string) (
 
 // planReplace looks for the old monitoring on the servers, shows what would happen and asks once. Without an answer
 // and without --replace the servers are left to monitorRefuses. The Desk asks nothing, so it gets the refusal too.
-func (a *App) planReplace(servers []model.Server, shared *local.MonitorBot, replace replaceOptions, options *botOptions) (*replacePlan, error) {
-	plan := &replacePlan{servers: map[int64]*replacement{}, shared: shared}
+func (a *App) planReplace(servers []model.Server, shared *local.MonitorBot, replace replaceOptions, options botOptions) (*replacePlan, error) {
+	plan := &replacePlan{servers: map[int64]*replacement{}, shared: shared, oldChats: map[string]string{}}
 	if a.internal {
 		return plan, nil
 	}
@@ -145,7 +158,7 @@ func (a *App) planReplace(servers []model.Server, shared *local.MonitorBot, repl
 	if err := a.planOldBots(plan, found, options); err != nil {
 		return nil, err
 	}
-	if err := a.printReplacePlan(plan, found, *options, asks); err != nil {
+	if err := a.printReplacePlan(plan, found, options, asks); err != nil {
 		return nil, err
 	}
 	if a.dryRun {
@@ -165,7 +178,7 @@ func (a *App) planReplace(servers []model.Server, shared *local.MonitorBot, repl
 }
 
 // planOldBots reads the saved bots of the old monitoring and chooses one when there is no bot yet.
-func (a *App) planOldBots(plan *replacePlan, found []model.Server, options *botOptions) error {
+func (a *App) planOldBots(plan *replacePlan, found []model.Server, options botOptions) error {
 	known := map[string]oldBot{}
 	for _, srv := range found {
 		r := plan.servers[srv.ID]
@@ -183,10 +196,9 @@ func (a *App) planOldBots(plan *replacePlan, found []model.Server, options *botO
 				r.bot.chats = append(r.bot.chats, fmt.Sprint(id))
 			}
 		}
-		if r.messages() && len(r.bot.chats) > 0 && options.oldChat == "" {
-			options.oldChat = r.bot.chats[0]
+		if hash := r.old.TokenHash; hash != "" && plan.oldChats[hash] == "" {
+			plan.oldChats[hash] = strings.Join(r.bot.chats[:min(1, len(r.bot.chats))], "")
 		}
-		options.old = options.old || r.messages()
 		if r.bot.token == "" {
 			continue
 		}
@@ -415,8 +427,12 @@ func (a *App) replaceMonitoring(srv model.Server, plan *replacePlan, change func
 	if err != nil {
 		return err
 	}
+	if len(old.Others) == 0 {
+		return fmt.Errorf("the Docker of %[1]s shows no containers of the VPN, so nothing was changed; look with `xraykeeper doctor %[1]s` first", srv.Name)
+	}
 
-	// The old bot asks Telegram for messages until it is gone, and Telegram gives them to only one of both.
+	// The old bot asks Telegram for messages until it is gone, and Telegram gives them to only one of both. See
+	// buttonsWait for the rest.
 	quiet := settings
 	if !look.Remote {
 		quiet.Remote, quiet.Links = false, false
@@ -441,7 +457,7 @@ func (a *App) replaceMonitoring(srv model.Server, plan *replacePlan, change func
 	}
 
 	unfinished := func(err error) error { return unfinishedReplace(srv, r, settings, err) }
-	if _, err := a.changeOldMonitoring(srv, "monitor.old.remove", deploy.RemoveOldMonitoringCommand(r.history)); err != nil {
+	if _, err := a.changeOldMonitoring(srv, "monitor.old.remove", deploy.RemoveOldMonitoringCommand(r.old.Containers, r.history)); err != nil {
 		return unfinished(err)
 	}
 	after, err := a.lookAtOldMonitoring(srv)
@@ -451,28 +467,112 @@ func (a *App) replaceMonitoring(srv model.Server, plan *replacePlan, change func
 	if len(after.Containers) > 0 {
 		return unfinished(fmt.Errorf("still there: %s", strings.Join(after.Containers, ", ")))
 	}
-	for _, name := range sortedKeys(old.Others) {
-		if after.Others[name] != old.Others[name] {
+	vpn := "the ones of the VPN are the same as before"
+	for _, name := range slices.Sorted(maps.Keys(old.Others)) {
+		same, now := old.Others[name], after.Others[name]
+		restarted := same.Started != now.Started
+		same.Started = now.Started
+		if now != same {
 			return unfinished(fmt.Errorf("the container %s is not the same as before, which this command does not do; look with `xraykeeper doctor %s` first", name, srv.Name))
 		}
+		if restarted {
+			vpn = name + " restarted meanwhile, which this command does not do"
+		}
 	}
-	fmt.Fprintf(a.output(), "%s: the containers of the old monitoring are removed, and the ones of the VPN are the same as before\n", srv.Name)
-	if settings.Remote && !quiet.Remote {
-		if look, err = a.lookAtMonitor(srv); err == nil {
-			err = a.installMonitor(srv, settings, look)
-		}
-		if err == nil {
-			err = a.store.SaveMonitorSettings(a.ctx, srv.ID, settings)
-		}
-		if err != nil {
-			return unfinished(err)
-		}
-		fmt.Fprintf(a.output(), "%s: the message with the buttons comes into the chat within a minute.\n", srv.Name)
-	}
+	fmt.Fprintf(a.output(), "%s: the containers of the old monitoring are removed, and %s\n", srv.Name, vpn)
 	if err := a.removeOldRest(srv, r, after); err != nil {
 		return unfinished(err)
 	}
 	return nil
+}
+
+// untilSignal lets a signal end the steps of a replacement, so that the way back still runs. The result ends that.
+func (a *App) untilSignal(plan *replacePlan) func() {
+	signals := stopSignals()
+	if a.dryRun || !plan.replaces() || len(signals) == 0 {
+		return func() {}
+	}
+	ctx, stop := signal.NotifyContext(a.ctx, signals...)
+	back := a.useContext(ctx)
+	return func() { back(); stop() }
+}
+
+// buttonsWait returns the change without the buttons, and why, while an old bot asks Telegram for the messages of the
+// same bot: Telegram gives them to only one program.
+func (a *App) buttonsWait(srv model.Server, plan *replacePlan, change func(*local.MonitorSettings)) (func(*local.MonitorSettings), error) {
+	before, err := a.store.MonitorSettings(a.ctx, srv.ID)
+	after := before
+	change(&after)
+	if err != nil || !after.Remote || before.Remote || a.dryRun || a.internal {
+		return change, err
+	}
+	bot, err := a.monitorBot(after)
+	if err != nil || bot == nil {
+		return change, err
+	}
+	old, err := a.oldBotLeft(plan, bot.Token)
+	if err != nil || old == "" {
+		return change, err
+	}
+	why := fmt.Errorf("the buttons of %[1]s are not on, because the old monitoring of %[2]s perhaps still uses @%[3]s, and Telegram gives the presses to only one program. Run `xraykeeper monitor on %[2]s --replace` first, then `xraykeeper monitor on %[1]s%[4]s`", srv.Name, old, bot.Name, buttonFlags(after))
+	return func(settings *local.MonitorSettings) {
+			change(settings)
+			settings.Remote, settings.Links = false, false
+		},
+		partialError{&detailedError{code: codeMonitorBotInUse, detail: why}}
+}
+
+// oldBotLeft names a server whose old monitoring uses the bot, or that does not say so.
+func (a *App) oldBotLeft(plan *replacePlan, token string) (string, error) {
+	servers, err := a.store.ListServers(a.ctx)
+	if err != nil {
+		return "", err
+	}
+	for _, srv := range servers {
+		r := plan.servers[srv.ID]
+		saved, _, err := a.store.DeploySettings(a.ctx, srv.ID)
+		if err != nil {
+			return "", err
+		}
+		settings, err := a.store.MonitorSettings(a.ctx, srv.ID)
+		if err != nil {
+			return "", err
+		}
+		// A server with the small monitoring lost its old bot, unless this command says something else.
+		if r == nil && (settings.On || !srv.Enabled || srv.LastDeployAt == nil) || saved.Values[setBotToken] != token && (r == nil || r.old.TokenHash != deploy.TokenHash(token)) {
+			continue
+		}
+		if look, err := a.lookAtMonitor(srv); err != nil || look.NoDocker || slices.Contains(look.OldStack, telegramBotService) {
+			return srv.Name, nil
+		}
+	}
+	return "", nil
+}
+
+// buttonsAfterReplace turns on the buttons that waited for the old bot.
+func (a *App) buttonsAfterReplace(srv model.Server, r *replacement, change func(*local.MonitorSettings)) error {
+	settings, err := a.store.MonitorSettings(a.ctx, srv.ID)
+	if err != nil {
+		return err
+	}
+	before := settings.Remote
+	if change(&settings); before || !settings.Remote {
+		return nil
+	}
+	if err := a.monitorOn(srv, change); err != nil {
+		return unfinishedReplace(srv, r, settings, err)
+	}
+	return nil
+}
+
+func buttonFlags(settings local.MonitorSettings) string {
+	switch {
+	case settings.Links:
+		return " --remote --links"
+	case settings.Remote:
+		return " --remote"
+	}
+	return ""
 }
 
 // undoNewMonitor takes the new monitoring back after it did not work. The old one was not touched. One that was there
@@ -508,13 +608,7 @@ func (a *App) undoNewMonitor(srv model.Server, before local.MonitorSettings, bot
 
 // unfinishedReplace names the command that goes on: the new monitoring works, and something of the old one is left.
 func unfinishedReplace(srv model.Server, r *replacement, settings local.MonitorSettings, cause error) error {
-	again := "xraykeeper monitor on " + srv.Name + " --replace"
-	if settings.Remote {
-		again += " --remote"
-	}
-	if settings.Links {
-		again += " --links"
-	}
+	again := "xraykeeper monitor on " + srv.Name + " --replace" + buttonFlags(settings)
 	if r.history {
 		again += " --delete-data"
 	}
@@ -583,11 +677,7 @@ func (a *App) removeOldLeftovers(srv model.Server, r *replacement) error {
 
 // forgetBotOf takes back a bot that this command saved when no server uses it in the end.
 func (a *App) forgetBotOf(plan *replacePlan) {
-	replaces := false
-	for _, r := range plan.servers {
-		replaces = replaces || r.replaces()
-	}
-	if a.dryRun || plan.worked || !replaces {
+	if a.dryRun || plan.worked || !plan.replaces() {
 		return
 	}
 	defer a.useContext(context.WithoutCancel(a.ctx))()
@@ -596,8 +686,13 @@ func (a *App) forgetBotOf(plan *replacePlan) {
 	}
 }
 
-// checkOldMonitoring tells that a lighter monitoring exists. It is a note: the old one works.
-func (a *App) checkOldMonitoring(srv model.Server) doctor.Check {
+// checkOldMonitoring tells that a lighter monitoring exists. It is a note: the old one works. Beside the small one it
+// is what a replacement left.
+func (a *App) checkOldMonitoring(srv model.Server, small bool) doctor.Check {
+	if small {
+		return doctor.Check{Name: oldMonitoringCheckName, Status: doctor.StatusWarn, Message: "containers of Prometheus and Grafana are left beside the small monitoring",
+			Hint: fmt.Sprintf("Run `xraykeeper monitor on %s --replace`. It goes on from there.", srv.Name)}
+	}
 	memory := ""
 	if old, err := a.lookAtOldMonitoringFor(srv, 15*time.Second); err == nil && old.Memory > 0 {
 		memory = " and uses " + megabytes(old.Memory) + " of memory"
