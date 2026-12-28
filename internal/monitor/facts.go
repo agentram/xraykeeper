@@ -164,6 +164,8 @@ type Config struct {
 	// Remote allows orders from the chat, and Links also the links of people.
 	Remote bool `json:"remote,omitempty"`
 	Links  bool `json:"links,omitempty"`
+	// Undeployed says that LinkServer has settings that were saved and not deployed yet.
+	Undeployed bool `json:"undeployed,omitempty"`
 }
 
 // ReadSender reads who gets the messages. No token means that nobody does.

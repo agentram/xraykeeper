@@ -197,10 +197,16 @@ func (s *Sender) message(state *State, now time.Time) (text string, silent bool,
 	}
 }
 
+// waits reports whether it is too early for the next try. A longer wait than a day comes from a clock that was wrong.
+func (d *Delivery) waits(now time.Time) bool {
+	wait := d.NextTry.Sub(now)
+	return wait > 0 && wait <= 24*time.Hour
+}
+
 // send sends what waits, as far as the server is not muted and Telegram takes it.
 func (s *Sender) send(ctx context.Context, state *State, now time.Time) {
 	d := state.Messages
-	if s.Telegram == nil || !d.MutedUntil.IsZero() || now.Before(d.NextTry) {
+	if s.Telegram == nil || !d.MutedUntil.IsZero() || d.waits(now) {
 		return
 	}
 	for range messagesPerRound {

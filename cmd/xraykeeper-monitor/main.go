@@ -105,7 +105,7 @@ func order() error {
 	}
 	return monitor.Orderer{
 		Repairer: repairer(logger), Config: config, Owner: owner,
-		People: monitor.Peoples{Collector: collector(limits), ServerPath: monitor.ServerFile, AddressesPath: monitor.AddressesFile},
+		People: monitor.Peoples{Collector: collector(limits), ServerPath: monitor.ServerFile, AddressesPath: monitor.AddressesFile, Undeployed: config.Undeployed},
 		Orders: monitor.OrdersDir, Answers: monitor.AnswersDir, Done: monitor.DoneFile,
 	}.Run(context.Background())
 }

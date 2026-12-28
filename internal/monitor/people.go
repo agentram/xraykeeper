@@ -57,6 +57,7 @@ type Peoples struct {
 	Collector            // how it asks this computer
 	ServerPath    string // see LinkServer
 	AddressesPath string // see PersonKey
+	Undeployed    bool   // see Config
 }
 
 // LinkServer returns what a link needs to know about a server, without its private keys and the way in by SSH.
@@ -141,7 +142,7 @@ func (p Peoples) link(ctx context.Context, number uint32) Answer {
 	}
 	out := &PersonLink{Name: one.Username, Off: !one.EffectiveEnabled || one.BlockedByQuota}
 	if out.Link, out.Subscription = p.address(one); out.Link == "" {
-		if !p.deployed(srv) {
+		if p.Undeployed || !p.deployed(srv) {
 			return Answer{Result: OrderDeploy}
 		}
 		if out.Link, err = clientprofile.Link(srv, model.User{Username: one.Username, UUID: one.UUID}, ""); err != nil {

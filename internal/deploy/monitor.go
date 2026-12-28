@@ -270,8 +270,12 @@ func monitorFingerprint(files map[string]string) string {
 	return hex.EncodeToString(sum.Sum(nil))
 }
 
-// leaveChat cleans the chat with the present program, token and chat. Telegram is perhaps out of reach.
-const leaveChat = "timeout 20 runuser -u " + monitorUser + " -- " + monitorProgram + " leave 2>/dev/null || true"
+// leaveChat cleans the chat with the present token and chat; a program comes before it and leaveChatEnd after it.
+// Telegram is perhaps out of reach.
+const (
+	leaveChat    = "timeout 20 runuser -u " + monitorUser + " -- "
+	leaveChatEnd = " leave 2>/dev/null || true"
+)
 
 // linkLeft reports whether leaveChat found a link and could not delete it.
 func linkLeft(output string) bool {
@@ -301,7 +305,7 @@ rm -f ` + monitorMark + `
 chat() { cut -d: -f1 "$1" 2>/dev/null; grep -o '"chat_id":"[^"]*"' "$2"; }
 if [ -e ` + monitor.TokenFile + ` ] && [ "$(chat "$tmp/token" "$tmp/config.json")" != "$(chat ` + monitor.TokenFile + ` ` + monitor.ConfigFile + `)" ]; then
   systemctl stop ` + monitorService + ` 2>/dev/null || true
-  ` + leaveChat + `
+  ` + leaveChat + monitorProgram + `.new` + leaveChatEnd + `
 fi
 mv -f ` + monitorProgram + `.new ` + monitorProgram + `
 install -m 0640 -o root -g ` + monitorUser + ` "$tmp/config.json" ` + monitor.ConfigFile + `
@@ -389,7 +393,7 @@ if [ -d /run/systemd/system ]; then
   done
 fi
 # What is left in the chat, for example a link, while the token is still here.
-if [ -e ` + monitor.TokenFile + ` ]; then ` + leaveChat + `; fi
+if [ -e ` + monitor.TokenFile + ` ]; then ` + leaveChat + monitorProgram + leaveChatEnd + `; fi
 for unit in ` + monitorUnitNames + `; do rm -f ` + unitDir + `/$unit; done
 if [ -d /run/systemd/system ]; then
   systemctl daemon-reload || true

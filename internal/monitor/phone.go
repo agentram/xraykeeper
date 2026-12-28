@@ -152,7 +152,7 @@ func (p *Phone) pause(state *State, now time.Time) time.Duration {
 
 // quiet returns until when Telegram is left alone, also because it asked the messages to wait.
 func (p *Phone) quiet(state *State) time.Time {
-	if d := state.Messages; d != nil && d.Reason == SendTooMany && d.NextTry.After(p.resume) {
+	if d := state.Messages; d != nil && d.Reason == SendTooMany && d.NextTry.After(p.resume) && d.waits(p.Now()) {
 		return d.NextTry
 	}
 	return p.resume
@@ -511,7 +511,7 @@ func (p *Phone) sendLink(ctx context.Context, state *State, s *Sender, link Pers
 			return false
 		}
 		d.Delete = append(d.Delete, Outdated{Message: message, At: gone.UTC()})
-		return save() > keptNowhere
+		return save() == keptOnDisk // the memory is empty after a restart
 	}
 	picture := func(caption, part string) bool {
 		code, err := qrcode.Encode(link.Link, qrcode.Medium, qrSize)
@@ -575,7 +575,8 @@ func (p *Phone) deleteDue(ctx context.Context, state *State, s *Sender, now time
 			return true
 		}
 		p.nextDelete = now.Add(p.fail(state, err))
-		return now.Sub(o.At) > deleteUntil
+		var refused *TelegramError
+		return errors.As(err, &refused) && refused.Code == http.StatusBadRequest && now.Sub(o.At) > deleteUntil // without an answer the clock says nothing
 	})
 	if len(d.Delete) != before {
 		save()

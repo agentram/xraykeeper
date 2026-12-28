@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"compress/gzip"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -308,6 +309,22 @@ func TestButtonsThatAnotherComputerTurnedOff(t *testing.T) {
 			t.Errorf("%q: a deploy turned on %t %t", state, got.Remote, got.Links)
 		}
 	}
+	// Settings that wait for a deploy: the bot must not send links with them.
+	*look = strings.Replace(monitorState(t, time.Now()), "SYSTEMD=1\n", "SYSTEMD=1\nORDERS=active\nBUTTONS=1\nLINKS=1\n", 1)
+	if out, err := f.run(t, "server", "set-domain", "main", "new.example.test"); err != nil {
+		t.Fatalf("%s, %v", out, err)
+	}
+	for _, step := range []struct {
+		command string
+		waits   bool
+	}{{"monitor on main", true}, {"deploy main", false}} {
+		if out, err := f.run(t, strings.Fields(step.command)...); err != nil {
+			t.Fatalf("%s: %s, %v", step.command, out, err)
+		}
+		if got := sent(); got.Undeployed != step.waits || !got.Links {
+			t.Errorf("%s: %+v", step.command, got)
+		}
+	}
 	// The other computer changed the server, so this one stops, from the terminal and from the desktop app.
 	installed, removed := f.commands(t, f.main, monitorInstallCommand), f.commands(t, f.main, "userdel")
 	change = otherChange
@@ -323,6 +340,31 @@ func TestButtonsThatAnotherComputerTurnedOff(t *testing.T) {
 	if change != otherChange || f.commands(t, f.main, monitorInstallCommand) != installed || f.commands(t, f.main, "userdel") != removed {
 		t.Fatal("the server was changed")
 	}
+	// Going on from here takes over what is off there.
+	works := monitorState(t, time.Now())
+	for i, test := range []struct {
+		look string
+		want local.MonitorSettings
+	}{
+		{strings.Replace(works, "REPAIR", "ORDERS=active\nBUTTONS=1\nREPAIR", 1), local.MonitorSettings{On: true, Remote: true}},
+		{works, local.MonitorSettings{On: true}},
+		{strings.Replace(works, "REPAIR=active", "REPAIR=inactive", 1), local.MonitorSettings{On: true, NoRepair: true}},
+		{"SYSTEMD=1\nDEPLOYED=1\nINSTALLED=\nOLD=\nSTATE=\n", local.MonitorSettings{}},
+	} {
+		if err := f.app.store.SaveMonitorSettings(t.Context(), f.main.ID, local.MonitorSettings{On: true, Remote: true, Links: true}); err != nil {
+			t.Fatal(err)
+		}
+		*look = test.look
+		change = fmt.Sprintf("%d%s", i, otherChange)
+		if out, err := f.run(t, "server", "take-over", "main", "--confirm", "main"); err != nil {
+			t.Fatalf("%d: %s, %v", i, out, err)
+		}
+		got, err := f.app.store.MonitorSettings(t.Context(), f.main.ID)
+		if err != nil || got.On != test.want.On || got.Remote != test.want.Remote || got.Links != test.want.Links || got.NoRepair != test.want.NoRepair {
+			t.Errorf("%d: %+v, %v", i, got, err)
+		}
+	}
+	*look = works
 	// A server without a record is nobody's reason to stop.
 	change = ""
 	if _, _, err := deskAction(t, f, operations.Request{Action: "monitor.on", Arguments: []string{"main"}}); err != nil || change == "" {

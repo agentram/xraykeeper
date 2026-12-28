@@ -767,6 +767,11 @@ func TestLinksFromThePhone(t *testing.T) {
 			t.Fatalf("%q: %+v", change, got)
 		}
 	}
+	deployed()
+	s.root.People.Undeployed = true // for example another domain, which the settings of Xray do not have
+	if got := s.root.People.link(t.Context(), personNumber(s.people.Users[1].UUID)); got.Result != OrderDeploy || got.Link != nil {
+		t.Fatalf("%+v", got)
+	}
 	bundle(token)
 	if got := ask(0); got == nil || got.Link != address {
 		t.Fatalf("%+v", got)
@@ -832,6 +837,35 @@ func TestTooManyRequestsCountForTheWholeBot(t *testing.T) {
 	}
 	if chat.pass(2*time.Minute, s); asked == 0 {
 		t.Fatal("no request after the wait")
+	}
+	// The clock was wrong at that moment.
+	s.state.Messages = &Delivery{Reason: SendTooMany, NextTry: chat.now.Add(48 * time.Hour)}
+	asked = 0
+	if chat.pass(2*time.Minute, s); asked == 0 || s.state.Messages.waits(chat.now) {
+		t.Fatal("everything waits for two days")
+	}
+}
+
+// Whatever happens, a link is not forgotten.
+func TestALinkIsNoted(t *testing.T) {
+	chat := newFalseChat(t)
+	s := newPhoneServer(t, chat, "main", 1)
+	chat.pass(20*time.Second, s)
+	secret := PersonLink{Name: "anna", Link: "vless://secret"}
+	s.phone.sendLink(t.Context(), &s.state, &s.sender, secret, chat.now, func() kept { return keptInMemory })
+	if strings.Contains(fmt.Sprint(chat.messages), "secret") {
+		t.Fatal("the link was sent without a note on the disk")
+	}
+	if news := s.phone.sendLink(t.Context(), &s.state, &s.sender, secret, chat.now, s.save); news != "The link was sent." {
+		t.Fatal(news)
+	}
+	// The clock was three days behind, and Telegram does not answer at the moment.
+	chat.refuse["deleteMessage"] = `{"ok":false,"error_code":502,"description":"Bad Gateway"}`
+	chat.now = chat.now.Add(72 * time.Hour)
+	chat.pass(2*time.Minute, s)
+	chat.refuse["deleteMessage"] = ""
+	if chat.pass(10*time.Minute, s); strings.Contains(fmt.Sprint(chat.messages), "secret") {
+		t.Fatal("the link stays in the chat")
 	}
 }
 

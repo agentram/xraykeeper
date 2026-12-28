@@ -596,6 +596,13 @@ func (a *App) installMonitor(srv model.Server, settings local.MonitorSettings, l
 	} else if look.State != nil && look.State.Messages != nil {
 		return &detailedError{code: codeMonitorNoBot, detail: fmt.Errorf("%[1]s sends messages with a Telegram bot that this computer does not know, and would send no more, so nothing was changed. Give the token of the bot with `xraykeeper monitor on %[1]s --token-file <file>`; for a server without messages run `xraykeeper monitor off %[1]s` first", srv.Name)}
 	}
+	if settings.Links {
+		state, err := a.store.ServerDeployState(a.ctx, srv.ID)
+		if err != nil {
+			return err
+		}
+		config.Undeployed = state.Deploy == model.DeployPending
+	}
 	pkg, err := deploy.PackMonitor(program, config, token, srv)
 	if err != nil {
 		return err
@@ -735,6 +742,27 @@ func (a *App) renewMonitor(srv model.Server) {
 	if err != nil {
 		a.warn(srv.Name, "warning: the monitoring was not renewed: %v. The VPN works; try `xraykeeper monitor on %s`", err, srv.Name)
 	}
+}
+
+// takeMonitorSwitches keeps what another computer turned off on the server, so that the next deploy from here does
+// not turn it on again.
+func (a *App) takeMonitorSwitches(srv model.Server) error {
+	settings, err := a.store.MonitorSettings(a.ctx, srv.ID)
+	if err != nil || !settings.On {
+		return err
+	}
+	look, err := a.lookAtMonitor(srv)
+	if err != nil {
+		return err
+	}
+	if !look.Installed() {
+		fmt.Fprintf(a.output(), "%[1]s has no monitoring any more, and it stays off; `xraykeeper monitor on %[1]s` turns it on\n", srv.Name)
+		return a.store.ClearMonitorSettings(a.ctx, srv.ID)
+	}
+	settings.Remote = settings.Remote && look.Buttons
+	settings.Links = settings.Links && settings.Remote && look.Links
+	settings.NoRepair = settings.NoRepair || !look.Repairs
+	return a.store.SaveMonitorSettings(a.ctx, srv.ID, settings)
 }
 
 // refuseBesideMonitor keeps the monitoring with Prometheus away from a server with the small service.

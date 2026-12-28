@@ -261,6 +261,9 @@ return. Nothing changes on the server now.`,
 			if err != nil {
 				return fmt.Errorf("the subscriptions on %s could not be read, so nothing was changed: %w", srv.Name, err)
 			}
+			if err := a.takeMonitorSwitches(*srv); err != nil {
+				return fmt.Errorf("the monitoring of %s could not be read, so nothing was changed: %w", srv.Name, err)
+			}
 			taken, err := a.takeServerIDs(*srv)
 			if err != nil {
 				return err
