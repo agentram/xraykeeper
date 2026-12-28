@@ -1,6 +1,6 @@
 # Contributing
 
-The [GitHub workflow](docs/github-workflow.md) describes Issues, pull requests and reviews. The [development guide](DEVELOPMENT.md) explains the architecture and the code layout.
+The [GitHub workflow](docs/github-workflow.md) describes Issues, pull requests and reviews. The [development guide](DEVELOPMENT.md) explains the architecture and the code layout. The project site has [its own repository](https://github.com/agentram/xraykeeper-site).
 
 ## Before you open a PR
 
