@@ -87,6 +87,7 @@ address, the page asks to copy the address from the browser.
 - An older delivery server ignores the parameter and sends the list.
 
 `make client-compatibility` sends traffic through both formats with the pinned Xray and with Mihomo 1.19.36.
+v2rayNG 2.3.15 for Android imports the list and the Xray format from a link and connects with every entry.
 
 ### Support contact and announcement
 
