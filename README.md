@@ -158,7 +158,7 @@ Something does not work? See [troubleshooting](docs/troubleshooting.md).
 | Add a second way to connect for difficult networks | `xraykeeper server profile enable` | [Connection profiles](docs/transports.md) |
 | Put one entry address in front of several servers | `xraykeeper server backend attach` | [High availability](docs/ha.md) |
 | Let servers find problems and write to Telegram | `xraykeeper monitor on` | [Monitoring](docs/monitoring.md#problems-found-by-the-server) |
-| See graphs | `xraykeeper server monitor up` | [Monitoring](docs/monitoring.md) |
+| See graphs | Prometheus and Grafana on your own computer | [Grafana at home](docs/grafana.md) |
 | Find out why a person cannot connect | `xraykeeper user diagnose` | [Troubleshooting](docs/troubleshooting.md) |
 | Update servers | `xraykeeper update` | [Update your servers](docs/upgrades.md#update-your-servers) |
 | Back up, restore or remove a server | `xraykeeper server backup` | [Upgrades and recovery](docs/upgrades.md) |

@@ -198,12 +198,14 @@ The plan says what goes, what stays and which bot writes to you. After your yes:
 1. The new monitoring is installed and sends a test message with the bot and the chat that you use now.
 2. Only then the old containers go, and their images when nothing else needs them. The VPN is not restarted.
 
-When the test message does not arrive at Telegram, the new monitoring is removed again and the old one goes on. When
-something stops later, for example the connection, run the command again with `--replace`: it goes on from there.
-`monitor status` says so while something of the old monitoring is left.
+When the test message does not arrive at Telegram, or you press Ctrl-C before that, the new monitoring is removed again
+and the old one goes on. When something stops later, for example the connection, run the command again with `--replace`:
+it goes on from there. `monitor status` and `doctor` say so while something of the old monitoring is left, and a deploy
+does not start it again.
 
 - The bot writes to one chat, the first one of the old setting. Its old menu is gone;
-  [buttons](#buttons-in-the-chat) are the new one.
+  [buttons](#buttons-in-the-chat) are the new one. With `--remote` they come when no server has an old bot with the
+  same token any more.
 - When this computer does not know the token of the old bot, you are asked for it.
 - `--replace` answers the question for scripts. Then the token comes from `--token-file <file> --chat-id <number>`.
 - The history of Prometheus and Grafana stays on the disk. `--delete-data` deletes it, now or later. It asks first,
