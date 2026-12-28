@@ -6,10 +6,10 @@ New here? Follow the [quick start](../README.md#quick-start). It goes from a cle
 
 **Set up**
 
-- [Your first server](first-server.md): choose a server and a profile, step by step, verify the download, move to another computer, uninstall
+- [Your first server](first-server.md): choose a server, step by step, protect it, make the first copy
 - [Protect the server](first-server.md#protect-the-server): SSH logins, firewall and updates with one command
 - [Command guide](cli.md): servers, users, statistics and diagnostics
-- [Connection profiles](transports.md): when to add a second one, client support
+- [Connection profiles](transports.md): which one to choose, client support
 
 **Share access**
 
@@ -19,7 +19,7 @@ New here? Follow the [quick start](../README.md#quick-start). It goes from a cle
 **Run**
 
 - [Troubleshooting](troubleshooting.md): start here when something does not work
-- [Upgrades, backup and recovery](upgrades.md): change, roll back, restore and remove a server
+- [Upgrades, backup and recovery](upgrades.md): verify the download, update, roll back, restore and uninstall, and [if this project stops](upgrades.md#if-this-project-stops)
 - [Copy of the workspace](workspace-copy.md): one encrypted file with servers, users and keys, how to restore it, and what to do without one
 - [Monitoring](monitoring.md): the server finds problems by itself, repairs and writes to Telegram
 - [Grafana at home](grafana.md): graphs of your servers on your own computer
@@ -27,7 +27,7 @@ New here? Follow the [quick start](../README.md#quick-start). It goes from a cle
 - [Traffic probes](probes.md): check real HTTPS traffic through a user's access
 - [Automatic observation](observation.md): scheduled checks from your computer
 - [Scripts](scripts.md): JSON output and exit status of every command
-- [Security model](security.md): what is open, what is stored, what is blocked
+- [Security model](security.md): what is encrypted, open, stored and blocked, and [what you answer for](security.md#what-you-answer-for)
 - [Servers prepared with Ansible](ansible.md): what stays and what to change
 
 ## For developers

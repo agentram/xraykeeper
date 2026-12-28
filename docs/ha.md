@@ -97,7 +97,6 @@ there waits up to 2 seconds and then goes to another backend. With one backend l
 working, new connections are slower for a few seconds but do not fail.
 Connections that were already open through the lost backend are not moved. If the server vanished
 without closing them, an app can wait up to 2 minutes before it connects again.
-Entry servers installed by XrayKeeper 1.23.0 or older get this with their next `xraykeeper deploy`.
 
 If all foreign backends fail, foreign traffic fails closed.
 It is not sent directly from the proxy country.
@@ -167,6 +166,18 @@ Operationally this means:
 - no disruption for users who stay on direct backend links
 - HA becomes available only for users moved to the proxy entrypoint
 - old links remain the rollback path during migration
+
+## Before you start: make a copy
+
+A [copy of the workspace](workspace-copy.md) is a required step. Servers of an HA pool cannot be read back with
+`server adopt`: the entry server and the servers behind it are refused. Without a copy, a lost computer means that you
+install the pool again, and people of the entry server need new links.
+
+```bash
+xraykeeper workspace export <folder>
+```
+
+Make a new copy after every change of the pool.
 
 ## Step-by-step rollout
 
@@ -334,7 +345,7 @@ xraykeeper server ha-apply <proxy>
 It backs up and applies attached backends before the proxy, stops on a failed
 dependency, and verifies that HAProxy sees every expected backend as available.
 A partial or interrupted application requires a new reviewed plan. If one of the
-servers was [changed from another computer](first-server.md#changes-from-an-older-copy),
+servers was [changed from another computer](workspace-copy.md#changes-from-an-older-copy),
 nothing is applied to any of them.
 
 To remove a backend, detach it and run `ha-apply` again. The proxy is applied
@@ -374,9 +385,7 @@ xraykeeper server ha-apply <proxy>
 Between the steps one backend carries the traffic of both. Each `ha-apply` restarts Xray on the servers one after
 another, so a page can fail to load once or twice; apps connect again by themselves.
 
-After upgrading to 1.18.4, run `ha-apply` once for each proxy before deploying a
-detached backend: earlier versions did not record which backends a proxy routes
-to. Use the same Core version in Desk and the CLI.
+Use the same Core version in Desk and the CLI.
 
 The CLI reads the authenticated agent `/ha/status` endpoint through the existing
 SSH transport. The agent fetches the internal HAProxy Prometheus endpoint; no

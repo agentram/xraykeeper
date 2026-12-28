@@ -44,6 +44,8 @@ Safer downloads and names:
 
 Smaller things:
 
+- The guides are in a new order: the first guide covers the first server, and new short parts say what to do when
+  this project stops, what you answer for, and that an HA pool needs a copy of the workspace (#188).
 - `server protect` turns BBR on, so downloads stay fast on a line that loses packets. `--skip bbr` leaves it out (#221).
 - cAdvisor 0.62.0 for the monitoring with Grafana closes CVE-2026-137717 and CVE-2026-144713 (#225).
 - `user list`, the metrics and the Telegram bot count blocked BitTorrent by person for 7 days (#221).

@@ -87,7 +87,6 @@ address, the page asks to copy the address from the browser.
 - An older delivery server ignores the parameter and sends the list.
 
 `make client-compatibility` sends traffic through both formats with the pinned Xray and with Mihomo 1.19.36.
-Import in the apps themselves is not part of the tests.
 
 ### Support contact and announcement
 
@@ -110,8 +109,6 @@ Managed answers on `/sub/` and `/device/` carry the user's access status:
 - An empty list answers `204` with `OVPN-Subscription-State: empty`. `OVPN-Subscription-Reason` adds `expired` when the expiry date has passed or `quota` when a traffic quota blocks the user; it is absent otherwise. A disabled subscription answers `410` with `OVPN-Subscription-State: disabled`.
 
 Expiry, quota and state changes, and usage reaching 80 % or 100 % of the quota, are published at the next sync. Other usage changes, and a switch to the quota of another server, are published together, at most every 30 minutes. An unreachable server keeps its last published usage. Bundles published by earlier versions have no status and keep their answers until the next sync.
-
-A delivery server sends the status after it is deployed with 1.18.0 or later. Use the same Core version in Desk and in a scheduled `xraykeeper subscription sync` on one workspace: an earlier publisher removes the status, the support contact and the announcement, and lists quota-blocked servers again. The next sync of the newer version returns them.
 
 Use `xraykeeper subscription list --username <user>` to compare the support ID and profile revision in a problem report with the published list. Use `xraykeeper user subscription issue` to give another phone a code. With `--format link` it shows the present address and changes nothing. The workspace keeps the address like the server keys, [encrypted when there is a secret key](security.md#encrypt-the-server-keys). For an address of an earlier version you add `--present-address <address>` once. `--new-address` makes another address: the old one, its unused codes and the updates of phones that were set up with a code end, so the command says how many and asks. When a link got into other hands, use [`user new-link`](cli.md#a-new-link). Use `xraykeeper user subscription disable --username <user>` to stop both delivery and VPN access. Check the operation's per-node results and retry any failed step. Keep the bundles and invitation directory private and exclude them from backups that are shared publicly.
 
@@ -138,8 +135,8 @@ Issuing access or running `xraykeeper --data-dir <data-dir> subscription sync` a
 the names to the labels after checking the node. Missing overrides use
 the default names `REALITY`, `TLS`, `Encrypted XHTTP`, `Plain XHTTP`, `XHTTP + REALITY`,
 `XHTTP + TLS` and `Hysteria2`. Subscriptions list profiles in that order, so an app that takes the first one keeps it when you turn on another;
-the server primary profile does not change the client order. To keep the names
-used before 1.16.0, set each profile name to its profile ID. If the file is invalid, the last published list is kept.
+the server primary profile does not change the client order. To use the profile IDs as names,
+set each profile name to its ID. If the file is invalid, the last published list is kept.
 Changing a label does not change the endpoint or profile identity. Clients
 still filter the list according to their transport support.
 
@@ -237,7 +234,7 @@ Revoking or rotating a subscription token stops future downloads. Already import
 
 ## Compatibility
 
-The Base64 link-list format is consumed by [v2rayN](https://github.com/2dust/v2rayN/blob/master/v2rayN/ServiceLib/Handler/SubscriptionHandler.cs) and documented by [Xray Checker](https://xray-checker.kutovoy.dev/configuration/subscription/). Add the URL as a subscription rather than as one VLESS node. The automated regression covers HTTPS delivery, Base64 decoding and native Xray traffic for REALITY/TCP and self-SNI TLS; import in individual GUI app versions still needs verification. Existing [transport compatibility limits](transports.md) apply, especially to experimental profiles. A link list alone does not choose a server; the [complete formats](#formats) do.
+The Base64 link-list format is consumed by [v2rayN](https://github.com/2dust/v2rayN/blob/master/v2rayN/ServiceLib/Handler/SubscriptionHandler.cs) and documented by [Xray Checker](https://xray-checker.kutovoy.dev/configuration/subscription/). Add the URL as a subscription rather than as one VLESS node. The automated regression covers HTTPS delivery, Base64 decoding and native Xray traffic for REALITY/TCP and self-SNI TLS. Existing [transport compatibility limits](transports.md) apply, especially to experimental profiles. A link list alone does not choose a server; the [complete formats](#formats) do.
 
 ## When the delivery server is lost
 
@@ -253,11 +250,3 @@ XrayKeeper does not write subscriptions for static hosting such as an object sto
 - one file is one format, but a link here answers each app in its own format and shows a page in a browser;
 - most static hosting cannot send the headers with the traffic, the expiry date and the name;
 - the service leaves out expired access at the moment of a request, and a cache would go on sending it.
-
-## Upgrading from account-based delivery
-
-Remove the legacy account flags from the delivery service configuration before restarting it.
-Update the HTTPS delivery service before issuing access. Keep the bundle and invitation directories in place. HTTPS subscription URLs and already
-claimed anonymous device subscriptions continue to refresh. Issue a fresh code for any
-unclaimed legacy invitation or device previously enrolled through account sign-in.
-Cached profiles can remain usable until access expires or is revoked on the VPN servers.

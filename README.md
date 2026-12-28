@@ -7,8 +7,7 @@
 
 <p align="center">
   <a href="https://github.com/agentram/xraykeeper/stargazers"><img src="https://img.shields.io/github/stars/agentram/xraykeeper?style=flat&logo=github&color=4c7dff" alt="GitHub stars"></a>
-  <a href="https://github.com/agentram/xraykeeper/actions/workflows/ci.yml"><img src="https://github.com/agentram/xraykeeper/actions/workflows/ci.yml/badge.svg?event=pull_request" alt="Go Quality"></a>
-  <a href="https://github.com/agentram/xraykeeper/actions/workflows/security.yml"><img src="https://github.com/agentram/xraykeeper/actions/workflows/security.yml/badge.svg" alt="Security"></a>
+  <a href="https://github.com/agentram/xraykeeper/actions/workflows/security.yml"><img src="https://github.com/agentram/xraykeeper/actions/workflows/security.yml/badge.svg?branch=main" alt="Security"></a>
   <a href="https://github.com/agentram/xraykeeper/releases/latest"><img src="https://img.shields.io/github/v/release/agentram/xraykeeper?color=4c7dff" alt="Latest release"></a>
   <a href="https://x.com/OVPN_project"><img src="https://img.shields.io/badge/news-@OVPN__project-111a30?logo=x" alt="News on X"></a>
   <a href="https://github.com/agentram/xraykeeper/commits/main"><img src="https://img.shields.io/github/last-commit/agentram/xraykeeper?color=2fd98b" alt="Last commit"></a>
@@ -63,20 +62,52 @@ The list of servers, users and keys stays on your computer in `~/.xraykeeper`.
 | --- | --- |
 | **XrayKeeper Core** (this repository) | The command line and everything that runs on the server |
 | **[XrayKeeper Desk](https://github.com/agentram/xraykeeper-desk)** ([try it in the browser](https://agentram.github.io/xraykeeper/demo/)) | The same work in a desktop app for macOS, Windows and Linux, with Core built in |
-| **[XrayKeeper Tunnel for Android](https://github.com/agentram/xraykeeper-android)** ([see the demo](https://agentram.github.io/xraykeeper/demo/#phones)) | Phone app: scan a code and connect ([download the APK](https://github.com/agentram/xraykeeper-android/releases/latest/download/xraykeeper-tunnel-android.apk)). A version for iPhone is in development |
+| **[XrayKeeper Tunnel for Android](https://github.com/agentram/xraykeeper-android)** ([see the demo](https://agentram.github.io/xraykeeper/demo/#phones)) | Phone app: scan a code and connect ([download the APK](https://github.com/agentram/xraykeeper-android/releases/latest/download/xraykeeper-tunnel-android.apk)). For iPhone there is [source code](https://github.com/agentram/xraykeeper-ios) only |
+| **[Packages](https://github.com/agentram/homebrew-tap)** | Homebrew and Scoop packages of Core and Desk |
+| **[Website](https://agentram.github.io/xraykeeper/)** | What XrayKeeper does, guides and the demo |
 
-You need only Core. Your users can keep their VPN app: XrayKeeper creates standard VLESS links and [subscriptions](docs/subscriptions.md) that any app with VLESS support accepts ([client guide](docs/clients.md)). A subscription is one link for all servers; the app refreshes the list by itself when you add or replace a server.
+You need only Core or Desk. Your users can keep their VPN app: XrayKeeper creates standard VLESS links and [subscriptions](docs/subscriptions.md) that any app with VLESS support accepts ([client guide](docs/clients.md)). A subscription is one link for all servers; the app refreshes the list by itself when you add or replace a server.
 
 ## What you need
 
-- A computer with macOS, Linux or Windows. Docker is not needed on it.
+- A computer with macOS (13 or later for Desk), Linux or Windows. Docker is not needed on it.
 - A clean server with Debian `12+` or Ubuntu `22.04+`, x86-64 or ARM64, and its `root` password or SSH key. The smallest plan of most providers is enough: see [choose a server](docs/first-server.md#choose-a-server).
 - Port `443/tcp` open: allow incoming TCP 443 in the provider's panel if it has a firewall.
 - A domain name is optional. [Subscriptions](docs/subscriptions.md) and the [TLS profile](docs/transports.md) need one; you can [add it later](docs/first-server.md#add-a-domain-later).
 
 ## Quick start
 
-### 1. Get the command line
+There are two equal ways. Both set up the same server and keep the same list of servers and users on your computer, so you can change between them at any time.
+
+### With XrayKeeper Desk
+
+1. Install the desktop app:
+
+   | System | Command or file |
+   | --- | --- |
+   | macOS with [Homebrew](https://brew.sh) | `brew install --cask agentram/tap/xraykeeper-desk` |
+   | Windows with [Scoop](https://scoop.sh) | `scoop bucket add xraykeeper https://github.com/agentram/homebrew-tap`, then `scoop install xraykeeper-desk` |
+   | macOS, Windows, Linux | the package of the [latest release](https://github.com/agentram/xraykeeper-desk/releases/latest) |
+
+   The app is not signed, so your system warns you: see [installation](https://github.com/agentram/xraykeeper-desk/blob/main/docs/install.md#download).
+2. Open **Servers → Add server**, enter the address and the login of your server, and compare its fingerprint with the one in your provider's console.
+3. Select **Create access for the first person**. Desk shows a link and a QR code.
+
+### With the command line
+
+#### 1. Get the command line
+
+With a package manager, which also updates the program later:
+
+| System | Command |
+| --- | --- |
+| macOS, Linux with [Homebrew](https://brew.sh) | `brew install agentram/tap/xraykeeper` |
+| Windows with [Scoop](https://scoop.sh) | `scoop bucket add xraykeeper https://github.com/agentram/homebrew-tap`, then `scoop install xraykeeper` |
+| Debian, Ubuntu, Fedora, RHEL | download the `.deb` or `.rpm` file of the [latest release](https://github.com/agentram/xraykeeper/releases/latest) and install it with `sudo apt install ./FILE` or `sudo dnf install ./FILE` |
+
+Installed this way, the program is `xraykeeper`: type it without `./` in the commands below.
+
+Or download an archive of the [latest release](https://github.com/agentram/xraykeeper/releases/latest):
 
 | Your computer | File |
 | --- | --- |
@@ -103,23 +134,13 @@ tar -xf xraykeeper-windows-amd64.zip
 ./xraykeeper version
 ```
 
-A package manager installs the same files and updates them later:
-
-| System | Command |
-| --- | --- |
-| macOS, Linux with [Homebrew](https://brew.sh) | `brew install agentram/tap/xraykeeper` |
-| Windows with [Scoop](https://scoop.sh) | `scoop bucket add xraykeeper https://github.com/agentram/homebrew-tap`, then `scoop install xraykeeper` |
-| Debian, Ubuntu, Fedora, RHEL | download the `.deb` or `.rpm` file of the [latest release](https://github.com/agentram/xraykeeper/releases/latest) and install it with `sudo apt install ./FILE` or `sudo dnf install ./FILE` |
-
-Installed this way, the program is `xraykeeper` without `./`.
-
-The result is one program that needs nothing else on your computer except `ssh`, which all three systems have. 
+The result is one program that needs nothing else on your computer except `ssh`, which all three systems have.
 
 The files are not signed by Apple or Microsoft: if the system refuses to open one, see [the program does not start](docs/troubleshooting.md#the-program-does-not-start). You can also [build it from source](docs/upgrades.md#build-from-source).
 
-The [files can be verified](docs/first-server.md#verify-the-download) before you run them.
+The [files can be verified](docs/upgrades.md#verify-the-download) before you run them.
 
-### 2. Set up the server
+#### 2. Set up the server
 
 ```bash
 ./xraykeeper setup
@@ -136,7 +157,7 @@ It asks for the address of the server and the name of the first person, then:
 
 It prints every command that it runs. You can stop it and start it again. Would you rather run each step yourself? See [step by step](docs/first-server.md#step-by-step).
 
-### 3. Connect
+### Connect
 
 Scan the QR code or paste the link in a client app, connect and open any website. The [client guide](docs/clients.md) ([Russian](docs/clients-ru.md)) shows each step for iOS, Android, Windows and macOS.
 
@@ -183,6 +204,8 @@ The [documentation index](docs/README.md) lists every guide, for operators and f
 
 ## Help and news
 
+The project is new. If something does not work, tell us your system, the version and what happened.
+
 - Questions and ideas: [Discussions](https://github.com/agentram/xraykeeper/discussions)
 - Bugs and feature requests: [Issues](https://github.com/agentram/xraykeeper/issues)
 - Security problems: [report privately](SECURITY.md), not in a public Issue
@@ -190,17 +213,6 @@ The [documentation index](docs/README.md) lists every guide, for operators and f
 - Support the project: [donation page](https://agentram.github.io/xraykeeper/donate/)
 
 Remove links, QR codes, addresses and keys from anything you post.
-
-## Stars
-
-<a href="https://www.star-history.com/#agentram/xraykeeper&Date">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=agentram/xraykeeper&type=date&theme=dark">
-    <img src="https://api.star-history.com/chart?repos=agentram/xraykeeper&type=date" width="600" alt="Star history of agentram/xraykeeper">
-  </picture>
-</a>
-
-If XrayKeeper is useful to you, a star helps other people find it.
 
 ## License
 

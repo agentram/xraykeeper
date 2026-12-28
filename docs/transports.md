@@ -1,14 +1,19 @@
 # Connection profiles
 
-`xraykeeper` keeps the original TCP/REALITY profile for compatibility:
+A profile is a connection method. Every server starts with `vless-reality-tcp-vision`, VLESS over TCP with REALITY on `443/tcp`. Add a fallback profile when somebody's network blocks it, test it with a few people, and keep the old one on meanwhile.
 
-```text
-vless-reality-tcp-vision = VLESS / TCP / REALITY / xtls-rprx-vision on 443/tcp
-```
+## Which profile
 
-That profile is widely supported by current clients and existing links keep working. It is still one traffic shape, though, and in degraded networks it has not been the most reliable option.
+| Situation | Profile |
+| --- | --- |
+| Start here. Works with the most apps, needs no domain | `vless-reality-tcp-vision` |
+| REALITY connects, but is slow or breaks | `vless-xhttp-reality`, on the same port |
+| REALITY is blocked, and you have a domain | `vless-tcp-tls-selfsni-web`, on port 443 in place of REALITY |
+| The address of the server is blocked, and you have a domain | `vless-xhttp-tls` next to the TLS profile, [through a CDN](#through-a-cdn) |
+| Connections over TCP are slow, and you have a domain | `hysteria2`, on `443/udp` next to the others |
+| Port 443 is blocked or slow | `vless-xhttp-vlessenc`, next to the first one |
 
-Transport profiles make that explicit: keep the default compatibility profile live, enable one fallback profile, test it with a small set of users, and switch the server primary profile only if the tradeoff is acceptable. In current field tests, self-SNI TLS and plain XHTTP have been the most reliable fallback shapes on some degraded paths. Plain XHTTP is not transport-encrypted by itself.
+[Enable and test](#enable-and-test) has the commands, and the [TLS profile](#tls-profile) has its own steps.
 
 ## Profiles
 
@@ -21,8 +26,6 @@ Transport profiles make that explicit: keep the default compatibility profile li
 | `hysteria2` | fallback | `443/udp` | QUIC with a certificate for your domain. For networks that lose packets or slow down TCP. |
 | `vless-xhttp-vlessenc` | fallback | [its own](#ports) | XHTTP with VLESS Encryption: forward secrecy and replay protection. Not a defence against traffic analysis by itself. |
 | `vless-xhttp-plain` | fallback | [its own](#ports) | XHTTP without transport security. Works in XrayKeeper Tunnel; [newer apps refuse it](#plain-xhttp). The last fallback. |
-
-The former `vless-reality-xhttp` and `vless-ws-tls-web` profiles are removed from the supported profile set. When an old local database contains one of those names, `xraykeeper` drops it while normalizing the server record; it is not listed, rendered, or available for new links. No manual cleanup command is required.
 
 Before you turn on `vless-xhttp-reality`, `vless-xhttp-tls` or `hysteria2` for the first time:
 
@@ -209,7 +212,7 @@ Then [compare the profiles](probes.md#compare-the-profiles) from your computer: 
 ./xraykeeper user probe --server <server> --username <user> --all-profiles
 ```
 
-`vless-xhttp-vlessenc` is confirmed with XrayKeeper Tunnel and Mihomo. Treat Streisand, Happ, and Hiddify as unconfirmed until they import the link and pass real traffic tests with the installed client version.
+`vless-xhttp-vlessenc` works with XrayKeeper Tunnel and Mihomo. With another app, import the link and test it before you send it to people.
 
 ### TLS profile
 
@@ -474,9 +477,7 @@ an unsupported transport or network filtering.
 
 REALITY TCP/Vision and TCP/TLS self-SNI HTTPS traffic are regression-tested with the pinned Xray,
 sing-box and Mihomo versions, using Chrome and Firefox fingerprints with the explicit `1.0.0`
-minimum for REALITY. Run `make client-compatibility` with Docker to repeat the matrix. These are
-core-level tests using generated link values; GUI import, system VPN mode and individual device
-builds need separate checks.
+minimum for REALITY. Run `make client-compatibility` with Docker to repeat the matrix.
 
 Client support differs by transport and version:
 
@@ -486,9 +487,8 @@ Client support differs by transport and version:
 - XHTTP + REALITY and XHTTP + TLS are tested with Xray and Mihomo 1.19.36.
 - Hysteria2 is tested with Xray, sing-box 1.14.12 and Mihomo 1.19.36, also with obfuscation. Without it the oldest tested Xray is 26.3.27.
 - Plain XHTTP works in XrayKeeper Tunnel. Apps on Xray released since July 2026 import it but refuse to connect.
-- VLESS Encryption + XHTTP requires a client implementation that supports the generated `encryption` parameter. XrayKeeper Tunnel and Mihomo are confirmed; other clients are not yet confirmed.
+- VLESS Encryption + XHTTP requires a client implementation that supports the generated `encryption` parameter. It works with XrayKeeper Tunnel and Mihomo.
 - TCP/TLS self-SNI needs a real certificate and a client that supports VLESS TCP TLS with vision flow. It is useful when you want the domain to answer like an ordinary HTTPS endpoint.
-- WS/TLS with a real web front is a separate implementation step, not just another link parameter.
 
 When a user reports “connected, but nothing loads”, compare profiles instead of guessing:
 
@@ -506,7 +506,7 @@ Look for whether the server sees accepted connections, rejected connections, des
 - Avoid opening ports you do not use; `xraykeeper` exposes extra Xray ports only for enabled deployable profiles.
 - Do not enable VLESS Encryption on the self-SNI profile: Xray's VLESS `decryption` setting is incompatible with the fallback model used by that profile.
 - Use separate users for separate people/devices when you need meaningful diagnostics.
-- REALITY failed-auth traffic is handled by its configured target. A local fake website is only technically correct for a separate TLS/WebSocket web-front design.
+- REALITY failed-auth traffic is handled by its configured target.
 - The self-SNI profile uses Xray VLESS TCP/TLS fallback. Per Xray's fallback model, fallback is available for VLESS/Trojan TCP+TLS and forwards failed auth or non-VLESS traffic to the configured destination. In `xraykeeper`, that destination is the internal `xraykeeper-web` sidecar.
 
 References:

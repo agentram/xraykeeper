@@ -79,6 +79,14 @@ The SSH calls of one command share one connection per server through OpenSSH con
 | Move a server to a new address | `./xraykeeper server set-host <server> --host <new-address> --trust-fingerprint <SHA256:...>` |
 | Remove a server from local state | `./xraykeeper server remove <server> --confirm <server>` |
 
+### Complete commands with Tab
+
+```bash
+xraykeeper completion --help
+```
+
+shows the line to add for bash, zsh, fish and PowerShell. The program must be in your `PATH`.
+
 ## Server lifecycle
 
 `setup` runs the commands below one after another and asks for what it needs. It confirms the host key first, uses an SSH key that works or installs a new one with the password you type once, replaces the default REALITY target if the server cannot reach it, tests the first person's access, and offers to [protect the server](first-server.md#protect-the-server) (`--protect yes` or `no` answers that). Run it again after an interruption: it skips what is done. [Your first server](first-server.md) shows its flags and the separate steps.

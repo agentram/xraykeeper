@@ -46,6 +46,15 @@ Type the password, press Enter and then Ctrl-D. With `--password-file` the comma
 - `--password-file -` reads the password from the standard input, for example from the command of a password manager.
 - The password file protects nothing on this computer. It keeps the copies safe in the other place.
 
+## Move to another computer
+
+The servers do not notice the move. Do not copy the folder by hand: the paths of keys in it belong to the old computer.
+
+1. Close XrayKeeper Desk and let running commands finish on the old computer. Then [make a copy](#make-a-copy).
+2. Install the same or a newer version on the new computer, take the file there and [restore it](#restore).
+3. Do what the command lists, for example copy an SSH key that was outside the workspace. Then check each server with `xraykeeper doctor <server>`.
+4. Work from one computer only: two copies do not know about each other's changes. Delete the folder on the old computer when the new one works.
+
 ## Restore
 
 Install the same version of XrayKeeper or a newer one, then run:
@@ -65,7 +74,7 @@ A restored workspace opens only in version 2.2.0 or later of the command line an
 
 ### Before the first deploy
 
-Changes made after the copy are not in it. If a server was changed since, the first change from here is refused with `STATE_OUTDATED`, and [`server take-over`](first-server.md#changes-from-an-older-copy) shows which users differ. When you go on, a deploy undoes the later changes:
+Changes made after the copy are not in it. If a server was changed since, the first change from here is refused with `STATE_OUTDATED`, and [`server take-over`](#changes-from-an-older-copy) shows which users differ. When you go on, a deploy undoes the later changes:
 
 - a person added later loses access;
 - a person whom you removed or disabled later **gets access again**.
@@ -74,7 +83,22 @@ Compare `xraykeeper user list` with the people who should have access, and corre
 
 If a server delivers subscriptions, they are not sent to it after an import until you confirm that the list is right: run `xraykeeper subscription sync`, or deploy that server. `xraykeeper doctor <server>` reminds you.
 
-**Change servers and users from one computer only.** Two computers with one workspace do not know about each other's changes, and a server refuses the one that missed the last change.
+### Changes from an older copy
+
+Each server remembers its last change. When it was made from another computer or another copy of the workspace, a change from this one is refused with `STATE_OUTDATED`, because it could bring removed people back and remove new ones. This also happens after you import an older copy. Nothing changes on the server. Then either:
+
+- make the change on the other computer, or bring its workspace here with [export and import](#move-to-another-computer); or
+- go on from this computer on purpose. The first command shows which users differ, the second accepts it. From then on the next deploy or user change replaces what the other computer changed, so deploy right away:
+
+  ```bash
+  ./xraykeeper server take-over <server>
+  ./xraykeeper server take-over <server> --confirm <server>
+  ./xraykeeper deploy <server>
+  ```
+
+Checks, `restart`, `server backup` and `server cleanup` work from every copy. The command line and XrayKeeper Desk on one computer use the same folder and never refuse each other. A server without a recorded change accepts the next one, and the record starts then. Version 2.1 and older neither check nor write the record, so update XrayKeeper on every computer.
+
+A server that you [adopted](#without-a-copy) and that still waits for your answer cannot be taken over. Remove it from the workspace and adopt it again: this reads the later changes too.
 
 ### If the computer stopped during an import
 

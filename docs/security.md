@@ -2,6 +2,31 @@
 
 What XrayKeeper opens, blocks and stores, and how to keep it safe.
 
+## What is encrypted on your computer
+
+The local database `~/.xraykeeper/xraykeeper.db` is **not encrypted as a whole**. Without a [secret key](#encrypt-the-server-keys) nothing in it is encrypted. With a key:
+
+| Encrypted | Plain text |
+|---|---|
+| REALITY private key of each server | user names, user IDs, notes and tags |
+| both VLESS Encryption values | server names, addresses, SSH settings |
+| token of the agent | public keys and short IDs of the servers |
+| Hysteria2 obfuscation password | limits, end dates, groups, history |
+| new keys and settings that wait for a deploy | |
+| saved settings of each server and of its monitoring, with the bot tokens | |
+| secret part of subscription addresses | |
+
+A user ID is enough to connect, so use the disk encryption of your system too. The files next to the database, such as SSH keys and subscription bundles, are [not protected by the secret key](#local-workspace).
+
+## What you answer for
+
+You run the server, so you answer for it. Traffic of your users leaves with the address of your server.
+
+- Read the rules of your provider. Complaints come to the provider and to you, and the provider can stop the server.
+- Learn the law of your country and of the country of the server: whether a VPN may be run and shared, and what you must do when somebody complains.
+- Give access only to people you know. `xraykeeper user disable --username <user>` takes it back.
+- To keep BitTorrent and Tor out, see [this setting](#keep-bittorrent-and-tor-out).
+
 ## Scope
 
 Recommended host model:
@@ -105,12 +130,7 @@ Rendered routing uses `domainStrategy=AsIs`, so IP-literal destinations remain v
 The default freedom outbound prefers IPv4 for domain resolution, and IPv6-literal destinations are blocked by default in the minimal profile.
 This is intentional for small IPv4-only VPS hosts where mobile clients may otherwise connect successfully but hang on IPv6 targets that the host cannot route.
 
-If Xray image validation fails because geosite resources are missing:
-
-```bash
-./xraykeeper server set-settings <server> SECURITY_PROFILE=off
-./xraykeeper deploy <server>
-```
+If a deploy fails because geosite resources are missing, see [security profile rollback](upgrades.md#runtime-security-profile-rollback).
 
 Optional settings of the fallback rate limit:
 
@@ -157,7 +177,7 @@ Users need new links only when they switch to this profile.
 
 Allow its port in the panel of the provider. A firewall that `server protect` turned on gets the port with the next deploy. Then follow [enable and test](transports.md#enable-and-test).
 
-The generated client link contains an `encryption` value. The matching server `decryption` value stays in the local workspace, encrypted when a [secret key](#encrypt-the-server-keys) is set, and must never be sent to users, logged, or pasted into a client. The confirmed clients are XrayKeeper Tunnel and Mihomo; treat other clients as unconfirmed until they have passed an import and traffic test. Do not combine this VLESS Encryption setting with the self-SNI profile because its TLS fallback path requires a normal VLESS inbound without `decryption`.
+The generated client link contains an `encryption` value. The matching server `decryption` value stays in the local workspace, encrypted when a [secret key](#encrypt-the-server-keys) is set, and must never be sent to users, logged, or pasted into a client. It works with XrayKeeper Tunnel and Mihomo; test another app before you rely on it. Do not combine this VLESS Encryption setting with the self-SNI profile because its TLS fallback path requires a normal VLESS inbound without `decryption`.
 
 ## Logins, firewall and updates
 
@@ -193,7 +213,7 @@ If occupied, set a different value:
 
 - Backup archives: at most `21` on each server and `21` in the workspace; see [which backups are kept](upgrades.md#which-backups-are-kept).
 - Remote pre-deploy snapshots (`xraykeeper-*`): keep latest `7`.
-- Prometheus data: see [monitoring runtime defaults](monitoring.md#start-and-check), sized for hosts with 1 GB of memory.
+- Prometheus data: see [monitoring runtime defaults](monitoring.md#start-and-check).
 
 ## What the containers can do
 
@@ -317,8 +337,8 @@ After `server restore` with a backup from before the replacement the server has 
 
 ### Encrypt the server keys
 
-By default the private keys of the servers, their settings and the addresses of the subscriptions are plain text in
-`xraykeeper.db`, and XrayKeeper prints a warning when it saves them. Set a secret key to encrypt them:
+By default the database is plain text, and XrayKeeper prints a warning when it saves the keys of a server. Set a secret
+key to encrypt [these values](#what-is-encrypted-on-your-computer):
 
 ```bash
 (umask 077; openssl rand -hex 32 > ~/.xraykeeper/secret.key)
@@ -328,12 +348,10 @@ The variable `XRAYKEEPER_SECRET_KEY` with such a value works too and goes before
 not see the variables of your terminal, so use the file if you use both. XrayKeeper reads the file from
 `~/.xraykeeper` also with another `--data-dir`.
 
-- The key encrypts the REALITY private key, both VLESS Encryption values and the settings of each server, and the
-  addresses of the subscriptions. What was saved before is encrypted when a command such as `server set-xray-version` or
-  `server set-settings` saves them again.
+- What was saved before is encrypted when a command such as `server set-xray-version` or `server set-settings` saves it
+  again.
   Older backups keep the plain text.
-- The key does not encrypt user IDs, server addresses, the files of the subscriptions or anything on the servers. Use
-  the disk encryption of your system for these.
+- The key does not encrypt the files of the subscriptions or anything on the servers.
 - A backup of the workspace includes `secret.key` if the file is there. It does not include
   `XRAYKEEPER_SECRET_KEY`. A [copy of the workspace](workspace-copy.md) includes the key in both cases.
 
@@ -351,7 +369,7 @@ from there into a new workspace. With a new private key every user needs a new l
 - Quota window is rolling last `30d`, or a month that starts on the day set with `user quota-period` at 00:00 UTC.
 - Default quota is `300 GB` when per-user limit is unset and quota is enabled.
 - User is blocked when `usage >= quota` and unblocked automatically when usage drops below quota window threshold.
-- Per-user speed limiting is intentionally out of scope in this stage.
+- There is no speed limit per person.
 
 ## Security validation checklist
 

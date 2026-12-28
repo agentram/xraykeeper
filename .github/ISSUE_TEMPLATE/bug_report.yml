@@ -8,47 +8,36 @@ body:
       value: |
         Use this form for confirmed defects. For setup help or open-ended questions, use Discussions.
   - type: input
-    id: version
+    id: system
     attributes:
-      label: xraykeeper version
-      description: Output of `./xraykeeper version` or the release version.
-      placeholder: 1.1.0
+      label: System
+      description: The system of your computer, and of the server when it matters.
+      placeholder: macOS 15 on Apple silicon; server with Debian 12, amd64
     validations:
       required: true
-  - type: dropdown
-    id: component
+  - type: input
+    id: version
     attributes:
-      label: Affected component
-      options:
-        - CLI
-        - Agent
-        - Telegram bot
-        - Monitoring / Grafana / Prometheus
-        - CI / Release workflow
-        - Documentation
-        - Other
+      label: Version
+      description: Output of `./xraykeeper version`, or the version that XrayKeeper Desk shows.
+      placeholder: 2.7.0
     validations:
       required: true
   - type: textarea
     id: summary
     attributes:
-      label: Summary
-      description: What is broken, and what did you expect instead?
-      placeholder: A short, operator-focused problem statement.
+      label: What happened
+      description: What did you do, what did you see, and what did you expect?
     validations:
       required: true
   - type: textarea
     id: steps
     attributes:
       label: Steps to reproduce
-      description: Include exact commands, inputs, and sequence.
+      description: Exact commands and their order, if you know them.
       render: bash
-      placeholder: |
-        1. Run ...
-        2. Execute ...
-        3. Observe ...
     validations:
-      required: true
+      required: false
   - type: textarea
     id: logs
     attributes:
@@ -57,21 +46,6 @@ body:
       render: text
     validations:
       required: false
-  - type: textarea
-    id: environment
-    attributes:
-      label: Environment
-      description: OS, architecture, Go version, Docker/Compose version, and anything else relevant.
-      placeholder: Debian 12, amd64, Go 1.26.x, Docker 28.x
-    validations:
-      required: true
-  - type: textarea
-    id: acceptance
-    attributes:
-      label: Acceptance criteria
-      description: Describe how to verify the expected behavior.
-    validations:
-      required: true
   - type: textarea
     id: evidence
     attributes:
