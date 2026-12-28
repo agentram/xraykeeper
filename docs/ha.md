@@ -337,6 +337,35 @@ break connections. When no backend is left, `ha-apply` applies the proxy with an
 empty pool: it drops traffic that it would send to the pool and keeps direct
 routes. A plain `xraykeeper deploy <proxy>` still refuses a proxy without backends.
 
+### New keys for a pool
+
+All servers behind one entry server have the same REALITY key. A new server takes it when you attach it. One
+that has links of its own gets it with `server rotate-keys <server> --same-as <backend>` and a deploy before you
+attach it; its old links stop working then.
+
+To [replace the key](security.md#replace-the-keys-of-a-server) of a pool, move the entry server from the old key
+to the new one. The people of the pool keep their links, because the entry server has a key of its own. With two
+backends:
+
+```bash
+# 1. Take one out and give it the new key.
+xraykeeper server backend detach --proxy <proxy> --backend <first>
+xraykeeper server ha-apply <proxy>
+xraykeeper server rotate-keys <first>
+xraykeeper deploy <first>
+# 2. Exchange the two.
+xraykeeper server backend detach --proxy <proxy> --backend <second>
+xraykeeper server backend attach --proxy <proxy> --backend <first>
+xraykeeper server ha-apply <proxy>
+# 3. Give the second one the same key and bring it back.
+xraykeeper server rotate-keys <second> --same-as <first>
+xraykeeper deploy <second>
+xraykeeper server backend attach --proxy <proxy> --backend <second>
+xraykeeper server ha-apply <proxy>
+```
+
+Between the steps one backend carries the traffic of both.
+
 After upgrading to 1.18.4, run `ha-apply` once for each proxy before deploying a
 detached backend: earlier versions did not record which backends a proxy routes
 to. Use the same Core version in Desk and the CLI.

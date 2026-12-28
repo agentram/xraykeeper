@@ -147,7 +147,7 @@ The `vless-xhttp-plain` profile deliberately has `security=none`, `path=/`, and 
 
 The `vless-tcp-tls-selfsni-web` profile is different from both REALITY and plain XHTTP. It uses a real certificate for the same domain that clients connect to. Xray owns public `443/tcp`, valid VLESS clients pass through the TLS inbound, and ordinary or invalid HTTPS traffic falls back to an internal `xraykeeper-web` static site. This improves probing behavior because `https://<domain>/` returns a normal page, but it is not a guarantee that the traffic shape cannot be classified.
 
-`vless-xhttp-vlessenc` uses XHTTP `mode=auto` and Xray's `mlkem768x25519plus.native` VLESS Encryption mode. The server-side decryption value and client-side encryption value are different secrets. xraykeeper generates them once per VPN cluster, stores them encrypted in local state, and includes only the client value in links and QR codes. Generation runs over SSH on the selected server with its pinned Xray Docker image, so the operator workstation does not need Docker. Do not copy a server-side decryption value into a client or support request.
+`vless-xhttp-vlessenc` uses XHTTP `mode=auto` and Xray's `mlkem768x25519plus.native` VLESS Encryption mode. The server-side decryption value and client-side encryption value are different secrets. xraykeeper generates them once for each server, stores them encrypted in local state, and includes only the client value in links and QR codes. Generation runs over SSH on the selected server with its pinned Xray Docker image, so the operator workstation does not need Docker. Do not copy a server-side decryption value into a client or support request.
 
 ## Ports
 
@@ -160,7 +160,8 @@ A new server gets two random ports for `vless-xhttp-vlessenc` and `vless-xhttp-p
 ```
 
 - Subscriptions take over the new port by themselves. A single link with the old port stops working after the deploy, so send a new one.
-- Leave REALITY and the TLS profile on `443/tcp`. They look like an ordinary website, and those are there; Xray warns that REALITY on another port makes a block of the address more likely. A server that delivers subscriptions or stands behind an [entry server](ha.md) needs `443/tcp`.
+- Until the deploy, links and subscriptions keep the port on which the server listens.
+- Leave REALITY on `443/tcp`. It looks like an ordinary website, and those are there; Xray warns that REALITY on another port makes a block of the address more likely. A server that delivers subscriptions or stands behind an [entry server](ha.md) needs `443/tcp`, and so does the TLS profile, which works on no other port.
 - Hysteria2 uses `443/udp`, like HTTP/3, and works on any other UDP port.
 - Versions before 2.7.0 cannot open a workspace with a server that has ports of its own.
 
@@ -376,9 +377,7 @@ part of the check from the server and warns when the target stops working.
 
 ### Change the target
 
-Targets do not have to be identical across a multi-server setup. The REALITY key
-and short ID remain cluster identity parameters, while target/SNI can be changed
-on one test server without blocking its deployment:
+Every server has its own target, so you can try one on a single server:
 
 ```bash
 xraykeeper server set-reality-target <server> www.trip.com

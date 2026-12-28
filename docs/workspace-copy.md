@@ -125,7 +125,7 @@ A workspace with an adopted server opens only in version 2.2.0 or later of the c
 
 If the command does not know the domain of the server, it says so. Give the domain with `--domain`, or links get the IP address.
 
-**Several servers.** Adopt them one after another, in any order. All servers of a workspace have the same users and keys. A server without REALITY does not have the REALITY key. It gets a new one, and the real key replaces it when you adopt a server that has it. Do this before you turn REALITY on or add a server. If a server does not fit the ones that you have already, the command stops with `SERVER_ADOPT_CONFLICT` and a list of the differences, and saves nothing.
+**Several servers.** Adopt them one after another, in any order. All servers of a workspace have the same users, and each has its own keys. A server that does not use REALITY gets a new REALITY key. If a server does not fit the ones that you have already, the command stops with `SERVER_ADOPT_CONFLICT` and a list of the differences, and saves nothing.
 
 The same server under a second address is refused: its SSH host key is the same. A copy of a disk has this problem too, and needs a new host key.
 
