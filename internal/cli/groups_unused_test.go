@@ -223,6 +223,7 @@ func TestWorkspaceWithoutGroupsGivesTheSameAsBefore(t *testing.T) {
 			t.Fatalf("%s misses what 2.4.0 changes: %v", name, api)
 		}
 		api["listen"] = "0.0.0.0"
+		hideTorrentOutbound(before[name], config) // new in 2.7.0
 	}
 	if configs != 5 {
 		t.Fatalf("%d servers have a configuration", configs)
