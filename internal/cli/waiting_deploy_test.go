@@ -103,7 +103,7 @@ func TestReturnThatFailsKeepsTheFormerKeys(t *testing.T) {
 		f.app.noteInterrupted(f.server(t, was.ID))
 		return err
 	})
-	if err != nil || !strings.Contains(stderr, "the last deploy of main did not end") {
+	if err != nil || !strings.Contains(stderr, "it is not known what main runs") {
 		t.Errorf("no warning beside a link: %q, %v", stderr, err)
 	}
 }
@@ -137,5 +137,9 @@ func TestKeysOfADeployThatFailedItsCheckStay(t *testing.T) {
 	}
 	if out, err := f.run(t, "server", "rotate-keys", "main", "--cancel"); err == nil || !strings.Contains(err.Error(), "cannot be taken back") {
 		t.Fatalf("%v\n%s", err, out)
+	}
+	// Nothing waits, but a link can still differ from the server.
+	if _, stderr, err := captureStdoutStderr(t, func() error { f.app.noteInterrupted(f.server(t, was.ID)); return nil }); err != nil || !strings.Contains(stderr, "it is not known what main runs") {
+		t.Errorf("no warning beside a link: %q, %v", stderr, err)
 	}
 }

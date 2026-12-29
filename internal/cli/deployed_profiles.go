@@ -85,13 +85,14 @@ func sameShortIDs(running []any, saved string) bool {
 	return slices.Equal(got, want)
 }
 
-// noteInterrupted says beside a link that the server can run other keys or ports than the link has.
+// noteInterrupted says beside a link that the server can run other keys or ports than the link has: after a deploy that
+// did not end well, and after the workspace came back from a copy.
 func (a *App) noteInterrupted(srv model.Server) {
-	if srv.Waiting == nil || srv.LastDeployAt == nil {
+	if srv.LastDeployAt == nil {
 		return
 	}
 	if state, err := a.store.ServerDeployState(a.ctx, srv.ID); err == nil && state.Deploy == model.DeployUnknown {
-		a.note("warning: the last deploy of %[1]s did not end, so %[1]s can run other keys or ports than this link has: run `xraykeeper deploy %[1]s`, then make the link again", srv.Name)
+		a.note("warning: it is not known what %[1]s runs since its last deploy or a restore, so this link may not work: run `xraykeeper deploy %[1]s`, then make the link again", srv.Name)
 	}
 }
 
