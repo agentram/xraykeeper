@@ -124,14 +124,19 @@ func TestFirstDeployAfterAnUpgradeKeepsTheSettingsOfTheServer(t *testing.T) {
 
 // A default image is not a choice: it follows the next release.
 func TestDefaultsOfTheServerAreNotKept(t *testing.T) {
-	now, before := "", ""
+	now, before := "", []string{}
 	for _, s := range deploySettingList {
 		if strings.HasSuffix(s.name, "_IMAGE") {
 			now += s.remote + "=" + s.fallback + "\n"
-			before += s.remote + "=" + defaults.WithoutDigest(s.fallback) + "\n" // the default images of 2.3.0
+			repository, _, _ := strings.Cut(defaults.WithoutDigest(s.fallback), ":")
+			for _, earlier := range defaults.EarlierImages {
+				if strings.HasPrefix(earlier, repository+":") {
+					before = append(before, s.remote+"="+earlier+"\n")
+				}
+			}
 		}
 	}
-	for _, images := range []string{now, before} {
+	for _, images := range append(before, now) {
 		values, err := parseServerSettings(images + plainSettingsAnswer)
 		if err != nil || len(values) != 0 {
 			t.Fatalf("%v, %v", values, err)

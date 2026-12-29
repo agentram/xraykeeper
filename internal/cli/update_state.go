@@ -21,8 +21,12 @@ import (
 	"xraykeeper/internal/version"
 )
 
-// latestReleaseURL is the public API of the project's releases; tests replace it.
-var latestReleaseURL = "https://api.github.com/repos/agentram/xraykeeper/releases/latest"
+// The public API of the releases of the project and of Xray; tests replace them. GitHub leaves prereleases
+// out of "latest".
+var (
+	latestReleaseURL = "https://api.github.com/repos/agentram/xraykeeper/releases/latest"
+	latestXrayURL    = "https://api.github.com/repos/XTLS/Xray-core/releases/latest"
+)
 
 // deployImages are the images a deploy with these settings uses, by container name.
 func deployImages(xrayVersion string, settings deploySettings) map[string]string {
@@ -207,7 +211,7 @@ func (a *App) localUpdateState(srv model.Server) (serverUpdate, error) {
 	if err != nil {
 		return u, err
 	}
-	if state.Deploy == model.DeployPending {
+	if state.Deploy == model.DeployPending || srv.Waiting != nil {
 		u.State, u.Note = updatePending, fmt.Sprintf("saved settings are not deployed; run `xraykeeper deploy %s` first", srv.Name)
 	}
 	return u, nil
@@ -337,11 +341,11 @@ func updateTurn(srv model.Server) int {
 	return 2
 }
 
-// latestRelease asks GitHub for the newest XrayKeeper release.
-func latestRelease(ctx context.Context) (string, error) {
+// latestRelease asks GitHub for the newest stable release at the address.
+func latestRelease(ctx context.Context, url string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, latestReleaseURL, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return "", err
 	}
@@ -365,15 +369,23 @@ func latestRelease(ctx context.Context) (string, error) {
 	return tag, version.Validate(tag)
 }
 
-// checkVersions warns about versions with a known security problem and a host that waits for a
-// restart. A server that is only behind the release passes.
+// listDay is the day on which doctor judges the age of its list; tests replace it.
+var listDay = time.Now
+
+// checkVersions warns about versions with a known security problem, a host that waits for a
+// restart and an old list of problems. A server that is only behind the release passes.
 func (a *App) checkVersions(runner *ssh.Runner, cfg ssh.Config, srv model.Server) doctor.Check {
-	check := doctor.Check{Name: versionsCheckName, Status: doctor.StatusPass, Message: "no known security problem in the running versions"}
+	check := doctor.Check{Name: versionsCheckName, Status: doctor.StatusPass, Message: "no known security problem in the running versions; the list is of " + defaults.KnownProblemsDate}
 	versions, err := a.readRuntimeVersions(runner, cfg)
 	if err != nil {
 		check.Status, check.Message = doctor.StatusWarn, "running versions could not be read"
 		check.Details = []string{err.Error()}
 		return check
+	}
+	if defaults.KnownProblemsOld(listDay()) {
+		check.Status, check.Message = doctor.StatusWarn, "the list of known security problems is old: it is of "+defaults.KnownProblemsDate
+		check.Hint = "Update this XrayKeeper: a newer release knows newer problems. `xraykeeper update` shows whether there is one."
+		check.Details = append(check.Details, check.Message)
 	}
 	for _, name := range sortedKeys(versions.Images) {
 		check.Details = append(check.Details, fmt.Sprintf("%s=%s", strings.TrimPrefix(name, "xraykeeper-"), versions.Images[name]))

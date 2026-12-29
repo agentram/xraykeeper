@@ -91,7 +91,7 @@ var deploySettingList = []deploySetting{
 	{name: setBotToken, secret: true},
 	{name: setAdminToken, secret: true},
 	{name: setGrafanaUser, fallback: "xraykeeper", remote: "GRAFANA_ADMIN_USER"},
-	{name: setGrafanaPassword, fallback: "change-me-now", remote: "GRAFANA_ADMIN_PASSWORD", secret: true},
+	{name: setGrafanaPassword, fallback: deploy.DefaultGrafanaPassword, remote: "GRAFANA_ADMIN_PASSWORD", secret: true},
 	{name: setGrafanaPort, fallback: "3000", remote: "GRAFANA_PORT"},
 	{name: setHAProxyImage, fallback: defaults.DefaultHAProxyImage, remote: "HAPROXY_IMAGE"},
 	{name: setBotImage, fallback: defaults.DefaultTelegramBotImage, remote: setBotImage},

@@ -147,8 +147,17 @@ func TestHysteria2Inbound(t *testing.T) {
 		}
 	}
 	stream = jsonText(t, renderInbounds(t, newProfilesSpec("tls", "hy2"))["hysteria2"]["streamSettings"])
-	if !strings.Contains(stream, `"masquerade":{"type":"proxy","url":"http://xraykeeper-web:8080"}`) {
+	if !strings.Contains(stream, `"masquerade":{"type":"proxy","url":"http://xraykeeper-web:8080"}`) || strings.Contains(stream, "finalmask") {
 		t.Fatalf("stream = %s", stream)
+	}
+	spec := newProfilesSpec("tcp", "hy2")
+	spec.Hysteria2Obfs = "synthetic"
+	got := renderInbounds(t, spec)
+	if stream = jsonText(t, got["hysteria2"]["streamSettings"]); !strings.Contains(stream, `"finalmask":{"udp":[{"settings":{"password":"synthetic"},"type":"salamander"}]}`) {
+		t.Fatalf("no obfuscation: %s", stream)
+	}
+	if strings.Contains(jsonText(t, got["vless-reality"]), "finalmask") {
+		t.Fatal("another profile is obfuscated too")
 	}
 }
 
@@ -162,6 +171,22 @@ func TestHysteria2Refusals(t *testing.T) {
 	spec.Role, spec.ProxyPreset, spec.ProxyRelay = model.ServerRoleProxy, model.ProxyPresetRU, &ProxyRelay{Closed: true}
 	if _, err := RenderServerJSON(spec); err == nil || !strings.Contains(err.Error(), "only supported on vpn servers") {
 		t.Fatalf("on a proxy: %v", err)
+	}
+}
+
+// TestInboundsListenOnTheChosenPorts: links, Docker and the firewall use the port of the server.
+func TestInboundsListenOnTheChosenPorts(t *testing.T) {
+	for profile, tag := range map[string]string{model.TransportProfileRealityTCPVision: "vless-reality", model.TransportProfilePlainXHTTP: "vless-xhttp-plain",
+		model.TransportProfileVLESSEncXHTTP: "vless-xhttp-vlessenc", model.TransportProfileXHTTPReality: "vless-xhttp-reality", model.TransportProfileHysteria2: "hysteria2"} {
+		srv, err := (model.Server{Role: model.ServerRoleVPN, SSHPort: 22, PrimaryProfile: profile, EnabledProfiles: profile}).WithProfilePort(profile, 23517)
+		if err != nil {
+			t.Fatal(err)
+		}
+		spec := newProfilesSpec(profile)
+		spec.ProfilePorts, spec.VLESSServerDecryption = srv.ProfilePorts, "mlkem768x25519plus.native.600s."+strings.Repeat("S", 512)
+		if got := renderInbounds(t, spec)[tag]["port"]; got != float64(23517) {
+			t.Errorf("%s listens on %v", profile, got)
+		}
 	}
 }
 
@@ -181,6 +206,11 @@ func TestLinksOfNewProfiles(t *testing.T) {
 	}
 	in.Profile, in.ServerName = model.TransportProfileHysteria2, "vpn.example.net"
 	want = "hysteria2://11111111-1111-1111-1111-111111111111@vpn.example.net:443/?sni=vpn.example.net&alpn=h3#alice"
+	if got := BuildVLESSLink(in); got != want {
+		t.Fatalf("link = %s, want %s", got, want)
+	}
+	in.Obfs = "synthetic"
+	want = strings.Replace(want, "#alice", "&obfs=salamander&obfs-password=synthetic#alice", 1)
 	if got := BuildVLESSLink(in); got != want {
 		t.Fatalf("link = %s, want %s", got, want)
 	}

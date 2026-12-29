@@ -3,7 +3,6 @@ package cli
 import (
 	"cmp"
 	"crypto/ecdh"
-	"crypto/mlkem"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -45,12 +44,8 @@ type adoptPlan struct {
 	differences []string
 	// lost is what the server does not know.
 	lost []string
-	// newReality is set when the server has no REALITY key, because it does not use REALITY.
+	// newReality is set when the REALITY key was made up here, because the server does not use REALITY.
 	newReality bool
-	// placeholder is set when the REALITY key was made up here and is not the one of the lost workspace.
-	placeholder bool
-	// realityFor are servers with such a key that get the real one of this server.
-	realityFor []int64
 }
 
 // adoptedClient is a user in the configuration, with all settings.
@@ -66,6 +61,7 @@ var (
 	adoptedAddressForm  = regexp.MustCompile(`^[\p{L}\p{M}\p{N}._:\[\]-]{1,255}$`)
 	adoptedKeyForm      = regexp.MustCompile(`^[A-Za-z0-9+/_=-]{1,64}$`)
 	adoptedShortIDsForm = regexp.MustCompile(`^[0-9a-fA-F]{0,16}(,[0-9a-fA-F]{0,16})*$`)
+	adoptedObfsForm     = regexp.MustCompile(`^[A-Za-z0-9_-]{22,64}$`)
 	adoptedChangeForm   = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 	adoptedUserIDForm   = regexp.MustCompile(`^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$`)
 )
@@ -82,6 +78,7 @@ func printable(value string) bool {
 type adoptedConfig struct {
 	Inbounds []struct {
 		Tag      string `json:"tag"`
+		Port     any    `json:"port"`
 		Settings struct {
 			Clients    []json.RawMessage `json:"clients"`
 			Decryption string            `json:"decryption"`
@@ -97,6 +94,14 @@ type adoptedConfig struct {
 				ShortIDs    []string `json:"shortIds"`
 				MinVersion  string   `json:"minClientVer"`
 			} `json:"realitySettings"`
+			FinalMask struct {
+				UDP []struct {
+					Type     string `json:"type"`
+					Settings struct {
+						Password string `json:"password"`
+					} `json:"settings"`
+				} `json:"udp"`
+			} `json:"finalmask"`
 		} `json:"streamSettings"`
 	} `json:"inbounds"`
 	Outbounds []struct {
@@ -127,6 +132,21 @@ func (c adoptedConfig) realityTarget(target string) string {
 	for _, inbound := range c.Inbounds {
 		if inbound.Tag == xraycfg.RealityTargetTag {
 			return net.JoinHostPort(inbound.Settings.Address, inbound.Settings.Port.String())
+		}
+	}
+	return ""
+}
+
+// obfuscation returns the Salamander password of Hysteria2.
+func (c adoptedConfig) obfuscation() string {
+	for _, inbound := range c.Inbounds {
+		if profile, ok := model.TransportProfileByInboundTag(inbound.Tag); !ok || profile.Name != model.TransportProfileHysteria2 {
+			continue
+		}
+		for _, mask := range inbound.StreamSettings.FinalMask.UDP {
+			if mask.Type == "salamander" {
+				return mask.Settings.Password
+			}
 		}
 	}
 	return ""
@@ -285,12 +305,14 @@ func checkAdopted(name, value string, form *regexp.Regexp) error {
 func (p *adoptPlan) readKeys(config adoptedConfig, link linkSettings) error {
 	srv := &p.server
 	var profiles []string
+	ports := map[string]int{}
 	for _, inbound := range config.Inbounds {
 		profile, ok := model.TransportProfileByInboundTag(inbound.Tag)
 		if !ok {
 			continue
 		}
 		profiles = append(profiles, profile.Name)
+		ports[profile.Name] = inboundPort(inbound.Port)
 		if reality := inbound.StreamSettings.Reality; reality != nil && srv.RealityPrivateKey == "" {
 			public, err := realityPublicKey(reality.PrivateKey)
 			if err != nil {
@@ -315,18 +337,26 @@ func (p *adoptPlan) readKeys(config adoptedConfig, link linkSettings) error {
 			}
 		}
 		if profile.Name == model.TransportProfileVLESSEncXHTTP {
-			client, err := vlessClientEncryption(inbound.Settings.Decryption)
+			client, err := model.ClientEncryption(inbound.Settings.Decryption)
 			if err != nil {
 				return err
 			}
 			srv.VLESSServerDecryption, srv.VLESSClientEncryption = inbound.Settings.Decryption, client
 		}
 	}
+	srv.Hysteria2Obfs = config.obfuscation()
+	if err := checkAdopted("obfuscation password of Hysteria2", srv.Hysteria2Obfs, adoptedObfsForm); err != nil {
+		return err
+	}
 	if len(profiles) == 0 {
 		return errors.New("the configuration on the server has no connection method of XrayKeeper")
 	}
 	srv.PrimaryProfile = model.ClientOrderedProfiles(profiles)[0]
 	srv.EnabledProfiles = strings.Join(profiles, ",")
+	*srv = srv.WithDeployedPorts(ports)
+	if err := srv.ProfilePorts.Validate(); err != nil {
+		return err
+	}
 	if len(profiles) > 1 {
 		p.lost = append(p.lost, fmt.Sprintf("which connection method is the default one: it is set to %s", srv.PrimaryProfile))
 	}
@@ -339,11 +369,11 @@ func (p *adoptPlan) readKeys(config adoptedConfig, link linkSettings) error {
 		srv.RealityPrivateKey, srv.RealityPublicKey, srv.RealityShortIDs = private, public, randomShortID()
 		srv.RealityServerName = cmp.Or(link.ServerName, defaults.DefaultRealityServerName)
 		srv.RealityTarget = defaults.DefaultRealityTarget
-		p.newReality, p.placeholder = true, true
+		p.newReality = true
 		if srv.IsTransportProfileEnabled(model.TransportProfileXHTTPTLS) {
 			p.lost = append(p.lost, "links for "+model.TransportProfileXHTTPTLS+": their secret path comes from the lost REALITY key. After a deploy people need new ones")
 		}
-		p.lost = append(p.lost, "the REALITY key: this server does not use REALITY. It gets the key of this workspace, or a new one until you adopt a server that has the key")
+		p.lost = append(p.lost, "the REALITY key: this server does not use REALITY, and gets a new key")
 	}
 	return nil
 }
@@ -357,19 +387,6 @@ func realityPublicKey(private string) (string, error) {
 		}
 	}
 	return "", errors.New("the REALITY key on the server is not readable")
-}
-
-// vlessClientEncryption computes the half of a VLESS Encryption pair that links need from the half that
-// the server has, as `xray vlessenc` does.
-func vlessClientEncryption(decryption string) (string, error) {
-	seed, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(strings.TrimSpace(decryption), model.VLESSEncryptionServerPrefix))
-	if err == nil && model.IsValidVLESSEncryptionServerValue(decryption) {
-		var key *mlkem.DecapsulationKey768
-		if key, err = mlkem.NewDecapsulationKey768(seed); err == nil {
-			return model.VLESSEncryptionClientPrefix + base64.RawURLEncoding.EncodeToString(key.EncapsulationKey().Bytes()), nil
-		}
-	}
-	return "", errors.New("the VLESS Encryption key on the server has a form that this version does not know, so links for it cannot be made")
 }
 
 // readUsers takes the users from the agent. It knows also those without access, whom the configuration
@@ -446,8 +463,8 @@ func (p *adoptPlan) readUsers(config adoptedConfig, raw []byte) error {
 	return nil
 }
 
-// compare checks the server against the others of this workspace. Users, keys and the agent token are
-// the same on all servers of one workspace.
+// compare checks the server against the others of this workspace. Users are the same on all servers of one
+// workspace, and every server has its own keys.
 func (p *adoptPlan) compare(a *App) error {
 	servers, err := a.store.ListServers(a.ctx)
 	if err != nil {
@@ -457,64 +474,16 @@ func (p *adoptPlan) compare(a *App) error {
 	if p.token != "" {
 		if own := strings.TrimSpace(os.Getenv("XRAYKEEPER_AGENT_TOKEN")); own != "" && own != p.token {
 			conflict("the agent token differs from the variable XRAYKEEPER_AGENT_TOKEN")
-		} else if own == "" && len(servers) > 0 {
-			saved, err := readOptionalFile(filepath.Join(a.dataDir, "secrets", agentTokenFileName))
-			if err != nil {
-				return err
-			}
-			if own = strings.TrimSpace(string(saved)); own != "" && own != p.token {
-				conflict("the agent token differs from the one of this workspace")
-			}
 		}
 	}
-	srv := &p.server
 	var waiting []model.Server
 	for _, peer := range servers {
 		differences, err := a.store.AdoptDifferences(a.ctx, peer.ID)
 		if err != nil {
 			return err
 		}
-		used := peer.Enabled || len(differences) > 0
 		if len(differences) > 0 {
 			waiting = append(waiting, peer)
-		}
-		if !peer.IsVPN() {
-			continue
-		}
-		placeholder, err := a.store.HasPlaceholderReality(a.ctx, peer.ID)
-		if err != nil {
-			return err
-		}
-		// Nobody connects with a key that was made up, as long as the server does not use REALITY.
-		placeholder = placeholder && !usesRealityTarget(peer)
-		var names []string
-		same := func(name, one, two string) {
-			if strings.TrimSpace(one) != strings.TrimSpace(two) {
-				names = append(names, name)
-			}
-		}
-		switch {
-		case placeholder && !p.placeholder:
-			p.realityFor = append(p.realityFor, peer.ID)
-		case used:
-			if p.newReality {
-				srv.RealityPrivateKey, srv.RealityPublicKey, srv.RealityShortIDs = peer.RealityPrivateKey, peer.RealityPublicKey, peer.RealityShortIDs
-				p.placeholder = placeholder
-			}
-			same("REALITY key", xraycfg.NormalizeRealityKey(srv.RealityPrivateKey), xraycfg.NormalizeRealityKey(peer.RealityPrivateKey))
-			same("REALITY short IDs", srv.RealityShortIDs, peer.RealityShortIDs)
-		}
-		// A deploy checks this key on all servers, also on those out of use.
-		if srv.VLESSServerDecryption == "" {
-			srv.VLESSServerDecryption, srv.VLESSClientEncryption = peer.VLESSServerDecryption, peer.VLESSClientEncryption
-		} else if peer.VLESSServerDecryption != "" {
-			same("VLESS Encryption key", srv.VLESSServerDecryption, peer.VLESSServerDecryption)
-		}
-		if len(names) > 0 {
-			conflict("server %s has another %s", peer.Name, strings.Join(names, ", "))
-		} else if used && !slices.Contains(p.realityFor, peer.ID) {
-			// An older version saved the same key in another spelling, and all servers must agree on it.
-			srv.RealityPrivateKey, srv.RealityPublicKey = peer.RealityPrivateKey, peer.RealityPublicKey
 		}
 	}
 	known, err := a.canonicalGlobalUsers()
@@ -591,12 +560,9 @@ func adoptedLimit(u model.User) string {
 // save writes the plan into the workspace, all or nothing.
 func (p *adoptPlan) save(a *App, hostKey string) error {
 	known := filepath.Join(a.dataDir, "known_hosts")
-	p.server.SSHKnownHostsFile = known
-	return a.store.SaveAdopted(a.ctx, local.Adopted{Server: &p.server, Users: p.users, Differences: p.differences, Change: p.change, Settings: p.settings, PlaceholderReality: p.placeholder, RealityFor: p.realityFor, Files: func() (func(), error) {
-		if err := addKnownHost(known, hostKey); err != nil {
-			return nil, err
-		}
-		return agentTokenFile(a.dataDir, p.token)()
+	p.server.SSHKnownHostsFile, p.server.AgentToken = known, p.token
+	return a.store.SaveAdopted(a.ctx, local.Adopted{Server: &p.server, Users: p.users, Differences: p.differences, Change: p.change, Settings: p.settings, Files: func() (func(), error) {
+		return func() {}, addKnownHost(known, hostKey)
 	}})
 }
 
@@ -615,39 +581,6 @@ func addKnownHost(path, line string) error {
 	}
 	_, err = file.WriteString(line + "\n")
 	return errors.Join(err, file.Close())
-}
-
-// agentTokenFile saves the agent token of a server as the one of the workspace.
-func agentTokenFile(dataDir, token string) func() (func(), error) {
-	return func() (func(), error) {
-		nothing := func() {}
-		if token == "" {
-			return nothing, nil
-		}
-		path := filepath.Join(dataDir, "secrets", agentTokenFileName)
-		saved, err := readOptionalFile(path)
-		if err != nil || strings.TrimSpace(string(saved)) == token {
-			return nothing, err
-		}
-		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-			return nil, err
-		}
-		write := func(content []byte) error {
-			fresh := path + ".new"
-			if err := os.WriteFile(fresh, content, 0o600); err != nil {
-				return err
-			}
-			return os.Rename(fresh, path)
-		}
-		undo := func() {
-			if saved == nil {
-				_ = os.Remove(path)
-			} else {
-				_ = write(saved)
-			}
-		}
-		return undo, write([]byte(token + "\n"))
-	}
 }
 
 func readOptionalFile(path string) ([]byte, error) {

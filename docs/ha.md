@@ -97,7 +97,6 @@ there waits up to 2 seconds and then goes to another backend. With one backend l
 working, new connections are slower for a few seconds but do not fail.
 Connections that were already open through the lost backend are not moved. If the server vanished
 without closing them, an app can wait up to 2 minutes before it connects again.
-Entry servers installed by XrayKeeper 1.23.0 or older get this with their next `xraykeeper deploy`.
 
 If all foreign backends fail, foreign traffic fails closed.
 It is not sent directly from the proxy country.
@@ -118,6 +117,13 @@ Current built-in presets:
   - direct domains: `geosite:cn`, `.cn`, `.xn--fiqs8s`, `.xn--fiqz9s`, `.xn--55qx5d`, `.xn--io0a7i`
   - direct IPs: `geoip:cn`, `geoip:private`
   - geodata defaults: Loyalsoldier `v2ray-rules-dat` geosite/geoip release feeds
+
+A deploy refreshes lists that are older than a day on your computer. A new list is used only when it matches the
+SHA-256 checksum that the publisher puts beside it and has not suddenly halved or doubled. Otherwise the last good copy
+stays in use, the log says why, and `doctor` warns when that copy is older than three days. The checksum finds a damaged
+file, not a publisher who changed it on purpose. When a big change is right, delete the file that the message names and
+deploy again. A list from an address of your own (`XRAYKEEPER_PROXY_GEOSITE_URL`, `XRAYKEEPER_PROXY_GEOIP_URL`) may come
+without a checksum.
 
 Future presets can be added without changing the `proxy` role model itself.
 
@@ -160,6 +166,18 @@ Operationally this means:
 - no disruption for users who stay on direct backend links
 - HA becomes available only for users moved to the proxy entrypoint
 - old links remain the rollback path during migration
+
+## Before you start: make a copy
+
+A [copy of the workspace](workspace-copy.md) is a required step. Servers of an HA pool cannot be read back with
+`server adopt`: the entry server and the servers behind it are refused. Without a copy, a lost computer means that you
+install the pool again, and people of the entry server need new links.
+
+```bash
+xraykeeper workspace export <folder>
+```
+
+Make a new copy after every change of the pool.
 
 ## Step-by-step rollout
 
@@ -327,7 +345,7 @@ xraykeeper server ha-apply <proxy>
 It backs up and applies attached backends before the proxy, stops on a failed
 dependency, and verifies that HAProxy sees every expected backend as available.
 A partial or interrupted application requires a new reviewed plan. If one of the
-servers was [changed from another computer](first-server.md#changes-from-an-older-copy),
+servers was [changed from another computer](workspace-copy.md#changes-from-an-older-copy),
 nothing is applied to any of them.
 
 To remove a backend, detach it and run `ha-apply` again. The proxy is applied
@@ -337,9 +355,37 @@ break connections. When no backend is left, `ha-apply` applies the proxy with an
 empty pool: it drops traffic that it would send to the pool and keeps direct
 routes. A plain `xraykeeper deploy <proxy>` still refuses a proxy without backends.
 
-After upgrading to 1.18.4, run `ha-apply` once for each proxy before deploying a
-detached backend: earlier versions did not record which backends a proxy routes
-to. Use the same Core version in Desk and the CLI.
+### New keys for a pool
+
+All servers behind one entry server have the same REALITY key. A new server takes it when you attach it. One
+that has links of its own gets it with `server rotate-keys <server> --same-as <backend>` and a deploy before you
+attach it; its old links stop working then.
+
+To [replace the key](security.md#replace-the-keys-of-a-server) of a pool, move the entry server from the old key
+to the new one. The people of the pool keep their links, because the entry server has a key of its own. With two
+backends:
+
+```bash
+# 1. Take one out and give it the new key.
+xraykeeper server backend detach --proxy <proxy> --backend <first>
+xraykeeper server ha-apply <proxy>
+xraykeeper server rotate-keys <first>
+xraykeeper deploy <first>
+# 2. Exchange the two.
+xraykeeper server backend detach --proxy <proxy> --backend <second>
+xraykeeper server backend attach --proxy <proxy> --backend <first>
+xraykeeper server ha-apply <proxy>
+# 3. Give the second one the same key and bring it back.
+xraykeeper server rotate-keys <second> --same-as <first>
+xraykeeper deploy <second>
+xraykeeper server backend attach --proxy <proxy> --backend <second>
+xraykeeper server ha-apply <proxy>
+```
+
+Between the steps one backend carries the traffic of both. Each `ha-apply` restarts Xray on the servers one after
+another, so a page can fail to load once or twice; apps connect again by themselves.
+
+Use the same Core version in Desk and the CLI.
 
 The CLI reads the authenticated agent `/ha/status` endpoint through the existing
 SSH transport. The agent fetches the internal HAProxy Prometheus endpoint; no

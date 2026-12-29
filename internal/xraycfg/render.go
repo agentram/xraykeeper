@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	"xraykeeper/internal/clientcfg"
 	"xraykeeper/internal/deploy/site"
 	"xraykeeper/internal/model"
 )
@@ -28,12 +29,14 @@ type Spec struct {
 	RealityMinClientVersion string
 	RealityPublicKey        string
 	VLESSServerDecryption   string
+	Hysteria2Obfs           string
 	SecurityProfile         string
 	ThreatDNSServers        []string
 	LimitFallbackUpload     *FallbackRateLimit
 	LimitFallbackDownload   *FallbackRateLimit
 	ShortIDs                []string
 	EnabledProfiles         []string
+	ProfilePorts            model.ProfilePorts
 	APIListen               string
 	APIPort                 int
 	LogLevel                string
@@ -249,11 +252,12 @@ func RenderServerJSON(spec Spec) ([]byte, error) {
 		cfg.Outbounds = append(cfg.Outbounds, ownSiteOutbounds()...)
 	}
 	if FiltersTraffic(spec.SecurityProfile) {
+		cfg.Outbounds = append(cfg.Outbounds, map[string]any{"protocol": "blackhole", "tag": TorrentOutboundTag})
 		dns := map[string]any{
 			"queryStrategy": "UseIPv4",
 			"servers":       spec.ThreatDNSServers,
 		}
-		if hasPrivateDNS(spec) {
+		if needsDNSOutbound(spec) {
 			dns["tag"] = dnsTag
 			cfg.Outbounds = append(cfg.Outbounds, freedomOutbound(dnsTag))
 		}
@@ -267,12 +271,12 @@ func RenderServerJSON(spec Spec) ([]byte, error) {
 			map[string]any{
 				"type":        "field",
 				"protocol":    []string{"bittorrent"},
-				"outboundTag": "block",
+				"outboundTag": TorrentOutboundTag,
 			},
 			map[string]any{
 				"type":        "field",
 				"domain":      []string{"geosite:category-public-tracker"},
-				"outboundTag": "block",
+				"outboundTag": TorrentOutboundTag,
 			},
 		)
 	}
@@ -368,6 +372,9 @@ func buildProfileInbounds(spec Spec, realitySettings map[string]any) []any {
 	plainUsers := buildClientUsers(spec.Users, spec.ServiceUsers, "")
 	behindVision := includesProfile(spec.EnabledProfiles, model.TransportProfileRealityTCPVision) &&
 		includesProfile(spec.EnabledProfiles, model.TransportProfileXHTTPReality)
+	port := func(profile string) int {
+		return model.TransportProfilePort(spec.EnabledProfiles, spec.ProfilePorts, profile)
+	}
 	out := make([]any, 0, len(spec.EnabledProfiles))
 	for _, profile := range spec.EnabledProfiles {
 		switch profile {
@@ -376,13 +383,13 @@ func buildProfileInbounds(spec Spec, realitySettings map[string]any) []any {
 			if behindVision {
 				extra = map[string]any{"fallbacks": []any{map[string]any{"dest": xhttpRealitySocket, "xver": 2}}}
 			}
-			out = append(out, vlessInboundWithSettings("vless-reality", 443, visionUsers, map[string]any{
+			out = append(out, vlessInboundWithSettings("vless-reality", port(profile), visionUsers, map[string]any{
 				"network":         "tcp",
 				"security":        "reality",
 				"realitySettings": realitySettings,
 			}, extra))
 		case model.TransportProfilePlainXHTTP:
-			out = append(out, vlessInbound("vless-xhttp-plain", 13179, plainUsers, map[string]any{
+			out = append(out, vlessInbound("vless-xhttp-plain", port(profile), plainUsers, map[string]any{
 				"network":  "xhttp",
 				"security": "none",
 				"xhttpSettings": map[string]any{
@@ -391,7 +398,7 @@ func buildProfileInbounds(spec Spec, realitySettings map[string]any) []any {
 				},
 			}))
 		case model.TransportProfileVLESSEncXHTTP:
-			out = append(out, vlessInboundWithSettings("vless-xhttp-vlessenc", 13180, visionUsers, map[string]any{
+			out = append(out, vlessInboundWithSettings("vless-xhttp-vlessenc", port(profile), visionUsers, map[string]any{
 				"network":  "xhttp",
 				"security": "none",
 				"xhttpSettings": map[string]any{
@@ -407,7 +414,7 @@ func buildProfileInbounds(spec Spec, realitySettings map[string]any) []any {
 				// The web service sorts the requests by path, and needs HTTP/2 and the client address for it.
 				alpn, fallback = []string{"h2", "http/1.1"}, map[string]any{"dest": XHTTPTLSFallbackDest, "xver": 1}
 			}
-			out = append(out, vlessInboundWithSettings("vless-tcp-tls-selfsni-web", 443, visionUsers, map[string]any{
+			out = append(out, vlessInboundWithSettings("vless-tcp-tls-selfsni-web", port(profile), visionUsers, map[string]any{
 				"network":     "tcp",
 				"security":    "tls",
 				"tlsSettings": tlsSettings(spec, alpn...),
@@ -427,7 +434,7 @@ func buildProfileInbounds(spec Spec, realitySettings map[string]any) []any {
 				"network":       "xhttp",
 				"xhttpSettings": map[string]any{"path": XHTTPPath(profile, spec.RealityPublicKey), "mode": "auto"},
 			}
-			inbound := vlessInbound("vless-xhttp-reality", model.TransportProfilePort(spec.EnabledProfiles, profile), plainUsers, stream)
+			inbound := vlessInbound("vless-xhttp-reality", port(profile), plainUsers, stream)
 			if behindVision {
 				// The REALITY inbound on 443 opens the connection and passes on what is not VLESS.
 				inbound["listen"] = xhttpRealitySocket
@@ -440,7 +447,7 @@ func buildProfileInbounds(spec Spec, realitySettings map[string]any) []any {
 			}
 			out = append(out, inbound)
 		case model.TransportProfileHysteria2:
-			out = append(out, hysteria2Inbound(spec, plainUsers))
+			out = append(out, hysteria2Inbound(spec, port(profile), plainUsers))
 		}
 	}
 	return out
@@ -470,8 +477,8 @@ func tlsSettings(spec Spec, alpn ...string) map[string]any {
 }
 
 // hysteria2Inbound answers a stranger with the page of the TLS profile, or with the default page
-// when the web service does not run.
-func hysteria2Inbound(spec Spec, users []map[string]any) map[string]any {
+// when the web service does not run. With obfuscation a stranger gets no answer at all.
+func hysteria2Inbound(spec Spec, port int, users []map[string]any) map[string]any {
 	clients := make([]map[string]any, 0, len(users))
 	for _, user := range users {
 		clients = append(clients, map[string]any{"auth": user["id"], "email": user["email"]})
@@ -485,12 +492,16 @@ func hysteria2Inbound(spec Spec, users []map[string]any) map[string]any {
 	if includesProfile(spec.EnabledProfiles, model.TransportProfileTLSSelfSNIWeb) {
 		masquerade = map[string]any{"type": "proxy", "url": "http://" + spec.TLSSelfSNIFallbackDest}
 	}
-	inbound := vlessInbound("hysteria2", 443, nil, map[string]any{
+	stream := map[string]any{
 		"network":          "hysteria",
 		"security":         "tls",
 		"tlsSettings":      tlsSettings(spec, "h3"),
 		"hysteriaSettings": map[string]any{"version": 2, "masquerade": masquerade},
-	})
+	}
+	if spec.Hysteria2Obfs != "" {
+		stream["finalmask"] = clientcfg.Salamander(spec.Hysteria2Obfs)
+	}
+	inbound := vlessInbound("hysteria2", port, nil, stream)
 	inbound["protocol"] = "hysteria"
 	inbound["settings"] = map[string]any{"version": 2, "clients": clients}
 	return inbound
@@ -706,8 +717,8 @@ func ValidateSpec(spec Spec) error {
 			if server == "" {
 				return fmt.Errorf("threat dns servers must not contain empty values")
 			}
-			if strings.Contains(server, "://") {
-				return fmt.Errorf("threat dns server %q must not contain URI scheme", server)
+			if err := CheckDNSServer(server); err != nil {
+				return err
 			}
 		}
 	}
@@ -851,6 +862,7 @@ type LinkInput struct {
 	Fingerprint string
 	SpiderX     string
 	Encryption  string
+	Obfs        string // the Salamander password of Hysteria2
 }
 
 func NormalizeClientFingerprint(raw string) string {
@@ -886,7 +898,7 @@ func BuildVLESSLink(in LinkInput) string {
 		profile = model.TransportProfileRealityTCPVision
 	}
 	if in.Port == 0 {
-		in.Port = model.TransportProfilePort(nil, profile)
+		in.Port = model.TransportProfilePort(nil, "", profile)
 	}
 	if in.Flow == "" {
 		in.Flow = "xtls-rprx-vision"
@@ -942,7 +954,11 @@ func BuildVLESSLink(in LinkInput) string {
 			urlEscapeLabel(label),
 		)
 	case model.TransportProfileHysteria2:
-		return fmt.Sprintf("hysteria2://%s@%s/?sni=%s&alpn=h3#%s", in.UUID, endpoint, in.ServerName, urlEscapeLabel(label))
+		obfs := ""
+		if in.Obfs != "" {
+			obfs = "&obfs=salamander&obfs-password=" + url.QueryEscape(in.Obfs)
+		}
+		return fmt.Sprintf("hysteria2://%s@%s/?sni=%s&alpn=h3%s#%s", in.UUID, endpoint, in.ServerName, obfs, urlEscapeLabel(label))
 	}
 	// Keep pbk query key for broad client compatibility. Mihomo leaves the post-quantum key out of
 	// its first packet unless the last parameter asks for it; other clients ignore the parameter.

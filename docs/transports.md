@@ -1,14 +1,19 @@
 # Connection profiles
 
-`xraykeeper` keeps the original TCP/REALITY profile for compatibility:
+A profile is a connection method. Every server starts with `vless-reality-tcp-vision`, VLESS over TCP with REALITY on `443/tcp`. Add a fallback profile when somebody's network blocks it, test it with a few people, and keep the old one on meanwhile.
 
-```text
-vless-reality-tcp-vision = VLESS / TCP / REALITY / xtls-rprx-vision on 443/tcp
-```
+## Which profile
 
-That profile is widely supported by current clients and existing links keep working. It is still one traffic shape, though, and in degraded networks it has not been the most reliable option.
+| Situation | Profile |
+| --- | --- |
+| Start here. Works with the most apps, needs no domain | `vless-reality-tcp-vision` |
+| REALITY connects, but is slow or breaks | `vless-xhttp-reality`, on the same port |
+| REALITY is blocked, and you have a domain | `vless-tcp-tls-selfsni-web`, on port 443 in place of REALITY |
+| The address of the server is blocked, and you have a domain | `vless-xhttp-tls` next to the TLS profile, [through a CDN](#through-a-cdn) |
+| Connections over TCP are slow, and you have a domain | `hysteria2`, on `443/udp` next to the others |
+| Port 443 is blocked or slow | `vless-xhttp-vlessenc`, next to the first one |
 
-Transport profiles make that explicit: keep the default compatibility profile live, enable one fallback profile, test it with a small set of users, and switch the server primary profile only if the tradeoff is acceptable. In current field tests, self-SNI TLS and plain XHTTP have been the most reliable fallback shapes on some degraded paths. Plain XHTTP is not transport-encrypted by itself.
+[Enable and test](#enable-and-test) has the commands, and the [TLS profile](#tls-profile) has its own steps.
 
 ## Profiles
 
@@ -19,10 +24,8 @@ Transport profiles make that explicit: keep the default compatibility profile li
 | `vless-xhttp-reality` | fallback | `443/tcp` | XHTTP behind REALITY, on the same port and with the same keys. Needs no domain. [Next to the TLS profile](#xhttp--reality) it uses `8443/tcp`. |
 | `vless-xhttp-tls` | fallback | `443/tcp` | XHTTP on a secret path [next to the TLS profile](#xhttp--tls), on the same port and domain. Can go through a CDN. |
 | `hysteria2` | fallback | `443/udp` | QUIC with a certificate for your domain. For networks that lose packets or slow down TCP. |
-| `vless-xhttp-vlessenc` | fallback | `13180/tcp` | XHTTP with VLESS Encryption: forward secrecy and replay protection. Not a defence against traffic analysis by itself. |
-| `vless-xhttp-plain` | fallback | `13179/tcp` | XHTTP without transport security. Works in XrayKeeper Tunnel; [newer apps refuse it](#plain-xhttp). The last fallback. |
-
-The former `vless-reality-xhttp` and `vless-ws-tls-web` profiles are removed from the supported profile set. When an old local database contains one of those names, `xraykeeper` drops it while normalizing the server record; it is not listed, rendered, or available for new links. No manual cleanup command is required.
+| `vless-xhttp-vlessenc` | fallback | [its own](#ports) | XHTTP with VLESS Encryption: forward secrecy and replay protection. Not a defence against traffic analysis by itself. |
+| `vless-xhttp-plain` | fallback | [its own](#ports) | XHTTP without transport security. Works in XrayKeeper Tunnel; [newer apps refuse it](#plain-xhttp). The last fallback. |
 
 Before you turn on `vless-xhttp-reality`, `vless-xhttp-tls` or `hysteria2` for the first time:
 
@@ -127,6 +130,28 @@ XrayKeeper refuses the profile there. `xraykeeper update apply <server>` updates
 Earlier versions of XrayKeeper Tunnel for Android than 0.7.0 and the iPhone app get a list without Hysteria2. With managed subscriptions, deploy the
 server that delivers them with this version first; until then the lists leave Hysteria2 out.
 
+#### Obfuscation
+
+Hysteria2 looks like ordinary HTTP/3. Some networks let UDP through but block QUIC by its look. For them XrayKeeper
+can hide it with Salamander: every packet is mixed with a password, and what is left looks like random data.
+
+```bash
+./xraykeeper server profile obfuscation <server> on
+./xraykeeper deploy <server>
+```
+
+- It is off until you turn it on. Try Hysteria2 without it first: where QUIC works, obfuscation gives nothing.
+- Visitors do not see an ordinary page on `443/udp` any more: without the password the server does not answer. A
+  network that blocks everything it does not know stops the obfuscated packets too.
+- XrayKeeper makes a password for each server, saves it encrypted like the other keys, and puts it into the links, QR
+  codes and all formats of subscriptions. Everybody with a link has it, so it hides the traffic but does not replace
+  the key of a person.
+- Links that people have for Hysteria2 stop working with the next deploy, and again when you turn it `off`.
+  Subscriptions update themselves. Turning it off and on makes a new password.
+- With managed subscriptions, deploy the server that delivers them with 2.7.0 first; until then the lists leave this
+  profile out. XrayKeeper Tunnel reads the obfuscation since 0.9.0; an older one gets a list without the profile.
+- After the first time the workspace opens only in XrayKeeper 2.7.0 or later, also when the obfuscation is off again.
+
 ### Plain XHTTP
 
 Since July 2026, apps on Xray refuse VLESS without TLS or VLESS Encryption to a public address, so
@@ -147,7 +172,23 @@ The `vless-xhttp-plain` profile deliberately has `security=none`, `path=/`, and 
 
 The `vless-tcp-tls-selfsni-web` profile is different from both REALITY and plain XHTTP. It uses a real certificate for the same domain that clients connect to. Xray owns public `443/tcp`, valid VLESS clients pass through the TLS inbound, and ordinary or invalid HTTPS traffic falls back to an internal `xraykeeper-web` static site. This improves probing behavior because `https://<domain>/` returns a normal page, but it is not a guarantee that the traffic shape cannot be classified.
 
-`vless-xhttp-vlessenc` uses XHTTP `mode=auto` and Xray's `mlkem768x25519plus.native` VLESS Encryption mode. The server-side decryption value and client-side encryption value are different secrets. xraykeeper generates them once per VPN cluster, stores them encrypted in local state, and includes only the client value in links and QR codes. Generation runs over SSH on the selected server with its pinned Xray Docker image, so the operator workstation does not need Docker. Do not copy a server-side decryption value into a client or support request.
+`vless-xhttp-vlessenc` uses XHTTP `mode=auto` and Xray's `mlkem768x25519plus.native` VLESS Encryption mode. The server-side decryption value and client-side encryption value are different secrets. xraykeeper generates them once for each server, stores them encrypted in local state, and includes only the client value in links and QR codes. Generation runs over SSH on the selected server with its pinned Xray Docker image, so the operator workstation does not need Docker. Do not copy a server-side decryption value into a client or support request.
+
+## Ports
+
+A new server gets two random ports for `vless-xhttp-vlessenc` and `vless-xhttp-plain`, so its open ports do not tell which program runs there. Servers from before 2.7.0 keep `13180/tcp` and `13179/tcp`. The list of profiles shows the ports, and each can be changed:
+
+```bash
+./xraykeeper server profile list <server>
+./xraykeeper server profile port <server> vless-xhttp-vlessenc <port>
+./xraykeeper deploy <server>
+```
+
+- Subscriptions take over the new port by themselves. A single link with the old port stops working after the deploy, so send a new one.
+- Until the deploy, links and subscriptions keep the port on which the server listens.
+- Leave REALITY on `443/tcp`. It looks like an ordinary website, and those are there; Xray warns that REALITY on another port makes a block of the address more likely. A server that delivers subscriptions or stands behind an [entry server](ha.md) needs `443/tcp`, and so does the TLS profile, which works on no other port.
+- Hysteria2 uses `443/udp`, like HTTP/3, and works on any other UDP port.
+- Versions before 2.7.0 cannot open a workspace with a server that has ports of its own.
 
 ## Enable and Test
 
@@ -157,7 +198,7 @@ List profiles:
 ./xraykeeper server profile list <server>
 ```
 
-Enable an extra profile, here VLESS Encryption + XHTTP. Allow `13180/tcp` in the panel of the provider first. In a firewall that [`server protect`](first-server.md#protect-the-server) turned on, the deploy opens it:
+Enable an extra profile, here VLESS Encryption + XHTTP. Allow [its port](#ports) in the panel of the provider first. In a firewall that [`server protect`](first-server.md#protect-the-server) turned on, the deploy opens it:
 
 ```bash
 ./xraykeeper server profile enable <server> vless-xhttp-vlessenc
@@ -171,7 +212,7 @@ Then [compare the profiles](probes.md#compare-the-profiles) from your computer: 
 ./xraykeeper user probe --server <server> --username <user> --all-profiles
 ```
 
-`vless-xhttp-vlessenc` is confirmed with XrayKeeper Tunnel and Mihomo. Treat Streisand, Happ, and Hiddify as unconfirmed until they import the link and pass real traffic tests with the installed client version.
+`vless-xhttp-vlessenc` works with XrayKeeper Tunnel and Mihomo. With another app, import the link and test it before you send it to people.
 
 ### TLS profile
 
@@ -361,9 +402,7 @@ part of the check from the server and warns when the target stops working.
 
 ### Change the target
 
-Targets do not have to be identical across a multi-server setup. The REALITY key
-and short ID remain cluster identity parameters, while target/SNI can be changed
-on one test server without blocking its deployment:
+Every server has its own target, so you can try one on a single server:
 
 ```bash
 xraykeeper server set-reality-target <server> www.trip.com
@@ -438,21 +477,18 @@ an unsupported transport or network filtering.
 
 REALITY TCP/Vision and TCP/TLS self-SNI HTTPS traffic are regression-tested with the pinned Xray,
 sing-box and Mihomo versions, using Chrome and Firefox fingerprints with the explicit `1.0.0`
-minimum for REALITY. Run `make client-compatibility` with Docker to repeat the matrix. These are
-core-level tests using generated link values; GUI import, system VPN mode and individual device
-builds need separate checks.
+minimum for REALITY. Run `make client-compatibility` with Docker to repeat the matrix.
 
 Client support differs by transport and version:
 
 - TCP + REALITY + vision is the compatibility baseline.
 - XHTTP is newer. Test the exact client and version before sending it broadly. sing-box and apps based on it do not
   support XHTTP.
-- XHTTP + REALITY and XHTTP + TLS are tested with Xray and Mihomo 1.19.35.
-- Hysteria2 is tested with Xray, sing-box 1.14.11 and Mihomo 1.19.35. The oldest tested Xray is 26.3.27.
+- XHTTP + REALITY and XHTTP + TLS are tested with Xray and Mihomo 1.19.36.
+- Hysteria2 is tested with Xray, sing-box 1.14.12 and Mihomo 1.19.36, also with obfuscation. Without it the oldest tested Xray is 26.3.27.
 - Plain XHTTP works in XrayKeeper Tunnel. Apps on Xray released since July 2026 import it but refuse to connect.
-- VLESS Encryption + XHTTP requires a client implementation that supports the generated `encryption` parameter. XrayKeeper Tunnel and Mihomo are confirmed; other clients are not yet confirmed.
+- VLESS Encryption + XHTTP requires a client implementation that supports the generated `encryption` parameter. It works with XrayKeeper Tunnel and Mihomo.
 - TCP/TLS self-SNI needs a real certificate and a client that supports VLESS TCP TLS with vision flow. It is useful when you want the domain to answer like an ordinary HTTPS endpoint.
-- WS/TLS with a real web front is a separate implementation step, not just another link parameter.
 
 When a user reports “connected, but nothing loads”, compare profiles instead of guessing:
 
@@ -470,7 +506,7 @@ Look for whether the server sees accepted connections, rejected connections, des
 - Avoid opening ports you do not use; `xraykeeper` exposes extra Xray ports only for enabled deployable profiles.
 - Do not enable VLESS Encryption on the self-SNI profile: Xray's VLESS `decryption` setting is incompatible with the fallback model used by that profile.
 - Use separate users for separate people/devices when you need meaningful diagnostics.
-- REALITY failed-auth traffic is handled by its configured target. A local fake website is only technically correct for a separate TLS/WebSocket web-front design.
+- REALITY failed-auth traffic is handled by its configured target.
 - The self-SNI profile uses Xray VLESS TCP/TLS fallback. Per Xray's fallback model, fallback is available for VLESS/Trojan TCP+TLS and forwards failed auth or non-VLESS traffic to the configured destination. In `xraykeeper`, that destination is the internal `xraykeeper-web` sidecar.
 
 References:

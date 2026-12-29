@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"xraykeeper/internal/model"
 	"xraykeeper/internal/util"
 )
 
@@ -18,13 +19,17 @@ const agentTokenFileName = "agent-token"
 
 // agentToken resolves the bearer token used to authenticate CLI -> xraykeeper-agent mutating calls.
 //
-// Precedence: an explicit XRAYKEEPER_AGENT_TOKEN env (operator-managed), then a token persisted under
+// Precedence: an explicit XRAYKEEPER_AGENT_TOKEN env (operator-managed), then the own token of the server,
+// which every server since 2.7.0 has, then the common one of older servers under
 // the local data dir, otherwise a freshly generated token that is persisted for reuse. The token
 // is rendered into the remote .env so the agent container and the operator's curl calls always
 // share the same value without storing it anywhere except the host and the operator machine.
-func (a *App) agentToken() (string, error) {
+func (a *App) agentToken(srv model.Server) (string, error) {
 	if v := strings.TrimSpace(os.Getenv("XRAYKEEPER_AGENT_TOKEN")); v != "" {
 		return v, nil
+	}
+	if srv.AgentToken != "" {
+		return srv.AgentToken, nil
 	}
 	dataDir := a.dataDir
 	if strings.TrimSpace(dataDir) == "" {

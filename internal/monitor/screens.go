@@ -74,6 +74,13 @@ func (p *Phone) numbers() string {
 			b.WriteString("\nLook at: " + strings.Join(attention, ", "))
 		}
 		b.WriteString("\nTraffic in all: " + size(n.Up+n.Down))
+		if n.Torrents > 0 {
+			who := fmt.Sprintf("%d people", n.TorrentPeople)
+			if n.TorrentPeople == 1 {
+				who = "1 person"
+			}
+			fmt.Fprintf(&b, "\nBitTorrent blocked in 7 days: %s of %s", connections(int64(n.Torrents)), who)
+		}
 	}
 	if t := facts.Traffic; t != nil && t.AllowanceBytes > 0 {
 		fmt.Fprintf(&b, "\nTraffic of the month: %s of %s (%.0f %%)", size(t.UsedBytes), size(t.AllowanceBytes), 100*t.UsedBytes/t.AllowanceBytes)
@@ -82,6 +89,13 @@ func (p *Phone) numbers() string {
 		return ""
 	}
 	return "\n" + b.String()
+}
+
+func connections(n int64) string {
+	if n == 1 {
+		return "1 connection"
+	}
+	return fmt.Sprintf("%d connections", n)
 }
 
 // size writes bytes for people, with 1024 bytes in a KB as in `user list`.
@@ -246,6 +260,9 @@ func (p *Phone) card(s *Sender, one Person, now time.Time) *view {
 		fmt.Fprintf(&b, ", counted from day %d of the month", one.LimitDay)
 	} else {
 		b.WriteString(" in 30 days")
+	}
+	if one.Torrents > 0 {
+		b.WriteString("\nBitTorrent blocked in 7 days: " + connections(one.Torrents))
 	}
 	v := &view{text: b.String(), until: now.Add(questionFor)}
 	do := byte(buttonPeople)

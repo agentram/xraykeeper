@@ -70,14 +70,6 @@ func (a *App) newServerAddCmd() *cobra.Command {
 				return err
 			}
 			if len(existingServers) > 0 {
-				if err := ensureRealityParityForServers(existingServers); err != nil {
-					return err
-				}
-				if add.role == model.ServerRoleVPN {
-					if err := ensureVLESSEncryptionParityForServers(existingServers); err != nil {
-						return err
-					}
-				}
 				if _, err := a.canonicalGlobalUsers(); err != nil {
 					return err
 				}
@@ -85,29 +77,11 @@ func (a *App) newServerAddCmd() *cobra.Command {
 				if !cmd.Flags().Changed("reality-min-client-version") {
 					minClientVersion = baseline.RealityMinClientVersion
 				}
-				if !cmd.Flags().Changed("reality-private-key") {
-					add.privateKey = baseline.RealityPrivateKey
-				}
-				if !cmd.Flags().Changed("reality-public-key") {
-					add.publicKey = baseline.RealityPublicKey
-				}
-				if !cmd.Flags().Changed("reality-short-id") {
-					add.shortID = baseline.RealityShortIDs
-				}
 				if !cmd.Flags().Changed("reality-server-name") {
 					add.realitySNI = baseline.RealityServerName
 				}
 				if !cmd.Flags().Changed("reality-target") {
 					add.realityTGT = baseline.RealityTarget
-				}
-				if cmd.Flags().Changed("reality-private-key") && strings.TrimSpace(add.privateKey) != strings.TrimSpace(baseline.RealityPrivateKey) {
-					return fmt.Errorf("reality-private-key must match existing cluster baseline (%s)", baseline.Name)
-				}
-				if cmd.Flags().Changed("reality-public-key") && strings.TrimSpace(add.publicKey) != strings.TrimSpace(baseline.RealityPublicKey) {
-					return fmt.Errorf("reality-public-key must match existing cluster baseline (%s)", baseline.Name)
-				}
-				if cmd.Flags().Changed("reality-short-id") && strings.TrimSpace(add.shortID) != strings.TrimSpace(baseline.RealityShortIDs) {
-					return fmt.Errorf("reality-short-id must match existing cluster baseline (%s)", baseline.Name)
 				}
 				if cmd.Flags().Changed("reality-server-name") && strings.TrimSpace(add.realitySNI) != strings.TrimSpace(baseline.RealityServerName) {
 					return fmt.Errorf("reality-server-name must match existing cluster baseline (%s)", baseline.Name)
@@ -115,21 +89,22 @@ func (a *App) newServerAddCmd() *cobra.Command {
 				if cmd.Flags().Changed("reality-target") && strings.TrimSpace(add.realityTGT) != strings.TrimSpace(baseline.RealityTarget) {
 					return fmt.Errorf("reality-target must match existing cluster baseline (%s)", baseline.Name)
 				}
-			} else {
-				if (add.privateKey == "") != (add.publicKey == "") {
-					return usagef("reality-private-key and reality-public-key must be provided together")
+			}
+			// Every server has its own keys, so a copy of one tells nothing about the others.
+			if (add.privateKey == "") != (add.publicKey == "") {
+				return usagef("reality-private-key and reality-public-key must be provided together")
+			}
+			if add.privateKey == "" {
+				if add.privateKey, add.publicKey, err = generateX25519Pair(); err != nil {
+					return err
 				}
-				if add.privateKey == "" && add.publicKey == "" {
-					priv, pub, err := generateX25519Pair()
-					if err != nil {
-						return err
-					}
-					add.privateKey = priv
-					add.publicKey = pub
-				}
-				if strings.TrimSpace(add.shortID) == "" {
-					add.shortID = randomShortID()
-				}
+			}
+			if strings.TrimSpace(add.shortID) == "" {
+				add.shortID = randomShortID()
+			}
+			token, err := newRandomToken(32)
+			if err != nil {
+				return err
 			}
 			if add.trustFingerprint != "" {
 				pinned, err := a.trustServerHost(cmd, add.host, add.sshPort, add.trustFingerprint)
@@ -160,15 +135,16 @@ func (a *App) newServerAddCmd() *cobra.Command {
 				Country:                 country,
 				CountryManual:           strings.TrimSpace(add.country) != "",
 				Enabled:                 true,
+				AgentToken:              token,
 			}
-			if add.role == model.ServerRoleVPN {
-				for _, existing := range existingServers {
-					if strings.TrimSpace(existing.VLESSClientEncryption) == "" {
-						continue
-					}
-					srv.VLESSClientEncryption = existing.VLESSClientEncryption
-					srv.VLESSServerDecryption = existing.VLESSServerDecryption
-					break
+			if srv.IsVPN() {
+				if *srv, err = srv.WithRandomPorts(); err != nil {
+					return err
+				}
+			}
+			if len(existingServers) > 0 {
+				if err := a.warnOlderPrograms(*srv); err != nil {
+					return err
 				}
 			}
 			if err := a.store.AddServer(a.ctx, srv); err != nil {

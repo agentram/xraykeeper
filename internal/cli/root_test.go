@@ -505,7 +505,11 @@ func TestThreatDNSServersFromEnv(t *testing.T) {
 
 	t.Setenv("XRAYKEEPER_THREAT_DNS_SERVERS", "https://9.9.9.9")
 	if _, err := (deploySettings{terminal: terminalSettings()}).threatDNSServers(); err == nil {
-		t.Fatalf("expected validation error for URI scheme")
+		t.Fatalf("expected validation error for an address without a path")
+	}
+	t.Setenv("XRAYKEEPER_THREAT_DNS_SERVERS", "https://9.9.9.9/dns-query, 9.9.9.9")
+	if servers, err = (deploySettings{terminal: terminalSettings()}).threatDNSServers(); err != nil || len(servers) != 2 || servers[0] != "https://9.9.9.9/dns-query" {
+		t.Fatalf("encrypted DNS: %v, %v", servers, err)
 	}
 }
 

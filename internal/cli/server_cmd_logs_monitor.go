@@ -93,8 +93,7 @@ func (a *App) newServerMonitorUpCmd() *cobra.Command {
 				return err
 			}
 			a.note(oldMonitoringEnds)
-			runner := a.newRunner("server.monitor.up")
-			if err := deploy.MonitoringUpRemote(a.ctx, runner, sshFromServer(*srv)); err != nil {
+			if err := a.startMonitoring(*srv, "server.monitor.up"); err != nil {
 				return err
 			}
 			fmt.Fprintln(a.output(), "monitoring stack started")
@@ -251,6 +250,7 @@ func (a *App) newServerMonitorTelegramSetupCmd() *cobra.Command {
 					return err
 				}
 			}
+			a.leaveWaiting(srv)
 			if err := a.initOrDeployServer(*srv, false); err != nil {
 				return err
 			}
@@ -265,8 +265,7 @@ func (a *App) newServerMonitorTelegramSetupCmd() *cobra.Command {
 				return err
 			}
 			if setup.monitorUp {
-				runner := a.newRunner("server.monitor.telegram_setup.up")
-				if err := deploy.MonitoringUpRemote(a.ctx, runner, sshFromServer(*srv)); err != nil {
+				if err := a.startMonitoring(*srv, "server.monitor.telegram_setup.up"); err != nil {
 					return err
 				}
 			}

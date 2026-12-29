@@ -104,8 +104,8 @@ func firstName(waiting map[string]error) string {
 	return slices.Min(slices.Collect(maps.Keys(waiting)))
 }
 
-// refuseWaiting stops a command that would change a server which waits, or make keys that it could not
-// join later. Records of it may change: the acceptance compares again.
+// refuseWaiting stops a command that would change a server which waits, or add
+// one beside it. Records of it may change: the acceptance compares again.
 func refuseWaiting(waiting map[string]error, action *operations.Action, request operations.Request) error {
 	if len(waiting) == 0 || !action.Mutation {
 		return nil
@@ -113,16 +113,9 @@ func refuseWaiting(waiting map[string]error, action *operations.Action, request 
 	id := action.ID
 	apply, _ := strconv.ParseBool(request.Values["apply"])
 	all, _ := strconv.ParseBool(request.Values["all"])
-	profile := ""
-	if len(request.Arguments) > 1 {
-		profile = model.NormalizeTransportProfile(request.Arguments[1])
-	}
 	switch {
 	case id == "user.reconcile" && !apply:
 		return nil
-	case (id == "server.profile.enable" || id == "server.profile.switch") && profile == model.TransportProfileVLESSEncXHTTP:
-		// It can make a key for all servers, which the next adopted server then does not have.
-		return waiting[firstName(waiting)]
 	case id == "server.add", id == "user.reconcile" && request.Values["to-server"] == "" && all:
 		return waiting[firstName(waiting)]
 	case id == "server.remove", id == "server.backup", id == "server.free-space", id == "stats.sync", strings.HasPrefix(id, "server.set-"), strings.HasPrefix(id, "server.profile."), plannedMutation(id), strings.HasPrefix(id, "observe."),

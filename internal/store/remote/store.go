@@ -140,6 +140,12 @@ func (s *Store) migrate(ctx context.Context) error {
 				updated_at TEXT NOT NULL,
 				PRIMARY KEY (email, window_start, port)
 			);`,
+		`CREATE TABLE IF NOT EXISTS connection_torrent_hourly (
+				email TEXT NOT NULL,
+				window_start TEXT NOT NULL,
+				count INTEGER NOT NULL DEFAULT 0,
+				PRIMARY KEY (email, window_start)
+			);`,
 		`CREATE TABLE IF NOT EXISTS connection_debug_sessions (
 				email TEXT PRIMARY KEY,
 				started_at TEXT NOT NULL,

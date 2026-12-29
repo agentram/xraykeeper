@@ -34,6 +34,10 @@ const (
 	NoteAddressStays = "ADDRESS_STAYS"
 	// NoteOpenConnections has the Servers where a connection that is open now can stay open.
 	NoteOpenConnections = "OPEN_CONNECTIONS"
+	// NoteLinksUpdate has the People whose subscription brings them the new keys, port or password of a server.
+	NoteLinksUpdate = "LINKS_UPDATE"
+	// NoteLinksEnd has the People without a subscription, who need a new link for that.
+	NoteLinksEnd = "LINKS_END"
 )
 
 // AccessNote is one note. Only the fields that its code names are set.

@@ -23,16 +23,13 @@ type Adopted struct {
 	Change string
 	// Settings are the deploy settings that the server uses.
 	Settings map[string]string
-	// PlaceholderReality is set when the REALITY key was made up. RealityFor are servers with such a key
-	// that get the real one of this server.
-	PlaceholderReality bool
-	RealityFor         []int64
 	// Files writes what belongs to the server outside the database, and returns how to undo it.
 	Files func() (undo func(), err error)
 }
 
 func adoptKey(serverID int64) string { return "adopted:" + strconv.FormatInt(serverID, 10) }
 
+// placeholderKey marked a REALITY key that versions before 2.7.0 made up. Nothing reads it any more.
 func placeholderKey(serverID int64) string {
 	return "adopted-reality:" + strconv.FormatInt(serverID, 10)
 }
@@ -44,7 +41,7 @@ func (s *Store) SaveAdopted(ctx context.Context, adopted Adopted) error {
 	if err := s.MarkMoved(ctx); err != nil {
 		return err
 	}
-	if err := s.markProfiles(ctx, adopted.Server); err != nil {
+	if err := s.markServer(ctx, adopted.Server); err != nil {
 		return err
 	}
 	for _, u := range adopted.Users {
@@ -73,23 +70,6 @@ func (s *Store) SaveAdopted(ctx context.Context, adopted Adopted) error {
 	}
 	if adopted.Change != "" {
 		if err := addKnownChange(ctx, tx, adopted.Change); err != nil {
-			return err
-		}
-	}
-	if adopted.PlaceholderReality {
-		if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO workspace_meta (key, value) VALUES (?, '1')`, placeholderKey(srv.ID)); err != nil {
-			return err
-		}
-	}
-	for _, id := range adopted.RealityFor {
-		key, err := encryptSensitiveField(srv.RealityPrivateKey)
-		if err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE servers SET reality_private_key=?, reality_public_key=?, reality_short_ids=? WHERE id=?`, key, srv.RealityPublicKey, srv.RealityShortIDs, id); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM workspace_meta WHERE key=?`, placeholderKey(id)); err != nil {
 			return err
 		}
 	}
@@ -146,14 +126,4 @@ func (s *Store) SetAdoptDifferences(ctx context.Context, serverID int64, differe
 		return err
 	}
 	return s.setMeta(ctx, adoptKey(serverID), string(raw))
-}
-
-// HasPlaceholderReality reports whether adopt made the REALITY key of this server up, because the server
-// does not use REALITY and so does not have the key of its workspace.
-func (s *Store) HasPlaceholderReality(ctx context.Context, serverID int64) (bool, error) {
-	if exists, err := s.tableExists(ctx, "workspace_meta"); err != nil || !exists {
-		return false, err
-	}
-	value, err := s.meta(ctx, placeholderKey(serverID))
-	return value != "", err
 }

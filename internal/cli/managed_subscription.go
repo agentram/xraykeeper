@@ -98,11 +98,13 @@ type subscriptionNode struct {
 	known  bool
 	// noHysteria2 is set while a delivery server would refuse a list with that link.
 	noHysteria2 bool
+	// noObfs is the same for Hysteria2 with obfuscation.
+	noObfs bool
 }
 
-// oldDeliveryServer names a server that delivers subscriptions with a program that does not know
-// Hysteria2 links yet. Such a program answers "not found" for a whole subscription with one.
-func (a *App) oldDeliveryServer() (string, error) {
+// oldDeliveryServer names a server that delivers subscriptions with a program before the release that knows
+// a kind of link. Such a program answers "not found" for a whole subscription with one.
+func (a *App) oldDeliveryServer(release string) (string, error) {
 	hosts, err := a.store.SubscriptionDeliveryServers(a.ctx)
 	if err != nil {
 		return "", err
@@ -112,7 +114,7 @@ func (a *App) oldDeliveryServer() (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if order, ok := defaults.CompareVersions(core, model.NewProfilesRelease); core == "" || ok && order < 0 {
+		if order, ok := defaults.CompareVersions(core, release); core == "" || ok && order < 0 {
 			return host.Name, nil
 		}
 	}
@@ -124,15 +126,21 @@ func (a *App) loadSubscriptionNodes() ([]subscriptionNode, error) {
 	if err != nil {
 		return nil, err
 	}
-	oldDelivery, err := a.oldDeliveryServer()
+	oldDelivery, err := a.oldDeliveryServer(model.NewProfilesRelease)
+	if err != nil {
+		return nil, err
+	}
+	noObfsDelivery, err := a.oldDeliveryServer(model.OwnPortsRelease)
 	if err != nil {
 		return nil, err
 	}
 	var nodes []subscriptionNode
 	for _, applied := range servers {
-		node := subscriptionNode{server: applied, noHysteria2: oldDelivery != ""}
+		node := subscriptionNode{server: applied, noHysteria2: oldDelivery != "", noObfs: noObfsDelivery != ""}
 		if node.noHysteria2 && applied.IsTransportProfileEnabled(model.TransportProfileHysteria2) {
 			a.log().Warn("subscriptions leave Hysteria2 out until the delivery server is deployed again", "server", applied.Name, "delivery", oldDelivery)
+		} else if node.noObfs && applied.ObfuscationMark() != "" {
+			a.log().Warn("subscriptions leave Hysteria2 with obfuscation out until the delivery server is deployed again", "server", applied.Name, "delivery", noObfsDelivery)
 		}
 		live, err := a.store.GetServerByID(a.ctx, applied.ID)
 		if err != nil {
@@ -192,7 +200,7 @@ func (a *App) managedEntries(bundle subscription.Bundle, nodes []subscriptionNod
 			continue
 		}
 		for _, profile := range deployableEnabledProfiles(srv) {
-			if node.noHysteria2 && profile == model.TransportProfileHysteria2 {
+			if profile == model.TransportProfileHysteria2 && (node.noHysteria2 || node.noObfs && srv.Hysteria2Obfs != "") {
 				continue
 			}
 			link, err := buildUserProfileLink(srv, *user, profile)

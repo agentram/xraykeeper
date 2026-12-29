@@ -182,8 +182,12 @@ func mihomoProxy(name string, link *url.URL) map[string]any {
 	q := link.Query()
 	port, _ := strconv.Atoi(link.Port())
 	if link.Scheme != "vless" {
-		return map[string]any{"name": name, "type": "hysteria2", "server": link.Hostname(), "port": port,
+		proxy := map[string]any{"name": name, "type": "hysteria2", "server": link.Hostname(), "port": port,
 			"password": link.User.Username(), "sni": q.Get("sni"), "alpn": strings.Split(q.Get("alpn"), ",")}
+		if obfs := q.Get("obfs"); obfs != "" {
+			proxy["obfs"], proxy["obfs-password"] = obfs, q.Get("obfs-password")
+		}
+		return proxy
 	}
 	proxy := map[string]any{"name": name, "type": "vless", "server": link.Hostname(), "port": port,
 		"uuid": link.User.Username(), "udp": true, "network": q.Get("type")}

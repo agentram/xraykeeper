@@ -325,7 +325,7 @@ func TestHysteria2NeedsAnXrayThatDisconnectsRemovedPeople(t *testing.T) {
 
 // An older program cannot open the workspace again, whatever happens to the profile later.
 func TestFirstNewProfileWarnsBeforeItIsSaved(t *testing.T) {
-	const warning = "opens only in XrayKeeper 2.3.0 or later, also after the profile is turned off"
+	const warning = "opens only in XrayKeeper 2.3.0 or later, also after this change is undone"
 	app := newTestAppWithServer(t, false)
 	if out := profileCommand(t, app, "enable", "main", "plain-xhttp"); strings.Contains(out, warning) {
 		t.Errorf("a warning for a profile that older programs know:\n%s", out)
@@ -368,13 +368,13 @@ func TestRestoreForgetsTheVersionAndSendsSubscriptionsAgain(t *testing.T) {
 	f.deliverFromMain(t)
 	main := f.server(t, f.main.ID)
 	f.markDeployed(t, &main, model.NewProfilesRelease)
-	if old, err := f.app.oldDeliveryServer(); err != nil || old != "" {
+	if old, err := f.app.oldDeliveryServer(model.NewProfilesRelease); err != nil || old != "" {
 		t.Fatalf("%q, %v", old, err)
 	}
 	if out, err := f.run(t, "server", "restore", "main", "--remote-path", "/opt/xraykeeper-backups/main-1.tgz"); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	if old, err := f.app.oldDeliveryServer(); err != nil || old != "main" {
+	if old, err := f.app.oldDeliveryServer(model.NewProfilesRelease); err != nil || old != "main" {
 		t.Errorf("lists for the restored server can have Hysteria2: %q, %v", old, err)
 	}
 	if f.listed(t).Deployed.Known {

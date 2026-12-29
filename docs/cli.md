@@ -44,6 +44,7 @@ The SSH calls of one command share one connection per server through OpenSSH con
 | Set REALITY client policy | `./xraykeeper server set-reality-min-client-version <server> <x.y.z\|default>` |
 | Check the REALITY target from both ends | `./xraykeeper server reality check <server> [--target <host>]` |
 | Find another REALITY target | `./xraykeeper server reality suggest <server>` |
+| Hide Hysteria2 behind a password, or stop that | `./xraykeeper server profile obfuscation <server> <on\|off>` |
 | Correct the country flag of client profiles | `./xraykeeper server set-country <server> <auto\|code\|none>` |
 | Give a server a domain, or another one | `./xraykeeper server set-domain <server> <domain>` |
 | Normal deploy | `./xraykeeper deploy <server>` |
@@ -77,6 +78,14 @@ The SSH calls of one command share one connection per server through OpenSSH con
 | Take a server out of use, or back into use | `./xraykeeper server disable <server>`, `./xraykeeper server enable <server>` |
 | Move a server to a new address | `./xraykeeper server set-host <server> --host <new-address> --trust-fingerprint <SHA256:...>` |
 | Remove a server from local state | `./xraykeeper server remove <server> --confirm <server>` |
+
+### Complete commands with Tab
+
+```bash
+xraykeeper completion --help
+```
+
+shows the line to add for bash, zsh, fish and PowerShell. The program must be in your `PATH`.
 
 ## Server lifecycle
 
@@ -481,11 +490,13 @@ A profile is a connection method. Every server starts with `vless-reality-tcp-vi
 ./xraykeeper server profile list <server>
 ./xraykeeper server profile enable <server> vless-xhttp-vlessenc
 ./xraykeeper server profile switch <server> <profile>
+./xraykeeper server profile port <server> <profile> <port>
 ./xraykeeper server profile disable <server> <profile>
 ```
 
 - These commands change only the saved configuration. Run `./xraykeeper deploy <server>` and `./xraykeeper doctor <server>` after them.
 - `list` says what each profile is for, its port and the apps that can use it.
+- `port` moves a profile to [another port](transports.md#ports). `./xraykeeper server rotate-keys <server>` makes [new keys](security.md#replace-the-keys-of-a-server) for a server. Both come with `./xraykeeper deploy <server>`.
 - `enable` says whether the port is open on the server and how people get the profile. The first profile that is new in 2.3.0 [closes the workspace to older versions](transports.md#profiles).
 - `switch` selects the primary profile, which `user link` uses without `--profile`. Links that you already sent do not change.
 - `disable` refuses the primary profile. Old links of a disabled profile stop working after the next deploy.

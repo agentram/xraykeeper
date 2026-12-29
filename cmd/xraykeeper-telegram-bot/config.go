@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -177,6 +178,7 @@ func (c *config) loadLinkConfig() error {
 		ServerName string `json:"server_name"`
 		PublicKey  string `json:"public_key"`
 		ShortID    string `json:"short_id"`
+		Port       int    `json:"port"`
 	}
 	// #nosec G304 -- path is fixed by deployment and mounted from runtime bundle.
 	raw, err := os.ReadFile(path)
@@ -191,6 +193,7 @@ func (c *config) loadLinkConfig() error {
 	c.linkServerName = strings.TrimSpace(cfg.ServerName)
 	c.linkPublicKey = strings.TrimSpace(cfg.PublicKey)
 	c.linkShortID = strings.TrimSpace(cfg.ShortID)
+	c.linkPort = cmp.Or(cfg.Port, 443)
 	if c.linkAddress == "" || c.linkServerName == "" || c.linkPublicKey == "" || c.linkShortID == "" {
 		return fmt.Errorf("link config file %s is incomplete", path)
 	}

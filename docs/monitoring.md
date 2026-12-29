@@ -72,13 +72,17 @@ of memory: the service takes 11 MB, the timer another 11 MB for a moment every m
 
 1. In Telegram, open [@BotFather](https://t.me/BotFather), send `/newbot` and choose a name. It answers with a token.
    Take a new bot: one that another program uses is refused and left alone.
-   <!-- picture: the answer of BotFather with the token hidden -->
+
+   ![Chat with BotFather: /newbot, a name, a username, and the answer with the token](images/monitor-1-botfather.svg)
 2. Run `./xraykeeper monitor on --all` and paste the token. It is not shown.
-   <!-- picture: the terminal with the question and the link -->
+
+   ![Terminal: the question for the token, the link, and "The chat is connected"](images/monitor-2-terminal.svg)
 3. Open the link that appears and press Start. It works for 10 minutes and connects only your chat.
-   <!-- picture: the chat of the bot with the button Start -->
+
+   ![Chat of the new bot with the button Start](images/monitor-3-start.svg)
 4. Every server sends a test message.
-   <!-- picture: the test message and a message about a problem -->
+
+   ![Chat of the bot: a test message, a problem with the next command, and its end](images/monitor-4-messages.svg)
 
 That is all, also for servers that you add later. This computer does not have to reach Telegram; the servers do.
 
@@ -338,41 +342,7 @@ Expiry semantics:
 
 ## Connection diagnostics
 
-`xraykeeper-agent` keeps lightweight connection diagnostics from the Xray access log.
-The default mode is `basic`; disable it with `xraykeeper server set-settings <server> CONNECTION_DIAGNOSTICS=off` and a deploy.
-This default collects per-user connection metadata for support, so operators who do not want that posture should set it to `off` explicitly.
-
-The raw access log has full addresses of people and sites, so it lives only for a short time:
-
-- it stays in the memory of the server, not in a file on its disk or in a backup; only a server with swap can move a part of its memory to the disk
-- the agent reads it every 30 seconds and erases the lines that it counted
-- when the agent does not run, the log stops growing at 16 MiB; the agent counts it and erases it when it starts
-- a deploy removes the file of versions before 2.4.0, also from the snapshots of earlier deploys
-
-With `off`, Xray writes no access log at all.
-
-The agent stores only aggregates by default, for 7 days: last seen, accepted/rejected counts, destination family counts, top destination ports, and hashed source-network buckets (`IPv4 /24`, `IPv6 /56`).
-It does not store payloads, URLs, full source IPs, real UUIDs, or raw access-log lines in SQLite.
-Source-network counts are troubleshooting hints, not exact device counts, especially when one user profile is shared across several people or devices.
-
-Operator commands:
-
-```bash
-./xraykeeper user diagnose --server <server> --username <user> --since 24h
-./xraykeeper user diagnose --server <server> --username <user> --since 24h --json
-
-./xraykeeper user debug start --server <server> --username <user> --duration 15m
-./xraykeeper user debug list --server <server>
-./xraykeeper user debug show --server <server> --username <user> --since 15m
-./xraykeeper user debug stop --server <server> --username <user>
-```
-
-Targeted debug captures only events for the selected user while the short-lived session is active.
-Duration defaults to `15m` and is capped at `24h`.
-Stopping a debug session removes that user's captured debug events immediately; aggregate counters remain.
-Use it for narrow support windows, for example when a user says the client is connected but one app does not load.
-
-See [`cli.md`](cli.md) for the full `user diagnose` and `user debug` workflow, including how to list active debug sessions and interpret source-network counts.
+`xraykeeper-agent` counts connections per user from the Xray access log. The default mode is `basic`; with `off` Xray writes no access log at all. What is stored and what is not, how to turn it off and the commands `user diagnose` and `user debug` are in the [command guide](cli.md#connection-diagnostics).
 
 Prometheus receives only low-cardinality connection metrics:
 
@@ -642,7 +612,16 @@ To get a lighter monitoring instead, see [Replace Prometheus and Grafana](#repla
 ssh -L 3000:127.0.0.1:3000 <ssh-user>@<server-ip>
 ```
 
-Then open `http://127.0.0.1:3000`.
+Then open `http://127.0.0.1:3000` and sign in as `xraykeeper`. A monitoring that starts for the first time with
+XrayKeeper 2.7.0 or later gets a random password. It is in `.env` on the server, and the workspace keeps it for the
+next deploys:
+
+```bash
+sudo grep GRAFANA_ADMIN /opt/xraykeeper/.env
+```
+
+A monitoring that ran before keeps its password. When you never set one, it is `change-me-now`. Change it in Grafana
+under your profile: Grafana reads `.env` only at its first start.
 
 ## Logs
 

@@ -54,7 +54,7 @@ internal/xraycfg, xrayapi, haproxy, ha                              Xray and HAP
 internal/model, store, stats, subscription                          users, state, quotas, subscriptions
 internal/machine, operations, deskmonitor                           protocol and background work for Desk
 internal/probe, observation, integrations                           connection checks
-docs/                                                               documentation and the project site
+docs/                                                               documentation
 tests/                                                              end-to-end and CI checks
 ```
 
@@ -115,7 +115,7 @@ xraykeeper deploy <server>
 
 ## Documentation
 
-The [documentation index](docs/README.md) lists all pages. The project site shows some files from `docs/`, so keep their names when you edit them. Put reference material in `docs/`, not in the README.
+The [documentation index](docs/README.md) lists all pages. The [project site](https://github.com/agentram/xraykeeper-site) shows these files from the latest release, so keep their names when you edit them. Put reference material in `docs/`, not in the README.
 
 ## Release files
 

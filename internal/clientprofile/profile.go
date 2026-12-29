@@ -154,6 +154,7 @@ func Link(srv model.Server, u model.User, profile string, opts ...Options) (stri
 		Fingerprint: fingerprint,
 		SpiderX:     spiderX,
 		Encryption:  encryption,
+		Obfs:        srv.Hysteria2Obfs,
 	}), nil
 }
 

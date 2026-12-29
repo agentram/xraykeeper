@@ -20,7 +20,7 @@ xraykeeper observe policy add --name baseline --engine native \
 xraykeeper observe run
 ```
 
-`observe run` is a foreground process; use Ctrl+C to stop it. It uses the existing local workspace. For uninterrupted observation, keep that workspace host and this process running. A separate remote collector with client-only credentials, OS service registration and remote history synchronization remain future work; do not copy management credentials to a new host just to run checks.
+`observe run` is a foreground process; use Ctrl+C to stop it. It uses the existing local workspace. For uninterrupted observation, keep that workspace host and this process running. Do not copy management credentials to a new host just to run checks.
 
 Inspect or run a finite check:
 
@@ -34,7 +34,7 @@ xraykeeper observe policy pause <policy-id>
 
 Status and completed jobs use credential-free JSON. A finite check exits unsuccessfully if any result did not pass. Another process can read status/history while an owner is running; stop that owner before changing policies or tools from another process.
 
-For a separately obtained supported binary, `observe tool-set --engine <checker|knife> --binary <absolute-path> --sha256 <binary-digest>` checks its hash and version. Automatic installation uses the pinned Checker and Knife archives for Linux/macOS/Windows amd64/arm64, extracts only the executable and retains upstream license/source notices. Platform archive availability does not establish native validation on every platform.
+For a separately obtained supported binary, `observe tool-set --engine <checker|knife> --binary <absolute-path> --sha256 <binary-digest>` checks its hash and version. Automatic installation uses the pinned Checker and Knife archives for Linux/macOS/Windows amd64/arm64, extracts only the executable and retains upstream license/source notices.
 
 ## Limits and evidence
 
@@ -45,7 +45,7 @@ For a separately obtained supported binary, `observe tool-set --engine <checker|
 - A sample is bound to its selected identity/profile configuration and process session. Credential changes, source loss, restart, sleep, clock uncertainty and expiry prevent old results from remaining green. No sample certifies every user, assignment, runtime process, UDP, DNS, IPv6 or GUI-client import.
 - Desk automatic checks are separate from policies. After a worker restart or a paused window they keep a result that is still within its 15-minute interval for an unchanged route, and repeat a failed check once after 30 seconds before reporting it.
 - Third-party tools receive generated client-only profiles in private temporary jobs. Raw client links, provider errors, endpoint/IP metadata and response bodies are not stored in observations or sent to the UI. Tool stdout/stderr are discarded; execution time, result size and private job files are bounded. Executables are hash checked before use.
-- Tools execute as the current OS user; process separation is not an OS sandbox. The worker owns their process lifecycle using a Unix process group or a Windows Job Object. Native Windows lifecycle and Linux desktop integration still require platform testing.
+- Tools execute as the current OS user; process separation is not an OS sandbox. The worker owns their process lifecycle using a Unix process group or a Windows Job Object.
 
 Checker runs one cycle with measured latency, finite concurrency and subscription updates disabled. A private tokenized loopback receiver ingests its metric result; its dashboard server is not started. No external IP lookup or geodata download is needed for these generated profiles. Knife returns allowlisted JSONL results bound to the exact prepared link, including all-failed jobs that exit nonzero.
 

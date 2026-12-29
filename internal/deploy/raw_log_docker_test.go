@@ -172,7 +172,8 @@ func TestRawConnectionLogWithRealXray(t *testing.T) {
 		s.compose("stop", "-t", "5", "xraykeeper-agent")
 		volume := s.project + "_xraykeeper-logs:/logs"
 		size := s.docker("run", "--rm", "-v", volume, defaults.DefaultAgentImage, "sh", "-c", "dd if=/dev/zero of=/logs/fill bs=1M count=100 2>/dev/null; df -m /logs | awk 'NR==2 {print $1, $2, $4}'")
-		if strings.TrimSpace(size) != "tmpfs 16 0" {
+		// Docker may warn about the processor of the image first.
+		if !strings.HasSuffix(strings.TrimSpace(size), "tmpfs 16 0") {
 			t.Fatalf("the volume of the raw log is %q", size)
 		}
 		s.visit(20)

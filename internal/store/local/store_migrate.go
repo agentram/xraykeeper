@@ -41,7 +41,10 @@ func (s *Store) migrate(ctx context.Context) error {
 			last_deploy_at TEXT,
 			deployed_settings TEXT NOT NULL DEFAULT '',
 			country TEXT NOT NULL DEFAULT '',
-			country_manual INTEGER NOT NULL DEFAULT 0
+			country_manual INTEGER NOT NULL DEFAULT 0,
+			profile_ports TEXT NOT NULL DEFAULT '',
+			agent_token TEXT NOT NULL DEFAULT '',
+			waiting_settings TEXT NOT NULL DEFAULT ''
 		);`,
 		`CREATE TABLE IF NOT EXISTS subscription_nodes (
 			server_id INTEGER PRIMARY KEY,
@@ -192,7 +195,11 @@ func (s *Store) migrate(ctx context.Context) error {
 		`ALTER TABLE servers ADD COLUMN country TEXT NOT NULL DEFAULT '';`,
 		`ALTER TABLE servers ADD COLUMN country_manual INTEGER NOT NULL DEFAULT 0;`,
 		`ALTER TABLE users ADD COLUMN quota_day INTEGER NOT NULL DEFAULT 0;`,
+		`ALTER TABLE servers ADD COLUMN profile_ports TEXT NOT NULL DEFAULT '';`,
+		`ALTER TABLE servers ADD COLUMN agent_token TEXT NOT NULL DEFAULT '';`,
+		`ALTER TABLE servers ADD COLUMN waiting_settings TEXT NOT NULL DEFAULT '';`,
 		`ALTER TABLE users ADD COLUMN renewal TEXT NOT NULL DEFAULT '';`,
+		`ALTER TABLE servers ADD COLUMN hysteria2_obfs TEXT NOT NULL DEFAULT '';`,
 	}
 	for _, stmt := range optionalMigrations {
 		if _, err := s.db.ExecContext(ctx, stmt); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column name") {

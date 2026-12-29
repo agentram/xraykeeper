@@ -63,12 +63,16 @@ if out=$(as_root sh -c '
   show /etc/sysctl.conf
   systemd-analyze --no-pager cat-config sysctl.d && show /etc/ufw/sysctl.conf'); then
   echo SYSCTL_READ=1
-  printf '%s\n' "$out" | assigned SYSCTL "` + sizeKey + ` ` + timeKey + ` ` + panicKey + ` ` + swapKey + `"
+  printf '%s\n' "$out" | assigned SYSCTL "` + sizeKey + ` ` + timeKey + ` ` + panicKey + ` ` + swapKey + ` ` + paceKey + `"
 fi
 echo "CONNTRACK_silent=$(cat /proc/sys/net/netfilter/nf_conntrack_tcp_timeout_established 2>/dev/null)"
 echo "KERNEL_PANIC=$(cat /proc/sys/kernel/panic 2>/dev/null)"
 echo "SWAPPINESS=$(cat /proc/sys/vm/swappiness 2>/dev/null)"
 if as_root test -w /proc/sys/vm/swappiness; then echo WRITABLE=` + SettingSwappiness + `; fi
+echo "CONGESTION=$(cat /proc/sys/net/ipv4/tcp_congestion_control 2>/dev/null)"
+if as_root test -w /proc/sys/net/ipv4/tcp_congestion_control; then echo WRITABLE=` + SettingCongestion + `; fi
+# The kernel loads the module itself when somebody chooses it.
+if grep -qsw bbr /proc/sys/net/ipv4/tcp_available_congestion_control || as_root modprobe -n tcp_bbr 2>/dev/null; then echo BBR=1; fi
 if [ -d /etc/update-motd.d ]; then
   mark=$(sed -n 's/^# Greeting of XrayKeeper, version //p' ` + greetingFile + ` 2>/dev/null)
   echo "GREETING=${mark:-none}"
@@ -236,8 +240,8 @@ done`, c.size, c.time, c.theirSize, c.theirTime, c.keepSize, c.keepTime, c.modul
 }
 
 // kernelScript writes one value of the kernel into a file of its own and sets it now.
-func kernelScript(now, file, key string, value int) string {
-	return settingScript + fmt.Sprintf(`now=%s value=%d
+func kernelScript(now, file, key string, value any) string {
+	return settingScript + fmt.Sprintf(`now=%s value=%v
 old=""
 back() { if [ -n "$old" ]; then echo "$old" >"$now"; fi; }
 change %s
@@ -250,6 +254,7 @@ if [ "$(cat "$now")" != "$value" ]; then echo "the kernel did not take the value
 var (
 	panicScript      = kernelScript("/proc/sys/kernel/panic", panicFile, panicKey, restartAfter)
 	swappinessScript = kernelScript("/proc/sys/vm/swappiness", swapFileKey, swapKey, swapLate)
+	congestionScript = kernelScript("/proc/sys/net/ipv4/tcp_congestion_control", paceFile, paceKey, pace)
 )
 
 const zoneScript = settingScript + `old=$(timedatectl show -p Timezone | sed -n 's/^Timezone=//p')

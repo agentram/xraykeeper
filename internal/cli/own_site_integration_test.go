@@ -31,7 +31,7 @@ func TestOwnSiteBehindReality(t *testing.T) {
 		t.Skip("set XRAYKEEPER_TEST_CLIENT_COMPAT=1 to test client cores with Docker")
 	}
 	const domain, targetName = "vpn.example.test", "target.example.net"
-	images := map[string]string{"sing-box": "ghcr.io/sagernet/sing-box:v1.14.11", "mihomo": "metacubex/mihomo:v1.19.35"}
+	images := map[string]string{"sing-box": singBoxTestImage, "mihomo": mihomoTestImage}
 	// The newest and the oldest Xray that a server can have.
 	for _, version := range []string{defaults.DefaultXrayVersion, "26.3.27"} {
 		t.Run(version, func(t *testing.T) {

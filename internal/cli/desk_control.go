@@ -87,7 +87,7 @@ func (d *deskControl) RedactSnapshot(raw json.RawMessage) (json.RawMessage, bool
 func redactSnapshotSecrets(snap *controlSnapshot) bool {
 	changed := false
 	seal := func(server *model.Server) {
-		for _, value := range []*string{&server.RealityPrivateKey, &server.VLESSServerDecryption} {
+		for _, value := range []*string{&server.RealityPrivateKey, &server.VLESSServerDecryption, &server.Hysteria2Obfs} {
 			if *value == "" || strings.HasPrefix(*value, snapshotSecretPrefix) {
 				continue
 			}
@@ -564,6 +564,22 @@ func (d *deskControl) Prepare(ctx context.Context, request operations.Request) (
 			access = changePlan{notes: change.notes}.preview()
 		}
 	}
+	switch request.Action {
+	case "deploy", "server.rotate-keys", "server.profile.port", "server.profile.obfuscation":
+		if d.interactive {
+			break // the command itself says it
+		}
+		st, err := local.OpenReadOnly(ctx, d.dataDir)
+		if err != nil {
+			return operations.Plan{}, operations.ErrUnavailable
+		}
+		defer st.Close()
+		notes, err := (&App{ctx: ctx, store: st, dataDir: d.dataDir}).linkNotes(request)
+		if err != nil {
+			return operations.Plan{}, err
+		}
+		access = withNotes(access, notes)
+	}
 	if request.Action == protectAction && d.interactive {
 		// Only the server knows the exact plan: the command line shows it before its question, and a
 		// job without the value "yes" returns it.
@@ -679,7 +695,7 @@ func (d *deskControl) Backup(ctx context.Context, p operations.Plan, target oper
 		return err
 	}
 	if !remoteMutation(p.Action) {
-		if p.Action == "user.reconcile" || p.Action == "server.add" || strings.HasPrefix(p.Action, "server.profile.") || strings.HasPrefix(p.Action, "server.backend.") || strings.HasPrefix(p.Action, "server.set-") || p.Action == "server.enable" || p.Action == "server.disable" {
+		if p.Action == "user.reconcile" || p.Action == "server.add" || p.Action == "server.rotate-keys" || strings.HasPrefix(p.Action, "server.profile.") || strings.HasPrefix(p.Action, "server.backend.") || strings.HasPrefix(p.Action, "server.set-") || p.Action == "server.enable" || p.Action == "server.disable" {
 			_, _, err := backup.LocalBackup(d.dataDir, filepath.Join(d.dataDir, "backups"), backupReason(p.Action))
 			return err
 		}

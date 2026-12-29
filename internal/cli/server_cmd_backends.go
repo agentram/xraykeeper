@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/spf13/cobra"
 
@@ -52,9 +53,15 @@ func (a *App) newServerBackendAttachCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if err := a.takePoolKeys(backend, existingBackends); err != nil {
+				return err
+			}
 			// Validate the pool with the service UUIDs the attachment would assign,
 			// and save nothing unless it is compatible.
 			assigned := planBackendProxyServiceUUID(*backend, existingBackends)
+			if !slices.ContainsFunc(assigned, func(s model.Server) bool { return s.ID == backend.ID }) {
+				assigned = append(assigned, *backend) // it can have taken the keys of the pool
+			}
 			withUUID := func(server model.Server) model.Server {
 				for _, changed := range assigned {
 					if changed.ID == server.ID {
@@ -122,6 +129,28 @@ func (a *App) newServerBackendAttachCmd() *cobra.Command {
 	_ = cmd.MarkFlagRequired("proxy")
 	_ = cmd.MarkFlagRequired("backend")
 	return cmd
+}
+
+// takePoolKeys gives a new server the REALITY key of the pool, which must be the same on all servers behind
+// one entry server. It is saved together with the service user of the pool.
+func (a *App) takePoolKeys(backend *model.Server, pool []model.Server) error {
+	for _, peer := range pool {
+		if peer.ID == backend.ID {
+			return nil
+		}
+	}
+	if len(pool) == 0 {
+		return nil
+	}
+	peer := pool[0]
+	if backend.RealityPrivateKey == peer.RealityPrivateKey && backend.RealityShortIDs == peer.RealityShortIDs {
+		return nil
+	}
+	if backend.LastDeployAt != nil {
+		return fmt.Errorf("%s has its own REALITY key, and all servers behind one entry server need the same: run `xraykeeper server rotate-keys %s --same-as %s`, then `xraykeeper deploy %s`, and repeat", backend.Name, backend.Name, peer.Name, backend.Name)
+	}
+	*backend = backend.WaitForKeys(model.WaitingSettings{RealityPrivateKey: peer.RealityPrivateKey, RealityPublicKey: peer.RealityPublicKey, RealityShortIDs: peer.RealityShortIDs})
+	return nil
 }
 
 func (a *App) newServerBackendDetachCmd() *cobra.Command {

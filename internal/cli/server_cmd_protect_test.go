@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +21,8 @@ import (
 
 // protectedHost answers like a server whose protection can change.
 type protectedHost struct {
+	// portFree says that nothing listens on the port of a new profile.
+	portFree            bool
 	passwords, firewall bool // what is on
 	rules               []string
 	unfinished          string
@@ -41,7 +45,7 @@ func (h *protectedHost) system() string {
 	} else {
 		facts += "KERNEL_PANIC=10\n"
 	}
-	facts += "GREETING=1\nTIME=Timezone=Etc/UTC\n"
+	facts += "GREETING=1\nCONGESTION=bbr\nTIME=Timezone=Etc/UTC\n"
 	if !h.missing["journal"] {
 		facts += "JOURNAL=/etc/systemd/journald.conf SystemMaxUse 1G\n"
 	}
@@ -88,6 +92,8 @@ func (h *protectedHost) answer(cfg ssh.Config, cmd string) (ssh.Result, error, b
 	switch {
 	case refused:
 		return ssh.Result{}, errors.New("permission denied"), true
+	case h.fault == "slow":
+		return ssh.Result{}, fmt.Errorf("ssh exec: %w", exec.Command("sh", "-c", "exit 124").Run()), true
 	case h.fault == "network" && h.changed > 0:
 		return ssh.Result{}, lost, true
 	case cfg.KeyOnly && cmd == "true":
@@ -103,6 +109,8 @@ func (h *protectedHost) answer(cfg ssh.Config, cmd string) (ssh.Result, error, b
 			return ssh.Result{Stdout: protect.TakenBack + "\n"}, nil, true
 		}
 		return ssh.Result{Stdout: protect.Confirmed + "\n"}, nil, true
+	case h.portFree && strings.Contains(cmd, "PORT_LISTEN"):
+		return ssh.Result{Stdout: "PORT_LISTEN=0\n"}, nil, true
 	case strings.Contains(cmd, "UFW_STATUS"):
 		return ssh.Result{Stdout: h.facts()}, nil, true
 	case strings.Contains(cmd, "SystemMaxUse=200M"):
@@ -157,6 +165,14 @@ func newProtectFixture(t *testing.T, host *protectedHost) *updateFixture {
 	return f
 }
 
+func TestServerProtectOnASlowServer(t *testing.T) {
+	f := newProtectFixture(t, &protectedHost{fault: "slow"})
+	out, err := f.run(t, "--dry-run", "server", "protect", "main")
+	if err == nil || !strings.Contains(err.Error(), "did not finish the check in 30 seconds") || !strings.Contains(err.Error(), "/etc/hosts") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
 func TestServerProtect(t *testing.T) {
 	host := &protectedHost{passwords: true}
 	f := newProtectFixture(t, host)
@@ -203,7 +219,7 @@ func TestServerProtectChangesSettings(t *testing.T) {
 	host := &protectedHost{passwords: true, missing: map[string]bool{"journal": true, "panic": true}, journalFails: true, dockerOff: true}
 	f := newProtectFixture(t, host)
 	out, err := f.run(t, "--dry-run", "server", "protect", "main")
-	if err != nil || !host.missing["panic"] || !strings.Contains(out, "[will change] System settings: 2 of 9 settings change") || !strings.Contains(out, "      [will change] Journal: at most 200 MB") || !strings.Contains(out, "[stays as it is] Restart of Docker") {
+	if err != nil || !host.missing["panic"] || !strings.Contains(out, "[will change] System settings: 2 of 10 settings change") || !strings.Contains(out, "      [will change] Journal: at most 200 MB") || !strings.Contains(out, "[stays as it is] Restart of Docker") {
 		t.Fatalf("dry run: %v\n%s", err, out)
 	}
 	out, err = f.run(t, "server", "protect", "main", "--yes")
@@ -365,9 +381,15 @@ func TestDeployOpensPortsOfNewProfiles(t *testing.T) {
 	// The deploy itself asks for it.
 	host := &protectedHost{firewall: true, rules: []string{"ufw allow 443/tcp comment 'xraykeeper'"}}
 	f := newProtectFixture(t, host).installed()
-	if out, err := f.run(t, "server", "profile", "enable", "main", model.TransportProfilePlainXHTTP); err != nil {
+	enable := []string{"server", "profile", "enable", "main", model.TransportProfilePlainXHTTP}
+	if out, err := f.run(t, enable...); err == nil || !strings.Contains(err.Error(), "another program on main uses port 13179/tcp") {
 		t.Fatalf("%v\n%s", err, out)
 	}
+	host.portFree = true
+	if out, err := f.run(t, enable...); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	host.portFree = false
 	if out, err := f.run(t, "deploy", "main"); err != nil || host.allowed != 1 || !strings.Contains(out, "opened 13179/tcp in the firewall") {
 		t.Fatalf("%v, %+v\n%s", err, host, out)
 	}

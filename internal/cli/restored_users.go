@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"xraykeeper/internal/deploy"
@@ -221,14 +222,35 @@ func (c serverConfig) dropUsers(keep func(uuid, email string) bool) []model.User
 	return dropped
 }
 
-// withItsProfiles returns the server with the profiles and the own site that this configuration has.
+// withItsProfiles returns the server with the profiles, the obfuscation and the own site that this
+// configuration has.
 func (c serverConfig) withItsProfiles(srv model.Server) model.Server {
 	inbounds, _ := c.root["inbounds"].([]any)
 	srv.Delivers = slices.ContainsFunc(inbounds, func(item any) bool {
 		inbound, _ := item.(map[string]any)
 		return inbound["tag"] == xraycfg.OwnSiteTag
 	})
-	return withProfiles(srv, c.profiles())
+	srv.Hysteria2Obfs = ""
+	if raw, err := json.Marshal(c.root); err == nil {
+		if config, err := parseAdoptedConfig(raw); err == nil {
+			srv.Hysteria2Obfs = config.obfuscation()
+		}
+	}
+	ports := map[string]int{}
+	for _, item := range inbounds {
+		inbound, _ := item.(map[string]any)
+		tag, _ := inbound["tag"].(string)
+		if profile, ok := model.TransportProfileByInboundTag(tag); ok {
+			ports[profile.Name] = inboundPort(inbound["port"])
+		}
+	}
+	return withProfiles(srv, c.profiles()).WithDeployedPorts(ports)
+}
+
+// inboundPort reads a port of the Xray configuration, 0 without one.
+func inboundPort(value any) int {
+	number, _ := strconv.Atoi(fmt.Sprint(value))
+	return number
 }
 
 // profiles lists the profiles that this configuration has.

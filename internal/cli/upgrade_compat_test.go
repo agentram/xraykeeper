@@ -139,6 +139,8 @@ func golden1112Config(t *testing.T) map[string]any {
 // (1.13.0), inbound traffic counters for per-profile usage (1.19.0), and the closed private addresses
 // and the own network of the management interface (2.4.0).
 func dropLaterSettings(t *testing.T, cfg map[string]any) {
+	// 2.7.0 gives blocked BitTorrent an outbound of its own.
+	hideTorrentOutbound(golden1112Config(t), cfg)
 	t.Helper()
 	api := apiInbound(cfg)
 	if !xraycfg.DropPrivate(cfg) || api["listen"] != deploy.APIAddress {

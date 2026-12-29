@@ -41,7 +41,11 @@ order without changes. Ctrl-C stops the update; a server in the middle of it ret
 first.
 
 Once a month is enough. Update sooner when `xraykeeper update` or `xraykeeper doctor` shows a line with
-`security`, or the release notes say so.
+`security`, or the release notes say so. `doctor` finds these problems in a list inside the program. It
+names the date of the list and warns when the list is older than 90 days: then update XrayKeeper itself.
+
+`xraykeeper update` also names a newer stable Xray when there is one. It installs nothing: the new Xray comes
+with a later XrayKeeper release. `--offline` asks GitHub for nothing.
 
 ### Disk space
 
@@ -82,6 +86,28 @@ For a later release run `git fetch --tags`, then the last three commands again.
 `go install` does not work: the program carries the programs that run on the server, and only the release
 build or `make` puts them inside.
 
+### Verify the download
+
+Releases cannot be changed after they are published, and GitHub signs the list of their files. With the [GitHub CLI](https://cli.github.com):
+
+```bash
+gh release verify-asset <version> xraykeeper-macos-arm64.tar.gz -R agentram/xraykeeper
+```
+
+From 2.7.0 on GitHub also proves which workflow and commit of this repository built a file:
+
+```bash
+gh attestation verify xraykeeper-macos-arm64.tar.gz --repo agentram/xraykeeper
+```
+
+Without the GitHub CLI, download `checksums.txt` from the same release into the same folder:
+
+```bash
+shasum -a 256 --ignore-missing -c checksums.txt
+```
+
+On Linux the command is `sha256sum --ignore-missing -c checksums.txt`. The checksums show that the file is complete; only the signature shows that it comes from this project.
+
 ### A deploy returns to the backup too
 
 `deploy`, `server init` on an installed server, `server ha-apply` and `server monitor telegram-setup`
@@ -111,7 +137,7 @@ applies to `server restore`.
 | `not enough disk space` | Nothing was changed. The message has the space that the new images need. Run `xraykeeper server free-space <server>`; if that is not enough, `xraykeeper doctor <server>` shows what takes the space. |
 | `old apps connect to it now` | Nothing was changed. See [old client apps](#old-client-apps). |
 | `no other server of the pool is available` | Nothing was changed. Bring another pool server back first. |
-| `was changed from another computer or workspace` | Nothing was changed. See [changes from an older copy](first-server.md#changes-from-an-older-copy). |
+| `was changed from another computer or workspace` | Nothing was changed. See [changes from an older copy](workspace-copy.md#changes-from-an-older-copy). |
 | `the update of ... failed and was rolled back` | The server works on the previous version. Run `xraykeeper doctor <server>` and report the reason in an Issue. |
 | `the deploy of ... failed and was rolled back` | The server works as before. The message has the reason: correct the setting and run `xraykeeper deploy <server>` again. |
 | `has characters that the shell of a server would take for a command` | Nothing was changed. The message names the setting: version 2.1 accepted such a value. Set another one with the command in the message and deploy again. User changes work in the meantime. |
@@ -304,9 +330,6 @@ archive in the list and restore it:
 ./xraykeeper doctor <server>
 ```
 
-XrayKeeper releases before 1.22.0 could leave Xray restarting after a restore, because its log directory
-was missing. `xraykeeper doctor <server>` creates the directory and Xray starts within a minute.
-
 Managed subscriptions keep the profiles of the last verified deploy. If the archive is older
 than that deploy, those profiles and access changes made since the archive apply again only
 after the next deploy. The restore names the users that changed since; those removed or disabled
@@ -346,6 +369,10 @@ workspace](workspace-copy.md) in another place.
 From 2.4.0 on a server remembers the release that deployed it. An older version refuses to deploy it or to change its users (`SERVER_NEWER`), because that would take away what only the newer one knows. Update XrayKeeper on that computer. To go back on purpose, run `xraykeeper deploy <server> --allow-older-version`; `server restore` works without it. Versions before 2.4.0 do not check this.
 
 XrayKeeper Desk has a version of XrayKeeper inside, so update it together with the server. With `--allow-older-version`, a version before 2.6.0 also takes the subscriptions away from a REALITY server: it does not know the page of the server, and the subscriptions stop when Xray starts again. A deploy with 2.6.0 brings them back.
+
+### Back to 2.6 or earlier
+
+A workspace in which the [obfuscation of Hysteria2](transports.md#obfuscation) was turned on opens only in 2.7.0 or later, also after you turn it off. Go back only with a backup of the workspace from before that. Without it nothing stands in the way.
 
 ### Back to 2.3 or earlier
 
@@ -422,7 +449,7 @@ Then start again from step 2.
 ./xraykeeper server cleanup <server> --confirm CLEANUP
 ```
 
-Optional destructive cleanup:
+To remove the backups on the server too:
 
 ```bash
 ./xraykeeper server cleanup <server> \
@@ -436,18 +463,35 @@ Safety boundary:
 - `xraykeeper server cleanup` removes runtime artifacts only.
 - Packages, the firewall and the settings of the logins stay.
 
-## Breaking telemetry/API rename (quota window)
+## Uninstall
 
-Quota semantics are rolling 30d. Updated public fields/metrics:
+Links stop working with the first command. Backups on the server stay unless you add `--remove-backups`.
 
-- API:
-  - `window_30d_usage_byte`
-  - `window_30d_quota_byte`
-  - `window_30d_start`
-  - `window_30d_end`
-- Metrics:
-  - `xraykeeper_agent_user_window_30d_usage_bytes`
-  - `xraykeeper_agent_user_window_30d_quota_bytes`
+```bash
+./xraykeeper server cleanup <server> --confirm CLEANUP
+./xraykeeper server remove <server> --confirm <server>
+```
+
+Docker stays on the server. If you made the server only for XrayKeeper, you can delete it at the provider instead.
+
+On your computer delete the program and, when no server is left, the folder `~/.xraykeeper`. This folder holds your keys and users.
+
+## If this project stops
+
+Your servers do not depend on this project. A server runs a plain Docker Compose project in `/opt/xraykeeper`, with its keys and users on its own disk. The containers start again after a restart, people keep their access, and their links go on working.
+
+You can look after a server without XrayKeeper, over SSH:
+
+```bash
+cd /opt/xraykeeper
+sudo docker compose ps
+sudo docker compose logs --tail 100 xray
+sudo docker compose restart xray
+```
+
+The files are `docker-compose.yml`, `.env` with the versions of the images, and `xray/config.json` with the keys and users. Treat them as secrets. A change by hand lasts until the next deploy of XrayKeeper.
+
+The program that you have keeps working on your computer. New versions of Xray would be your task: change `XRAY_IMAGE` in `.env` and run `sudo docker compose up -d`. The source code is under the Apache 2.0 license, so anybody can continue it.
 
 ## For maintainers
 
@@ -470,7 +514,8 @@ make e2e-tools
 Read the upstream release notes, add the entry to `CHANGELOG.md`, bump `VERSION` and open the pull
 request. Release out of turn only for a security problem on a public port or a production fault. If
 an update fixes such a problem, add it to `internal/defaults/known_problems.go`, so that `update`
-and `doctor` name the servers that still run the affected version.
+and `doctor` name the servers that still run the affected version. Set `KnownProblemsDate` in that file at
+every update release, also when the list stays the same.
 
 Images are pinned as `tag@digest`. The digest names the list of platforms, so it fits amd64 and arm64.
 `check` reports a new build of the same tag as well, and `update` writes the new digest and adds the old

@@ -495,11 +495,7 @@ func TestInjectXrayProfilePortsAddsOnlyEnabledExtraPorts(t *testing.T) {
 	t.Parallel()
 
 	base := []byte("ports:\n      - \"443:443/tcp\"\n      # XRAYKEEPER_XRAY_PROFILE_PORTS\n")
-	got := string(injectXrayProfilePorts(base, []string{
-		model.TransportProfileRealityTCPVision,
-		model.TransportProfilePlainXHTTP,
-		model.TransportProfileVLESSEncXHTTP,
-	}))
+	got := string(injectXrayProfilePorts(base, model.Server{EnabledProfiles: "tcp,vless-xhttp-plain,vless-xhttp-vlessenc"}))
 	if !strings.Contains(got, `- "13179:13179/tcp"`) {
 		t.Fatalf("expected plain xhttp port mapping, got:\n%s", got)
 	}
@@ -510,10 +506,11 @@ func TestInjectXrayProfilePortsAddsOnlyEnabledExtraPorts(t *testing.T) {
 		t.Fatalf("profile port marker should stay in the rendered compose for future insertions, got:\n%s", got)
 	}
 
-	withoutVLESSEnc := string(injectXrayProfilePorts(base, []string{
-		model.TransportProfileRealityTCPVision,
-		model.TransportProfilePlainXHTTP,
-	}))
+	withoutVLESSEnc := string(injectXrayProfilePorts(base, model.Server{EnabledProfiles: "tcp,vless-xhttp-plain"}))
+	own := string(injectXrayProfilePorts(base, model.Server{EnabledProfiles: "tcp,vless-xhttp-plain,hy2", ProfilePorts: "hysteria2=8443,main=2053,vless-xhttp-plain=23517"}))
+	if want := "ports:\n      - \"2053:2053/tcp\"\n      - \"23517:23517/tcp\"\n      - \"8443:8443/udp\"\n      # XRAYKEEPER_XRAY_PROFILE_PORTS\n"; own != want {
+		t.Fatalf("own ports:\n%s", own)
+	}
 	if strings.Contains(withoutVLESSEnc, "13180") {
 		t.Fatalf("disabled VLESS Encryption profile must not expose port 13180, got:\n%s", withoutVLESSEnc)
 	}

@@ -29,7 +29,7 @@ ENV_FILES = (".env.example", "examples/.env.example")
 CLIENT_TEST = "internal/cli/client_compatibility_integration_test.go"
 RELEASES = "internal/integrations/releases.json"
 SECURITY = ".github/workflows/security.yml"
-UPDATES = ".github/workflows/updates.yml"
+TRIVY = ".github/actions/trivy/action.yml"
 
 
 @dataclass(frozen=True)
@@ -88,7 +88,7 @@ COMPONENTS = (
     Component("golangci-lint", "tool", "github:golangci/golangci-lint", rf"v{SEMVER}",
               ((".github/workflows/ci.yml", "version: {v}\n"),)),
     Component("trivy", "tool", "github:aquasecurity/trivy", rf"v{SEMVER}",
-              ((SECURITY, "TRIVY_VERSION: {v}\n"), (UPDATES, "TRIVY_VERSION: {v}\n"))),
+              ((TRIVY, "TRIVY_VERSION: {v}\n"), (TRIVY, "TRIVY_DIGEST: {d}\n"))),
     Component("govulncheck", "tool", "goproxy:golang.org/x/vuln", rf"v{SEMVER}",
               ((SECURITY, "cmd/govulncheck@{v}\n"),)),
     Component("gitleaks", "tool", "goproxy:github.com/zricethezav/gitleaks/v8", rf"v{SEMVER}",
@@ -179,6 +179,18 @@ def image_digest(image):
     return "sha256:" + hashlib.sha256(body).hexdigest()
 
 
+def digest_of(component, version):
+    """Return the digest of the image, or of the archive that the checks on GitHub install."""
+    if component.image:
+        return image_digest(component.image.format(v=version))
+    file = f"{component.name}_{version.removeprefix('v')}_Linux-64bit.tar.gz"
+    release = github(f"repos/{component.source.partition(':')[2]}/releases/tags/{version}")
+    digests = [asset.get("digest") or "" for asset in release["assets"] if asset["name"] == file]
+    if len(digests) != 1 or not re.fullmatch(r"sha256:[0-9a-f]{64}", digests[0]):
+        raise RuntimeError(f"{component.name}: no published SHA-256 for {file}")
+    return digests[0]
+
+
 def registry_tags(image):
     host, repository, headers = registry(image)
     url, tags = f"https://{host}/v2/{repository}/tags/list?n=1000", []
@@ -240,7 +252,7 @@ def check(with_scan):
         row = {"component": component, "current": version, "error": "", "fixed": [], "left": None, "rebuilt": False}
         try:
             row["newest"] = newest(component, version, upstream_versions(component))
-            row["rebuilt"] = bool(digest) and row["newest"] == version and image_digest(component.image.format(v=version)) != digest
+            row["rebuilt"] = bool(digest) and row["newest"] == version and digest_of(component, version) != digest
         except (OSError, RuntimeError, ValueError, KeyError) as error:
             row["newest"], row["error"] = version, f"upstream not read ({type(error).__name__})"
         if with_scan and component.image:
@@ -338,7 +350,7 @@ def update(names):
             continue
         old, old_digest = current(component)
         new = newest(component, old, upstream_versions(component))
-        new_digest = image_digest(component.image.format(v=new)) if old_digest else ""
+        new_digest = digest_of(component, new) if old_digest else ""
         if (new, new_digest) == (old, old_digest):
             print(f"{component.name}: {old} is current")
             continue
@@ -346,7 +358,7 @@ def update(names):
             engine = component.name.removeprefix("xray-")
             update_archives(engine, component.source.partition(":")[2], old, new)
         replace(component, (old, old_digest), (new, new_digest))
-        if old_digest:
+        if old_digest and component.image:
             note_earlier(component.image.format(v=old) + "@" + old_digest)
         if component.name == "xray" and new != old:
             update_xray_module(new)

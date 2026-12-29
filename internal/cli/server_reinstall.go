@@ -89,17 +89,21 @@ func (a *App) requireOwnServer(srv model.Server) error {
 	if err != nil {
 		return fmt.Errorf("check whether XrayKeeper is installed on %s: %w", srv.Host, err)
 	}
-	token, err := a.agentToken()
-	if err != nil {
-		return err
-	}
 	found := strings.Fields(res.Stdout)
-	for _, own := range []string{"none", util.SHA256Bytes([]byte(xraycfg.NormalizeRealityKey(srv.RealityPrivateKey))), util.SHA256Bytes([]byte(token))} {
-		if slices.Contains(found, own) {
+	if slices.Contains(found, "none") {
+		return nil
+	}
+	// An interrupted deploy can have brought the keys that still wait here.
+	for _, keys := range []model.Server{srv, srv.AfterDeploy()} {
+		token, err := a.agentToken(keys)
+		if err != nil {
+			return err
+		}
+		if slices.Contains(found, util.SHA256Bytes([]byte(xraycfg.NormalizeRealityKey(keys.RealityPrivateKey)))) || slices.Contains(found, util.SHA256Bytes([]byte(token))) {
 			return nil
 		}
 	}
-	return &detailedError{code: "SERVER_IN_USE", detail: fmt.Errorf("%s already runs XrayKeeper that this workspace did not install; nothing was changed there. Installing over it would end every link of its users", srv.Host)}
+	return &detailedError{code: "SERVER_IN_USE", detail: fmt.Errorf("%s already runs XrayKeeper that this workspace did not install; nothing was changed there. Installing over it would end every link of its users. If this is your server and its keys were replaced from another computer, go on there", srv.Host)}
 }
 
 // refuseEmptyServer stops a deploy to a server without XrayKeeper: only `server init` prepares Docker

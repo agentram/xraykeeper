@@ -44,6 +44,8 @@ type Person struct {
 	Ends   string `json:"ends,omitempty"`
 	// Change is set when the access ends within two days or ended in the last seven, a guess.
 	Change bool `json:"change,omitempty"`
+	// Torrents are the BitTorrent connections that the server blocked in 7 days.
+	Torrents int64 `json:"torrents,omitempty"`
 }
 
 // Why a person has no access. Empty means that there is access.
@@ -55,7 +57,7 @@ const (
 
 // personNow is what the agent says about a person.
 func personNow(u model.UserAccessStatus, now time.Time) Person {
-	p := Person{Name: u.Username, Number: personNumber(u.UUID), Used: u.Window30DUsageByte, Ends: u.ExpiryDate}
+	p := Person{Name: u.Username, Number: personNumber(u.UUID), Used: u.Window30DUsageByte, Ends: u.ExpiryDate, Torrents: u.TorrentsBlocked}
 	if p.Ends == "" && u.ExpiryAt != nil {
 		p.Ends = u.ExpiryAt.UTC().Format(time.DateOnly)
 	}
@@ -123,7 +125,8 @@ type Peoples struct {
 func LinkServer(srv model.Server) model.Server {
 	return model.Server{Name: srv.Name, Role: srv.Role, Host: srv.Host, Domain: srv.Domain, Country: srv.Country,
 		RealityPublicKey: srv.RealityPublicKey, RealityShortIDs: srv.RealityShortIDs, RealityServerName: srv.RealityServerName,
-		VLESSClientEncryption: srv.VLESSClientEncryption, PrimaryProfile: srv.PrimaryProfile, EnabledProfiles: srv.EnabledProfiles}
+		VLESSClientEncryption: srv.VLESSClientEncryption, PrimaryProfile: srv.PrimaryProfile, EnabledProfiles: srv.EnabledProfiles, ProfilePorts: srv.ProfilePorts,
+		Hysteria2Obfs: srv.Hysteria2Obfs}
 }
 
 // PersonKey names a person in the file with the addresses of subscriptions: the fingerprint of the ID, as in the
@@ -279,8 +282,19 @@ func (p Peoples) link(ctx context.Context, number uint32) Answer {
 func (p Peoples) deployed(srv model.Server) bool {
 	var config struct {
 		Inbounds []struct {
-			Tag    string `json:"tag"`
+			Tag      string `json:"tag"`
+			Port     int    `json:"port"`
+			Settings struct {
+				Decryption string `json:"decryption"`
+			} `json:"settings"`
 			Stream struct {
+				Mask *struct {
+					UDP []struct {
+						Settings struct {
+							Key string `json:"password"`
+						} `json:"settings"`
+					} `json:"udp"`
+				} `json:"finalmask"`
 				Reality *struct {
 					Names []string `json:"serverNames"`
 					IDs   []string `json:"shortIds"`
@@ -303,9 +317,42 @@ func (p Peoples) deployed(srv model.Server) bool {
 	}
 	ids := util.ParseCSV(srv.RealityShortIDs)
 	found, accepts := false, meta.Kind != "reality"
+	// XHTTP next to TLS or REALITY has no public port of its own: the other profile opens the connection.
+	publicPort := func(own int) int {
+		front := ""
+		switch {
+		case profile == model.TransportProfileXHTTPTLS:
+			front = model.TransportProfileTLSSelfSNIWeb
+		case profile == model.TransportProfileXHTTPReality && own == 0:
+			front = model.TransportProfileRealityTCPVision
+		default:
+			return own
+		}
+		meta, _ := model.LookupTransportProfile(front)
+		for _, inbound := range config.Inbounds {
+			if inbound.Tag == meta.InboundTag {
+				return inbound.Port
+			}
+		}
+		return 0
+	}
 	for _, inbound := range config.Inbounds {
 		if inbound.Tag == meta.InboundTag {
 			found = inbound.Stream.XHTTP == nil || inbound.Stream.XHTTP.Path == path
+			if port := publicPort(inbound.Port); port != srv.TransportProfilePort(profile) {
+				found = false
+			}
+			mask := ""
+			if inbound.Stream.Mask != nil && len(inbound.Stream.Mask.UDP) > 0 {
+				mask = inbound.Stream.Mask.UDP[0].Settings.Key
+			}
+			if profile == model.TransportProfileHysteria2 && mask != srv.Hysteria2Obfs {
+				found = false
+			}
+			if profile == model.TransportProfileVLESSEncXHTTP {
+				client, err := model.ClientEncryption(inbound.Settings.Decryption)
+				found = found && err == nil && client == strings.TrimSpace(srv.VLESSClientEncryption)
+			}
 		}
 		if reality := inbound.Stream.Reality; reality != nil && meta.Kind == "reality" {
 			accepts = slices.Contains(reality.Names, srv.RealityServerName) && len(ids) > 0 && slices.Contains(reality.IDs, ids[0]) &&

@@ -3,6 +3,7 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
+	"strconv"
 
 	"github.com/spf13/cobra"
 
@@ -20,6 +21,8 @@ func (a *App) newServerProfileCmd() *cobra.Command {
 		a.newServerProfileEnableCmd(),
 		a.newServerProfileDisableCmd(),
 		a.newServerProfileSwitchCmd(),
+		a.newServerProfilePortCmd(),
+		a.newServerProfileObfuscationCmd(),
 	)
 	return cmd
 }
@@ -61,7 +64,8 @@ func (a *App) newServerProfileListCmd() *cobra.Command {
 }
 
 func (a *App) newServerProfileEnableCmd() *cobra.Command {
-	return &cobra.Command{
+	var port int
+	cmd := &cobra.Command{
 		Use:   "enable <server> <profile>",
 		Short: "Enable a transport profile on a server",
 		Args:  cobra.ExactArgs(2),
@@ -84,6 +88,14 @@ func (a *App) newServerProfileEnableCmd() *cobra.Command {
 			}
 			before := *srv
 			*srv = srv.WithProfileChange(model.ProfileEnable, profile)
+			if cmd.Flags().Changed("port") {
+				if *srv, err = a.withPort(before, *srv, profile, port); err != nil {
+					return err
+				}
+			}
+			if err := a.checkPortFree(before, *srv, profile); err != nil {
+				return err
+			}
 			if err := a.warnOlderPrograms(*srv); err != nil {
 				return err
 			}
@@ -100,6 +112,111 @@ func (a *App) newServerProfileEnableCmd() *cobra.Command {
 			return nil
 		},
 	}
+	cmd.Flags().IntVar(&port, "port", 0, "Port for this profile, instead of the one that `server profile list` shows")
+	return cmd
+}
+
+func (a *App) newServerProfilePortCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:     "port <server> <profile> <port>",
+		Short:   "Move a transport profile to another port",
+		Example: "  xraykeeper server profile port main vless-xhttp-vlessenc 23517",
+		Args:    cobra.ExactArgs(3),
+		RunE: func(_ *cobra.Command, args []string) error {
+			srv, err := a.store.GetServerByName(a.ctx, args[0])
+			if err != nil {
+				return err
+			}
+			profile := model.NormalizeTransportProfile(args[1])
+			if profile == "" {
+				return unsupportedTransportProfileError(args[1])
+			}
+			port, err := strconv.Atoi(args[2])
+			if err != nil {
+				return usagef("a port is a number from 1 to 65535")
+			}
+			before := *srv
+			if *srv, err = a.withPort(before, *srv, profile, port); err != nil {
+				return err
+			}
+			if srv.AfterDeploy().ProfilePorts == before.AfterDeploy().ProfilePorts {
+				fmt.Fprintf(a.output(), "profile %s already has port %d on %s\n", profile, port, srv.Name)
+				return nil
+			}
+			if err := a.checkPortFree(before, *srv, profile); err != nil {
+				return err
+			}
+			if err := a.warnOlderPrograms(*srv); err != nil {
+				return err
+			}
+			if err := a.store.UpdateServer(a.ctx, srv); err != nil {
+				return err
+			}
+			fmt.Fprintf(a.output(), "port of %s on %s: %d\n", profile, srv.Name, port)
+			a.printPortNotes(before, *srv)
+			if srv.Waiting.Keys() {
+				fmt.Fprintln(a.output(), "note: new keys wait too, so the next deploy stops every link of this server")
+			}
+			if srv.IsTransportProfileEnabled(profile) {
+				fmt.Fprintf(a.output(), "next: xraykeeper deploy %s\n", srv.Name)
+			}
+			return nil
+		},
+	}
+}
+
+// withPort moves a profile, and says what REALITY loses outside 443/tcp. A deployed server keeps the port of
+// a profile that it has until the next deploy, so that links stay right.
+func (a *App) withPort(before, srv model.Server, profile string, port int) (model.Server, error) {
+	after, err := srv.AfterDeploy().WithProfilePort(profile, port)
+	if err != nil {
+		return srv, err
+	}
+	wanted := srv.WaitForPorts(after.ProfilePorts)
+	if !before.IsTransportProfileEnabled(profile) && !after.SharesMainPort(profile) {
+		now, err := srv.WithProfilePort(profile, port)
+		if err != nil {
+			return srv, err
+		}
+		srv.ProfilePorts = now.ProfilePorts
+		wanted = srv.WaitForPorts(after.ProfilePorts)
+	}
+	if after.SharesMainPort(profile) && port != 443 {
+		entries, err := a.store.BackendEntryServers(a.ctx, srv.ID)
+		if err != nil {
+			return srv, err
+		}
+		if len(entries) > 0 {
+			return srv, fmt.Errorf("an entry server reaches %s on 443/tcp, so %s stays there", srv.Name, profile)
+		}
+		a.warn(srv.Name, "warning: this profile looks like an ordinary website, and those are on 443/tcp. Xray warns that REALITY on another port makes a block of the address more likely")
+	}
+	return wanted, nil
+}
+
+// checkPortFree refuses a port of a profile that something else uses on the server. Without an answer the
+// deploy finds out.
+func (a *App) checkPortFree(before, after model.Server, profile string) error {
+	after = after.AfterDeploy()
+	meta, _ := model.LookupTransportProfile(profile)
+	port := profilePort{number: after.TransportProfilePort(profile), network: meta.Network()}
+	if !after.IsTransportProfileEnabled(profile) || after.LastDeployAt == nil || a.dryRun || a.offlineSSH {
+		return nil
+	}
+	running, err := a.deployedServer(before)
+	if err != nil {
+		return nil
+	}
+	for _, name := range running.NormalizedEnabledProfiles() {
+		if other, _ := model.LookupTransportProfile(name); other.Network() == port.network && running.TransportProfilePort(name) == port.number {
+			return nil // XrayKeeper itself listens there now
+		}
+	}
+	state, err := a.portState(a.newReader(), sshFromServer(after), port)
+	if err == nil && state["PORT_LISTEN"] == "1" {
+		return fmt.Errorf("another program on %s uses port %d/%s; choose one with `--port` or `xraykeeper server profile port %s %s <port>`", after.Name, port.number, port.network, after.Name, profile)
+	}
+	return nil
 }
 
 func (a *App) newServerProfileDisableCmd() *cobra.Command {
@@ -194,17 +311,17 @@ func (a *App) newServerProfileSwitchCmd() *cobra.Command {
 	}
 }
 
-// warnOlderPrograms says before a new profile is saved that there is no way back to an older release. It
+// warnOlderPrograms says before a server is saved with something new that there is no way back to an older release. It
 // refuses a server that cannot be saved first, so the warning never comes for nothing.
 func (a *App) warnOlderPrograms(srv model.Server) error {
 	if err := srv.Validate(); err != nil {
 		return err
 	}
 	closes, err := a.store.ClosesToOlder(a.ctx, srv)
-	if err != nil || !closes {
+	if err != nil || closes == "" {
 		return err
 	}
-	a.say(srv.Name, "from now on this workspace opens only in XrayKeeper %[1]s or later, also after the profile is turned off. The command line and XrayKeeper Desk before %[1]s refuse it, so update them on every computer that uses it", model.NewProfilesRelease)
+	a.say(srv.Name, "from now on this workspace opens only in XrayKeeper %[1]s or later, also after this change is undone. The command line and XrayKeeper Desk before %[1]s refuse it, so update them on every computer that uses it", closes)
 	return nil
 }
 
@@ -235,6 +352,7 @@ func (a *App) printPlainXHTTPNote(srv model.Server, profile string) {
 
 // printPortNotes names the ports that a change of the profiles needs, and the links that it breaks.
 func (a *App) printPortNotes(before, after model.Server) {
+	before, after = before.AfterDeploy(), after.AfterDeploy()
 	for _, name := range after.NormalizedEnabledProfiles() {
 		profile, _ := model.LookupTransportProfile(name)
 		port, old := after.TransportProfilePort(name), before.TransportProfilePort(name)
@@ -245,7 +363,7 @@ func (a *App) printPortNotes(before, after model.Server) {
 		if had {
 			fmt.Fprintf(a.output(), "note: %s moves from %d/%s to %d/%s with the next deploy: links that people have for it stop working, subscriptions update themselves\n", name, old, profile.Network(), port, profile.Network())
 		}
-		if port != 443 || profile.Network() != "tcp" {
+		if !after.SharesMainPort(name) || port != 443 {
 			a.printFirewallNote(after, profilePort{number: port, network: profile.Network()})
 		}
 	}

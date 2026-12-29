@@ -490,7 +490,7 @@ func (f *adoptFixture) noSecrets(out string) {
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	secrets := []string{servers[0].RealityPrivateKey, servers[0].RealityPublicKey, servers[0].RealityShortIDs, servers[0].VLESSServerDecryption, servers[0].VLESSClientEncryption, parseServerEnv([]byte(f.server.files[".env"]))["XRAYKEEPER_AGENT_TOKEN"]}
+	secrets := []string{servers[0].RealityPrivateKey, servers[0].RealityPublicKey, servers[0].RealityShortIDs, servers[0].VLESSServerDecryption, servers[0].VLESSClientEncryption, servers[0].Hysteria2Obfs, parseServerEnv([]byte(f.server.files[".env"]))["XRAYKEEPER_AGENT_TOKEN"]}
 	for _, u := range adoptUsers() {
 		secrets = append(secrets, u.UUID)
 	}
@@ -532,13 +532,16 @@ func TestAdoptThenDeployKeepsAccessOfEveryUser(t *testing.T) {
 					t.Fatal(err)
 				}
 				srv.EnabledProfiles = profiles
+				if srv.IsTransportProfileEnabled(model.TransportProfileHysteria2) {
+					srv.Hysteria2Obfs = rand.Text()
+				}
 				if srv.IsTransportProfileEnabled(model.TransportProfileVLESSEncXHTTP) {
 					seed := make([]byte, 64)
 					if _, err := rand.Read(seed); err != nil {
 						t.Fatal(err)
 					}
 					srv.VLESSServerDecryption = model.VLESSEncryptionServerPrefix + base64.RawURLEncoding.EncodeToString(seed)
-					if srv.VLESSClientEncryption, err = vlessClientEncryption(srv.VLESSServerDecryption); err != nil {
+					if srv.VLESSClientEncryption, err = model.ClientEncryption(srv.VLESSServerDecryption); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -606,7 +609,7 @@ func (f *adoptFixture) sameKeys() {
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	if is.RealityPrivateKey != was.RealityPrivateKey || is.RealityPublicKey != was.RealityPublicKey || is.RealityShortIDs != was.RealityShortIDs || is.VLESSServerDecryption != was.VLESSServerDecryption || is.VLESSClientEncryption != was.VLESSClientEncryption {
+	if is.RealityPrivateKey != was.RealityPrivateKey || is.RealityPublicKey != was.RealityPublicKey || is.RealityShortIDs != was.RealityShortIDs || is.VLESSServerDecryption != was.VLESSServerDecryption || is.VLESSClientEncryption != was.VLESSClientEncryption || is.Hysteria2Obfs != was.Hysteria2Obfs {
 		f.t.Error("the keys of the server changed")
 	}
 	if raw, err := os.ReadFile(filepath.Join(f.dir, "xraykeeper.db")); err != nil || bytes.Contains(raw, []byte(was.RealityPrivateKey)) != (os.Getenv(testEncrypted) == "") {
@@ -622,9 +625,8 @@ func (f *adoptFixture) sameKeys() {
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	two, err := os.ReadFile(filepath.Join(f.dir, "secrets", agentTokenFileName))
-	if err != nil || strings.TrimSpace(string(one)) != strings.TrimSpace(string(two)) {
-		f.t.Errorf("the agent token was not kept: %v", err)
+	if strings.TrimSpace(string(one)) != is.AgentToken {
+		f.t.Error("the agent token was not kept")
 	}
 	if known, err := os.ReadFile(is.SSHKnownHostsFile); err != nil || strings.TrimSpace(string(known)) != f.server.hostKey {
 		f.t.Errorf("the host key was not kept: %q, %v", known, err)
@@ -701,32 +703,6 @@ func TestAdoptRefusesControlCharactersFromTheServer(t *testing.T) {
 	out, err := f.adopt("", adoptArgs...)
 	if err == nil || strings.Contains(out+err.Error(), "\x1b") {
 		t.Errorf("%v\n%q", err, out)
-	}
-}
-
-func TestAgentTokenFileCanBeUndone(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "secrets", agentTokenFileName)
-	undo, err := agentTokenFile(dir, "first")()
-	if err != nil {
-		t.Fatal(err)
-	}
-	undo()
-	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("a new file stays: %v", err)
-	}
-	if _, err := agentTokenFile(dir, "first")(); err != nil {
-		t.Fatal(err)
-	}
-	if undo, err = agentTokenFile(dir, "second")(); err != nil {
-		t.Fatal(err)
-	}
-	if raw, _ := os.ReadFile(path); strings.TrimSpace(string(raw)) != "second" {
-		t.Errorf("saved %q", raw)
-	}
-	undo()
-	if raw, _ := os.ReadFile(path); strings.TrimSpace(string(raw)) != "first" {
-		t.Errorf("restored %q", raw)
 	}
 }
 
@@ -910,41 +886,6 @@ type readerFunc func([]byte) (int, error)
 
 func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
 
-func TestAdoptStopsAtAnotherVLESSKey(t *testing.T) {
-	st, err := local.Open(t.Context(), t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	key := func() string {
-		seed := make([]byte, 64)
-		if _, err := rand.Read(seed); err != nil {
-			t.Fatal(err)
-		}
-		return model.VLESSEncryptionServerPrefix + base64.RawURLEncoding.EncodeToString(seed)
-	}
-	srv := model.Server{Name: "main", Host: "203.0.113.10", Domain: "vpn.example.test", SSHUser: "root", SSHPort: 22, XrayVersion: "26.12.22", Role: model.ServerRoleVPN,
-		RealityPrivateKey: "private", RealityPublicKey: "public", RealityShortIDs: "abcd1234", RealityServerName: "www.example.test", RealityTarget: "www.example.test:443", VLESSServerDecryption: key()}
-	if srv.VLESSClientEncryption, err = vlessClientEncryption(srv.VLESSServerDecryption); err != nil {
-		t.Fatal(err)
-	}
-	saved := srv
-	saved.Enabled = false
-	if err := st.AddServer(t.Context(), &saved); err != nil {
-		t.Fatal(err)
-	}
-	app := &App{ctx: t.Context(), dataDir: t.TempDir(), store: st}
-	for _, same := range []bool{true, false} {
-		plan := &adoptPlan{server: srv, status: map[string]model.UserAccessStatus{}}
-		if !same {
-			plan.server.VLESSServerDecryption = key()
-		}
-		if err := plan.compare(app); err != nil || same != (len(plan.conflicts) == 0) {
-			t.Errorf("same %v: %v, %v", same, plan.conflicts, err)
-		}
-	}
-}
-
 func TestAdoptASecondServer(t *testing.T) {
 	f := newAdoptFixture(t)
 	f.install()
@@ -970,7 +911,7 @@ func TestAdoptASecondServer(t *testing.T) {
 		}
 	}
 
-	// Other keys, another agent token and another key of one user.
+	// Other keys of the server are its own; another key of a user is not.
 	private, _, err := generateX25519Pair()
 	if err != nil {
 		t.Fatal(err)
@@ -987,10 +928,8 @@ func TestAdoptASecondServer(t *testing.T) {
 	if errtext.Code(err) != "SERVER_ADOPT_CONFLICT" {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	for _, want := range []string{"server main has another REALITY key", "agent token differs", "user active has another key"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("the error misses %q: %v", want, err)
-		}
+	if !strings.Contains(err.Error(), "user active has another key") || strings.Contains(err.Error(), "REALITY") || strings.Contains(err.Error(), "token") {
+		t.Errorf("the conflicts: %v", err)
 	}
 	f.noSecrets(out + err.Error())
 	savedNothing()
@@ -1086,14 +1025,14 @@ func TestVLESSClientEncryptionIsComputedAsXrayDoes(t *testing.T) {
 	for i := range seed {
 		seed[i] = byte(i)
 	}
-	client, err := vlessClientEncryption(model.VLESSEncryptionServerPrefix + base64.RawURLEncoding.EncodeToString(seed))
+	client, err := model.ClientEncryption(model.VLESSEncryptionServerPrefix + base64.RawURLEncoding.EncodeToString(seed))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := util.SHA256Bytes([]byte(strings.TrimPrefix(client, model.VLESSEncryptionClientPrefix))); got != "4a129442ff00a7dfbcd1eefc4675e6d1b3921f25d971ef2f8499f6f6883d7175" {
 		t.Errorf("checksum %s", got)
 	}
-	if _, err := vlessClientEncryption("none"); err == nil {
+	if _, err := model.ClientEncryption("none"); err == nil {
 		t.Error("accepted an unknown form")
 	}
 }

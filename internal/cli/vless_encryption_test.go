@@ -175,7 +175,7 @@ func TestGenerateVLESSEncryptionPairReportsTargetDockerFailureWithoutOutput(t *t
 	}
 }
 
-func TestEnsureVLESSEncryptionForServerGeneratesOnceAndSharesPair(t *testing.T) {
+func TestEnsureVLESSEncryptionForServerGeneratesOncePerServer(t *testing.T) {
 	t.Parallel()
 
 	app := newTestAppWithServer(t, false)
@@ -211,11 +211,24 @@ func TestEnsureVLESSEncryptionForServerGeneratesOnceAndSharesPair(t *testing.T) 
 	if err := app.ensureVLESSEncryptionForServer(first); err != nil {
 		t.Fatalf("first ensure: %v", err)
 	}
+	closed := func() bool {
+		release, err := app.store.ClosesToOlder(app.ctx, model.Server{Waiting: &model.WaitingSettings{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return release == ""
+	}
+	if closed() {
+		t.Error("one pair keeps older programs away")
+	}
 	if err := app.ensureVLESSEncryptionForServer(second); err != nil {
 		t.Fatalf("second ensure: %v", err)
 	}
-	if calls != 1 {
-		t.Fatalf("generator calls = %d, want 1", calls)
+	if !closed() {
+		t.Error("an older program opens a workspace with two pairs and refuses every change")
+	}
+	if err := app.ensureVLESSEncryptionForServer(second); err != nil || calls != 2 {
+		t.Fatalf("generator calls = %d, want one for each server: %v", calls, err)
 	}
 
 	for _, name := range []string{"main", "second"} {
@@ -225,58 +238,7 @@ func TestEnsureVLESSEncryptionForServerGeneratesOnceAndSharesPair(t *testing.T) 
 		}
 		if srv.VLESSClientEncryption != testVLESSClientEncryption ||
 			srv.VLESSServerDecryption != testVLESSServerDecryption {
-			t.Fatalf("%s did not inherit cluster pair", name)
+			t.Fatalf("%s has no pair", name)
 		}
-	}
-}
-
-func TestEnsureVLESSEncryptionParityRejectsMismatch(t *testing.T) {
-	t.Parallel()
-
-	err := ensureVLESSEncryptionParityForServers([]model.Server{
-		{
-			Name:                  "one",
-			VLESSClientEncryption: testVLESSClientEncryption,
-			VLESSServerDecryption: testVLESSServerDecryption,
-		},
-		{
-			Name:                  "two",
-			VLESSClientEncryption: testVLESSClientEncryption + "-other",
-			VLESSServerDecryption: testVLESSServerDecryption,
-		},
-	})
-	if err == nil || !strings.Contains(err.Error(), "server two differs from one") {
-		t.Fatalf("unexpected parity error: %v", err)
-	}
-}
-
-func TestEnsureVLESSEncryptionParityIncludesDisabledVPNServers(t *testing.T) {
-	t.Parallel()
-
-	app := newTestAppWithServer(t, false)
-	main, err := app.store.GetServerByName(app.ctx, "main")
-	if err != nil {
-		t.Fatalf("get main server: %v", err)
-	}
-	main.VLESSClientEncryption = testVLESSClientEncryption
-	main.VLESSServerDecryption = testVLESSServerDecryption
-	if err := app.store.UpdateServer(app.ctx, main); err != nil {
-		t.Fatalf("update main server: %v", err)
-	}
-
-	disabled := *main
-	disabled.ID = 0
-	disabled.Name = "disabled"
-	disabled.Host = "192.0.2.50"
-	disabled.Domain = "disabled.example.com"
-	disabled.Enabled = false
-	disabled.VLESSClientEncryption += "-other"
-	if err := app.store.AddServer(app.ctx, &disabled); err != nil {
-		t.Fatalf("add disabled server: %v", err)
-	}
-
-	err = app.ensureVLESSEncryptionParity()
-	if err == nil || !strings.Contains(err.Error(), "server disabled differs from main") {
-		t.Fatalf("unexpected parity error: %v", err)
 	}
 }

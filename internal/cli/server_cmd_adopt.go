@@ -500,11 +500,11 @@ func (d *adoption) differencesNow(found *deploy.Installation, srv model.Server) 
 	if err != nil {
 		return nil, err
 	}
-	token, err := readOptionalFile(filepath.Join(d.dataDir, "secrets", agentTokenFileName))
+	token, err := d.agentToken(srv)
 	if err != nil {
 		return nil, err
 	}
-	if err := d.describe(plan, found, srv, users, strings.TrimSpace(string(token)), settings.Values); err != nil {
+	if err := d.describe(plan, found, srv, users, token, settings.Values); err != nil {
 		return nil, err
 	}
 	return plan.differences, nil

@@ -21,7 +21,7 @@ permissions:
 jobs:
   gitleaks-tree:
     name: Gitleaks Tree Scan
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: read
@@ -50,7 +50,7 @@ jobs:
 
   govulncheck:
     name: Go Vulnerability Scan
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: read
@@ -79,14 +79,13 @@ jobs:
 
   trivy-fs:
     name: Trivy FS Scan
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
       contents: read
       actions: read
       security-events: write
     env:
-      TRIVY_VERSION: v0.77.0
       TRIVY_CACHE_DIR: .cache/trivy
       DOCKER_CONFIG: /tmp/trivy-docker-config
 
@@ -106,9 +105,9 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: .cache/trivy
-          key: trivy-db-${{ runner.os }}-${{ env.TRIVY_VERSION }}-${{ steps.trivy_cache_key.outputs.date }}
+          key: trivy-db-${{ runner.os }}-${{ steps.trivy_cache_key.outputs.date }}
           restore-keys: |
-            trivy-db-${{ runner.os }}-${{ env.TRIVY_VERSION }}-
+            trivy-db-${{ runner.os }}-
 
       - name: Prepare clean docker config for Trivy DB pulls
         run: |
@@ -116,11 +115,7 @@ jobs:
           printf '{"auths":{}}' > "$DOCKER_CONFIG/config.json"
 
       - name: Install Trivy CLI
-        run: |
-          set -euo pipefail
-          curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh \
-            | sh -s -- -b "$HOME/.local/bin" "$TRIVY_VERSION"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+        uses: ./.github/actions/trivy
 
       - name: Run Trivy filesystem scan (SARIF)
         id: trivy_scan
@@ -154,6 +149,7 @@ jobs:
           name: trivy-sarif
           path: trivy-results.sarif
           if-no-files-found: warn
+          retention-days: 3
 
       - name: Determine SARIF upload policy
         id: sarif_policy

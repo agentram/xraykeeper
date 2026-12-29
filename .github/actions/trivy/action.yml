@@ -1,0 +1,20 @@
+name: Install Trivy
+description: Install the pinned Trivy after a check of its SHA-256. All XrayKeeper repositories use this one.
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        TRIVY_VERSION: v0.77.0
+        TRIVY_DIGEST: sha256:c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
+      run: |
+        set -euo pipefail
+        file="trivy_${TRIVY_VERSION#v}_Linux-64bit.tar.gz"
+        curl -fsSL --retry 3 -o "$RUNNER_TEMP/$file" \
+          "https://github.com/aquasecurity/trivy/releases/download/$TRIVY_VERSION/$file"
+        echo "${TRIVY_DIGEST#sha256:}  $RUNNER_TEMP/$file" | sha256sum --check --strict
+        mkdir -p "$HOME/.local/bin"
+        tar -xzf "$RUNNER_TEMP/$file" -C "$HOME/.local/bin" trivy
+        echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+        echo "TRIVY_VERSION=$TRIVY_VERSION" >> "$GITHUB_ENV"

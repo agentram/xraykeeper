@@ -91,7 +91,8 @@ func TestPrivateAddressesOnAnEntryServer(t *testing.T) {
 }
 
 func TestPrivateDNSServerStaysReachable(t *testing.T) {
-	for server, private := range map[string]bool{"9.9.9.9": false, "10.0.0.53": true, "172.17.0.1": true, "localhost": true, "2620:fe::fe": false, "fd00::53": true} {
+	for server, private := range map[string]bool{"9.9.9.9": false, "10.0.0.53": true, "172.17.0.1": true, "localhost": true, "2620:fe::fe": false, "fd00::53": true,
+		"https://9.9.9.9/dns-query": false, "https://10.0.0.53/dns-query": true} {
 		spec := privateSpec("26.12.22")
 		spec.ThreatDNSServers = []string{"9.9.9.9", server}
 		config := renderMap(t, spec)
@@ -102,6 +103,32 @@ func TestPrivateDNSServerStaysReachable(t *testing.T) {
 		}
 		if settings["firewall"] != nil {
 			t.Errorf("%s: the outbound for DNS has the filter", server)
+		}
+	}
+}
+
+// An entry server blocks what has no route, and its direct sites need names.
+func TestEntryServerCanResolveNames(t *testing.T) {
+	spec := privateSpec("26.12.22")
+	spec.Role, spec.ProxyPreset, spec.RealityPublicKey = model.ServerRoleProxy, model.ProxyPresetRU, "pub"
+	spec.ProxyRelay = &ProxyRelay{Address: "haproxy", Port: 15443, ServiceUUID: "22222222-2222-2222-2222-222222222222", ServerName: "backend.example.com", PublicKey: "pub", ShortID: "beefcafe"}
+	config := renderMap(t, spec)
+	rule := config["routing"].(map[string]any)["rules"].([]any)[1].(map[string]any)
+	if config["dns"].(map[string]any)["tag"] != dnsTag || rule["outboundTag"] != dnsTag || outboundSettings(config, dnsTag) == nil {
+		t.Errorf("the queries of an entry have no way out: %v, %v", config["dns"], rule)
+	}
+}
+
+func TestCheckDNSServer(t *testing.T) {
+	for server, good := range map[string]bool{
+		"9.9.9.9": true, "localhost": true, "https://9.9.9.9/dns-query": true, "https://9.9.9.9:8443/dns-query": true,
+		"https://dns.example.net/dns-query": false, "https://dns.example.net:8443/dns-query": false, "https://[2620:fe::fe]/dns-query": true,
+		"https://9.9.9.9": false, "https://9.9.9.9/": false, "https:///dns-query": false, "http://9.9.9.9/dns-query": false,
+		"tcp://9.9.9.9": false, "https+local://9.9.9.9/dns-query": false, "https://user@9.9.9.9/dns-query": false,
+		"https://9.9.9.9:0/dns-query": false, "https://9.9.9.9/dns-query?key=1": false, "https://bad host/dns-query": false,
+	} {
+		if err := CheckDNSServer(server); (err == nil) != good {
+			t.Errorf("%s: %v", server, err)
 		}
 	}
 }
@@ -129,7 +156,7 @@ func TestDropPrivate(t *testing.T) {
 				t.Errorf("Xray %s: rule %v stays", version, rule)
 			}
 		}
-		if len(config["outbounds"].([]any)) != 3 || routing["domainStrategy"] != "AsIs" || config["dns"].(map[string]any)["tag"] != nil || len(outboundSettings(config, "direct")) != 1 {
+		if len(config["outbounds"].([]any)) != 4 || routing["domainStrategy"] != "AsIs" || config["dns"].(map[string]any)["tag"] != nil || len(outboundSettings(config, "direct")) != 1 {
 			t.Errorf("Xray %s: more stays: %v", version, config)
 		}
 	}

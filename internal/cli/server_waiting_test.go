@@ -53,9 +53,11 @@ func TestCommandsRefuseAServerThatWaits(t *testing.T) {
 		{"user.reconcile", map[string]string{"from-server": "main", "all": "true", "apply": "true"}, nil, true},
 		{"user.add", map[string]string{"username": "new"}, nil, true}, // no other server is in use
 		{"server.set-country", nil, []string{"main", "none"}, false},
-		{"server.profile.enable", nil, []string{"main", "vless-xhttp-vlessenc"}, true},
-		{"server.profile.switch", nil, []string{"main", "vless-xhttp-vlessenc"}, true},
+		{"server.profile.enable", nil, []string{"main", "vless-xhttp-vlessenc"}, false},
+		{"server.profile.switch", nil, []string{"main", "vless-xhttp-vlessenc"}, false},
 		{"server.profile.enable", nil, []string{"main", "vless-xhttp-plain"}, false},
+		{"server.profile.port", nil, []string{"main", "vless-xhttp-plain", "23517"}, false},
+		{"server.rotate-keys", nil, []string{"main"}, true},
 		{"server.remove", map[string]string{"confirm": "main"}, []string{"main"}, false},
 		{"doctor", nil, []string{"main"}, false},
 		{"user.list", named, nil, false},

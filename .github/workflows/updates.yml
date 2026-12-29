@@ -18,13 +18,12 @@ jobs:
   check:
     name: Compare Pinned Versions
     if: github.repository == 'agentram/xraykeeper'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
       contents: read
       issues: write
     env:
-      TRIVY_VERSION: v0.77.0
       REPOSITORY: ${{ github.repository }}
 
     steps:
@@ -35,11 +34,7 @@ jobs:
           persist-credentials: false
 
       - name: Install Trivy CLI
-        run: |
-          set -euo pipefail
-          curl -sfL "https://raw.githubusercontent.com/aquasecurity/trivy/$TRIVY_VERSION/contrib/install.sh" \
-            | sh -s -- -b "$HOME/.local/bin" "$TRIVY_VERSION"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+        uses: ./.github/actions/trivy
 
       - name: Compare with upstream and scan the images
         env:

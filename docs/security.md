@@ -2,13 +2,38 @@
 
 What XrayKeeper opens, blocks and stores, and how to keep it safe.
 
+## What is encrypted on your computer
+
+The local database `~/.xraykeeper/xraykeeper.db` is **not encrypted as a whole**. Without a [secret key](#encrypt-the-server-keys) nothing in it is encrypted. With a key:
+
+| Encrypted | Plain text |
+|---|---|
+| REALITY private key of each server | user names, user IDs, notes and tags |
+| both VLESS Encryption values | server names, addresses, SSH settings |
+| token of the agent | public keys and short IDs of the servers |
+| Hysteria2 obfuscation password | limits, end dates, groups, history |
+| new keys and settings that wait for a deploy | |
+| saved settings of each server and of its monitoring, with the bot tokens | |
+| secret part of subscription addresses | |
+
+A user ID is enough to connect, so use the disk encryption of your system too. The files next to the database, such as SSH keys and subscription bundles, are [not protected by the secret key](#local-workspace).
+
+## What you answer for
+
+You run the server, so you answer for it. Traffic of your users leaves with the address of your server.
+
+- Read the rules of your provider. Complaints come to the provider and to you, and the provider can stop the server.
+- Learn the law of your country and of the country of the server: whether a VPN may be run and shared, and what you must do when somebody complains.
+- Give access only to people you know. `xraykeeper user disable --username <user>` takes it back.
+- To keep BitTorrent and Tor out, see [this setting](#keep-bittorrent-and-tor-out).
+
 ## Scope
 
 Recommended host model:
 
 - Xray (`VLESS + REALITY`) on `443/tcp`
-- Optional XHTTP fallback profile on `13179/tcp`
-- Optional VLESS Encryption + XHTTP profile on `13180/tcp`
+- Optional XHTTP fallback profile on a port of its own
+- Optional VLESS Encryption + XHTTP profile on a port of its own
 - Optional XHTTP + REALITY profile on `443/tcp`, or on `8443/tcp` next to the TLS profile
 - Optional XHTTP + TLS profile on a secret path of the TLS profile; [a CDN in front](transports.md#through-a-cdn) can see user IDs and destinations
 - Optional Hysteria2 profile on `443/udp`, with the certificate of the domain
@@ -26,8 +51,7 @@ Public surface should stay minimal:
 - Optional HTTP challenge port (`80/tcp`) for the certificate of the TLS profile and Hysteria2; something answers there only during a check
 - Optional Hysteria2 port (`443/udp`) when that profile is enabled
 - Optional XHTTP + REALITY port (`8443/tcp`) when that profile is enabled next to the TLS profile
-- Optional XHTTP fallback port (`13179/tcp`) when that profile is enabled
-- Optional VLESS Encryption + XHTTP port (`13180/tcp`) when that profile is enabled
+- Optional ports of the two XHTTP fallback profiles, [different on every server](transports.md#ports), when those profiles are enabled
 - SSH (`22/tcp`)
 
 Internal-only surfaces:
@@ -64,10 +88,23 @@ Settings of the minimal profile, saved with [`server set-settings`](upgrades.md#
 - `SECURITY_PROFILE=minimal|strict|off` (default `minimal`)
 - `THREAT_DNS_SERVERS` (default `9.9.9.9,149.112.112.112`)
 
+The servers in `THREAT_DNS_SERVERS` are asked without encryption, so the network of the provider can read which names
+your users look up. An address that starts with `https://` is asked with encryption (DNS over HTTPS):
+
+```bash
+./xraykeeper server set-settings <server> THREAT_DNS_SERVERS=https://9.9.9.9/dns-query,https://149.112.112.112/dns-query
+./xraykeeper deploy <server>
+```
+
+- Write the full address with its path, and an IP address instead of a name.
+- In our test of 40 sites, three times each, a lookup took 14 ms with and without encryption (median). Only the first
+  one after a start of Xray took longer, about 100 ms instead of 20 to 30 ms.
+- Port 443 to the DNS server must be open. Xray does not go back to unencrypted lookups by itself.
+
 Minimal profile runtime controls include:
 
-- `protocol: ["bittorrent"] -> outboundTag: "block"`
-- `domain: ["geosite:category-public-tracker"] -> outboundTag: "block"`
+- `protocol: ["bittorrent"] -> outboundTag: "block-torrent"`
+- `domain: ["geosite:category-public-tracker"] -> outboundTag: "block-torrent"`
 - Xray `dns.servers` with threat resolvers
 - IPv6-literal destinations (`::/0`) -> `outboundTag: "block"` so IPv4-only VPS hosts fail fast instead of timing out on client-preferred IPv6 targets
 
@@ -85,18 +122,15 @@ Minimal profile runtime controls include:
 - TCP to a bare address and a port from 1024 on, when Xray finds no HTTP and no TLS in it. That is how encrypted BitTorrent looks. Open stay the ports of messengers, of calls and of the remote desktop: 3389, 3478-3481, 4244, 5222, 5223, 5228-5230, 5242. What has a protocol of its own on such a port stops, also when the person typed a name, because most apps send only the address: some games, SSH on another port than 22, databases, VNC.
 - The site and the usual ports of Tor (9001, 9030, 9050, 9051, 9150) and the addresses of Tor in the list of the Xray image. An entry server leaves this list to the servers behind it. Tor also has relays and bridges that are in no list, so this makes Tor hard to use and does not close it.
 
+`user list` and the [Telegram bot](monitoring.md) say how many BitTorrent connections a server blocked in 7 days, and whose. They count what Xray recognized, without addresses, and only while [connection diagnostics](cli.md#connection-diagnostics) are on.
+
 No filter finds everything. An older version of XrayKeeper refuses this value, so update every computer first. With an entry server set `strict` on the entry and on the servers behind it.
 
 Rendered routing uses `domainStrategy=AsIs`, so IP-literal destinations remain visible to routing and diagnostics.
 The default freedom outbound prefers IPv4 for domain resolution, and IPv6-literal destinations are blocked by default in the minimal profile.
 This is intentional for small IPv4-only VPS hosts where mobile clients may otherwise connect successfully but hang on IPv6 targets that the host cannot route.
 
-If Xray image validation fails because geosite resources are missing:
-
-```bash
-./xraykeeper server set-settings <server> SECURITY_PROFILE=off
-./xraykeeper deploy <server>
-```
+If a deploy fails because geosite resources are missing, see [security profile rollback](upgrades.md#runtime-security-profile-rollback).
 
 Optional settings of the fallback rate limit:
 
@@ -139,11 +173,11 @@ Users need new links only when they switch to this profile.
 
 ## Optional VLESS Encryption + XHTTP
 
-`vless-xhttp-vlessenc` is the encrypted XHTTP fallback on `13180/tcp`. It uses Xray's VLESS Encryption key agreement and replay protection, but it is not a replacement for testing the transport against the client networks that matter to you.
+`vless-xhttp-vlessenc` is the encrypted XHTTP fallback on [a port of its own](transports.md#ports). It uses Xray's VLESS Encryption key agreement and replay protection, but it is not a replacement for testing the transport against the client networks that matter to you.
 
-Allow `13180/tcp` in the panel of the provider. A firewall that `server protect` turned on gets the port with the next deploy. Then follow [enable and test](transports.md#enable-and-test).
+Allow its port in the panel of the provider. A firewall that `server protect` turned on gets the port with the next deploy. Then follow [enable and test](transports.md#enable-and-test).
 
-The generated client link contains an `encryption` value. The matching server `decryption` value stays in the local workspace, encrypted when a [secret key](#encrypt-the-server-keys) is set, and must never be sent to users, logged, or pasted into a client. The confirmed clients are XrayKeeper Tunnel and Mihomo; treat other clients as unconfirmed until they have passed an import and traffic test. Do not combine this VLESS Encryption setting with the self-SNI profile because its TLS fallback path requires a normal VLESS inbound without `decryption`.
+The generated client link contains an `encryption` value. The matching server `decryption` value stays in the local workspace, encrypted when a [secret key](#encrypt-the-server-keys) is set, and must never be sent to users, logged, or pasted into a client. It works with XrayKeeper Tunnel and Mihomo; test another app before you rely on it. Do not combine this VLESS Encryption setting with the self-SNI profile because its TLS fallback path requires a normal VLESS inbound without `decryption`.
 
 ## Logins, firewall and updates
 
@@ -179,7 +213,7 @@ If occupied, set a different value:
 
 - Backup archives: at most `21` on each server and `21` in the workspace; see [which backups are kept](upgrades.md#which-backups-are-kept).
 - Remote pre-deploy snapshots (`xraykeeper-*`): keep latest `7`.
-- Prometheus data: see [monitoring runtime defaults](monitoring.md#start-and-check), sized for hosts with 1 GB of memory.
+- Prometheus data: see [monitoring runtime defaults](monitoring.md#start-and-check).
 
 ## What the containers can do
 
@@ -281,10 +315,30 @@ The database records which version of XrayKeeper may use it. When a later versio
 yours would damage, yours stops and names the version that it needs. Releases before 1.24.0 do not
 check this, so update the command line and XrayKeeper Desk together.
 
+### Replace the keys of a server
+
+Every server that you add has its own REALITY key, short ID and VLESS Encryption key, and its own token for the
+agent. Servers from before 2.7.0 can share them; whoever copies one of those servers knows the keys of all.
+
+Replace the keys of a server when somebody else could read its files, or when it still shares them:
+
+```bash
+xraykeeper server rotate-keys <server>
+xraykeeper deploy <server>
+```
+
+The first command changes nothing on the server. It names the people who need a new link, and `--cancel` takes the
+new keys back until the deploy. After the deploy the old links of this server stop working. A subscription gets the
+new ones with its next update, and until then its other servers go on working. If the deploy fails, the server
+returns to its backup with the old keys, and the new ones wait again.
+
+After `server restore` with a backup from before the replacement the server has the old keys: run
+`xraykeeper deploy <server>`. Servers behind one entry server need [another order](ha.md#new-keys-for-a-pool).
+
 ### Encrypt the server keys
 
-By default the private keys of the servers, their settings and the addresses of the subscriptions are plain text in
-`xraykeeper.db`, and XrayKeeper prints a warning when it saves them. Set a secret key to encrypt them:
+By default the database is plain text, and XrayKeeper prints a warning when it saves the keys of a server. Set a secret
+key to encrypt [these values](#what-is-encrypted-on-your-computer):
 
 ```bash
 (umask 077; openssl rand -hex 32 > ~/.xraykeeper/secret.key)
@@ -294,12 +348,10 @@ The variable `XRAYKEEPER_SECRET_KEY` with such a value works too and goes before
 not see the variables of your terminal, so use the file if you use both. XrayKeeper reads the file from
 `~/.xraykeeper` also with another `--data-dir`.
 
-- The key encrypts the REALITY private key, both VLESS Encryption values and the settings of each server, and the
-  addresses of the subscriptions. What was saved before is encrypted when a command such as `server set-xray-version` or
-  `server set-settings` saves them again.
+- What was saved before is encrypted when a command such as `server set-xray-version` or `server set-settings` saves it
+  again.
   Older backups keep the plain text.
-- The key does not encrypt user IDs, server addresses, the files of the subscriptions or anything on the servers. Use
-  the disk encryption of your system for these.
+- The key does not encrypt the files of the subscriptions or anything on the servers.
 - A backup of the workspace includes `secret.key` if the file is there. It does not include
   `XRAYKEEPER_SECRET_KEY`. A [copy of the workspace](workspace-copy.md) includes the key in both cases.
 
@@ -317,7 +369,7 @@ from there into a new workspace. With a new private key every user needs a new l
 - Quota window is rolling last `30d`, or a month that starts on the day set with `user quota-period` at 00:00 UTC.
 - Default quota is `300 GB` when per-user limit is unset and quota is enabled.
 - User is blocked when `usage >= quota` and unblocked automatically when usage drops below quota window threshold.
-- Per-user speed limiting is intentionally out of scope in this stage.
+- There is no speed limit per person.
 
 ## Security validation checklist
 

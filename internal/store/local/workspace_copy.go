@@ -56,15 +56,15 @@ func (s *Store) SetSSHFiles(ctx context.Context, serverID int64, identity, known
 // CheckSecrets reports whether the secret key opens every encrypted value. An empty key stands for
 // no key.
 func (s *Store) CheckSecrets(ctx context.Context, secretKey string) error {
-	rows, err := s.db.QueryContext(ctx, `SELECT name,reality_private_key,vless_client_encryption,vless_server_decryption FROM servers`)
+	rows, err := s.db.QueryContext(ctx, `SELECT name,reality_private_key,vless_client_encryption,vless_server_decryption,`+s.ownKeysColumns()+`,`+s.obfsColumn()+` FROM servers`)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var name string
-		var values [3]string
-		if err := rows.Scan(&name, &values[0], &values[1], &values[2]); err != nil {
+		var values [6]string
+		if err := rows.Scan(&name, &values[0], &values[1], &values[2], &values[3], &values[4], &values[5]); err != nil {
 			return err
 		}
 		for _, value := range values {

@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
@@ -213,6 +214,10 @@ func (a *App) planProtection(srv model.Server, options protectOptions) (protect.
 
 func (a *App) readProtection(runner *ssh.Runner, cfg ssh.Config) (protect.Facts, error) {
 	res, err := a.execRemote(runner, cfg, 40*time.Second, withRemoteTimeout(30, protect.Script))
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 124 {
+		return protect.Facts{}, errors.New("the server did not finish the check in 30 seconds; try again. When `sudo true` takes seconds there, sudo looks for the name of the server: add the line `127.0.1.1 <name>` to its /etc/hosts")
+	}
 	if err != nil {
 		return protect.Facts{}, err
 	}
@@ -234,7 +239,7 @@ func firewallPorts(srv model.Server) []protect.Port {
 		}
 	}
 	// The compose files publish it with every profile.
-	add(protect.Port{Number: 443, Network: "tcp"})
+	add(protect.Port{Number: srv.MainPort(), Network: "tcp"})
 	if srv.UsesCertificate() {
 		add(certificatePort)
 	}

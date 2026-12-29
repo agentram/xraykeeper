@@ -135,6 +135,9 @@ func validateDeliveryHost(srv model.Server) error {
 	if srv.IsProxy() {
 		return errors.New("subscription delivery needs a backend server, not an HA proxy")
 	}
+	if port := srv.AfterDeploy().MainPort(); port != 443 {
+		return fmt.Errorf("subscription delivery needs port 443, and %s uses %d: run `xraykeeper server profile port %s %s 443`", srv.Name, port, srv.Name, model.TransportProfileRealityTCPVision)
+	}
 	if !usesSelfSNIProfile(srv) {
 		if !srv.CanShowOwnSite() {
 			return errors.New("subscription delivery needs REALITY or the TLS profile on port 443 of this server")

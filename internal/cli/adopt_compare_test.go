@@ -267,6 +267,8 @@ func TestAdoptNamesHiddenDifferences(t *testing.T) {
 	}
 }
 
+// TestAdoptWithoutREALITYThenWithIt: a server that does not use REALITY gets a new key, and does not stop
+// the one that has the key of the lost workspace.
 func TestAdoptWithoutREALITYThenWithIt(t *testing.T) {
 	for _, profiles := range []string{model.TransportProfilePlainXHTTP, model.TransportProfileTLSSelfSNIWeb} {
 		t.Run(profiles, func(t *testing.T) {
@@ -279,14 +281,13 @@ func TestAdoptWithoutREALITYThenWithIt(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if out := f.mustAdopt("plain", "so the server is in use"); !strings.Contains(out, "until you adopt a server that has the key") {
+			if out := f.mustAdopt("plain", "so the server is in use"); !strings.Contains(out, "gets a new key") {
 				t.Errorf("the output does not say what the key is:\n%s", out)
 			}
 			if f.saved("plain").RealityPrivateKey == was.RealityPrivateKey {
 				t.Fatal("the server knew the REALITY key")
 			}
 			plain := f.server
-			// One more without the key must not stop the later one that has it.
 			f.server = newInstalled(t, "203.0.113.12")
 			f.server.files, f.server.agent, f.server.xray = plain.files, plain.agent, plain.xray
 			f.mustAdopt("plain-2", "so the server is in use")
@@ -296,45 +297,13 @@ func TestAdoptWithoutREALITYThenWithIt(t *testing.T) {
 			if err != nil {
 				t.Fatalf("%v\n%s", err, out)
 			}
-			for _, name := range []string{"plain", "plain-2", "main"} {
-				if srv := f.saved(name); srv.RealityPrivateKey != was.RealityPrivateKey || srv.RealityPublicKey != was.RealityPublicKey || srv.RealityShortIDs != was.RealityShortIDs {
-					t.Errorf("%s has another REALITY key", name)
-				}
+			if srv := f.saved("main"); srv.RealityPrivateKey != was.RealityPrivateKey || srv.RealityPublicKey != was.RealityPublicKey || srv.RealityShortIDs != was.RealityShortIDs {
+				t.Error("main has another REALITY key")
 			}
-			st = f.open(f.dir)
-			defer st.Close()
-			if marked, err := st.HasPlaceholderReality(t.Context(), f.saved("plain").ID); err != nil || marked {
-				t.Errorf("the key still counts as made up: %v", err)
-			}
-			if err := (&App{ctx: t.Context(), store: st}).ensureRealityParity(); err != nil {
-				t.Error(err)
+			if one, two := f.saved("plain").RealityPrivateKey, f.saved("plain-2").RealityPrivateKey; one == two || one == was.RealityPrivateKey {
+				t.Error("two servers share a key that was made up")
 			}
 		})
-	}
-}
-
-// TestAdoptKeepsAREALITYKeyThatIsUsed: once people connect with the key that was made up, it is real.
-func TestAdoptKeepsAREALITYKeyThatIsUsed(t *testing.T) {
-	f := newAdoptFixture(t)
-	f.install()
-	first := f.second("203.0.113.11", model.TransportProfilePlainXHTTP)
-	f.mustAdopt("plain", "so the server is in use")
-	st := f.open(f.dir)
-	srv, err := st.GetServerByName(t.Context(), "plain")
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv.EnabledProfiles += "," + model.TransportProfileRealityTCPVision
-	if err := st.UpdateServer(t.Context(), srv); err != nil {
-		t.Fatal(err)
-	}
-	st.Close()
-	first()
-	if out, err := f.adopt("", f.args("main")...); errtext.Code(err) != "SERVER_ADOPT_CONFLICT" || !strings.Contains(err.Error(), "server plain has another REALITY key") {
-		t.Errorf("%v\n%s", err, out)
-	}
-	if got := f.saved("plain").RealityPrivateKey; got != srv.RealityPrivateKey {
-		t.Error("a key in use was replaced")
 	}
 }
 

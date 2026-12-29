@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 
@@ -107,92 +107,37 @@ func (a *App) ensureVLESSEncryptionForServer(target *model.Server) error {
 	if !target.IsVPN() {
 		return fmt.Errorf("%s is only supported on vpn servers", model.TransportProfileVLESSEncXHTTP)
 	}
+	client, server := strings.TrimSpace(target.VLESSClientEncryption), strings.TrimSpace(target.VLESSServerDecryption)
+	if (client == "") != (server == "") {
+		return fmt.Errorf("VLESS Encryption key pair is incomplete on server %s", target.Name)
+	}
+	if client != "" {
+		return nil
+	}
+	client, server, err := a.generateVLESSEncryptionPair(*target)
+	if err != nil {
+		return err
+	}
 	servers, err := a.store.ListServers(a.ctx)
 	if err != nil {
 		return err
 	}
-	vpnServers := make([]model.Server, 0, len(servers))
-	for _, srv := range servers {
-		if srv.IsVPN() {
-			vpnServers = append(vpnServers, srv)
+	if slices.ContainsFunc(servers, func(s model.Server) bool {
+		return s.ID != target.ID && strings.TrimSpace(s.VLESSClientEncryption) != ""
+	}) {
+		// Older programs want the same pair on all servers and refuse to work without it.
+		next := *target
+		next.Waiting = &model.WaitingSettings{}
+		if err := a.warnOlderPrograms(next); err != nil {
+			return err
 		}
-	}
-	if len(vpnServers) == 0 {
-		return errors.New("no vpn servers found")
-	}
-	sort.Slice(vpnServers, func(i, j int) bool { return vpnServers[i].Name < vpnServers[j].Name })
-
-	var clientEncryption string
-	var serverDecryption string
-	for _, srv := range vpnServers {
-		client := strings.TrimSpace(srv.VLESSClientEncryption)
-		server := strings.TrimSpace(srv.VLESSServerDecryption)
-		if (client == "") != (server == "") {
-			return fmt.Errorf("VLESS Encryption key pair is incomplete on server %s", srv.Name)
-		}
-		if client == "" {
-			continue
-		}
-		if clientEncryption == "" {
-			clientEncryption, serverDecryption = client, server
-			continue
-		}
-		if client != clientEncryption || server != serverDecryption {
-			return fmt.Errorf("VLESS Encryption cluster parity check failed: server %s uses a different key pair", srv.Name)
-		}
-	}
-	if clientEncryption == "" {
-		clientEncryption, serverDecryption, err = a.generateVLESSEncryptionPair(*target)
-		if err != nil {
+		if err := a.store.CloseToOlder(a.ctx, next); err != nil {
 			return err
 		}
 	}
-	ids := make([]int64, 0, len(vpnServers))
-	for _, srv := range vpnServers {
-		ids = append(ids, srv.ID)
+	if err := a.store.SetVLESSEncryptionForServers(a.ctx, []int64{target.ID}, client, server); err != nil {
+		return fmt.Errorf("store the VLESS Encryption key pair: %w", err)
 	}
-	if err := a.store.SetVLESSEncryptionForServers(a.ctx, ids, clientEncryption, serverDecryption); err != nil {
-		return fmt.Errorf("store cluster VLESS Encryption key pair: %w", err)
-	}
-	target.VLESSClientEncryption = clientEncryption
-	target.VLESSServerDecryption = serverDecryption
+	target.VLESSClientEncryption, target.VLESSServerDecryption = client, server
 	return nil
-}
-
-func ensureVLESSEncryptionParityForServers(servers []model.Server) error {
-	var baseline *model.Server
-	for i := range servers {
-		srv := &servers[i]
-		client := strings.TrimSpace(srv.VLESSClientEncryption)
-		server := strings.TrimSpace(srv.VLESSServerDecryption)
-		if (client == "") != (server == "") {
-			return fmt.Errorf("VLESS Encryption key pair is incomplete on server %s", srv.Name)
-		}
-		if client == "" {
-			continue
-		}
-		if baseline == nil {
-			baseline = srv
-			continue
-		}
-		if client != strings.TrimSpace(baseline.VLESSClientEncryption) ||
-			server != strings.TrimSpace(baseline.VLESSServerDecryption) {
-			return fmt.Errorf("VLESS Encryption parity check failed: server %s differs from %s", srv.Name, baseline.Name)
-		}
-	}
-	return nil
-}
-
-func (a *App) ensureVLESSEncryptionParity() error {
-	servers, err := a.store.ListServers(a.ctx)
-	if err != nil {
-		return err
-	}
-	vpnServers := make([]model.Server, 0, len(servers))
-	for _, srv := range servers {
-		if srv.IsVPN() {
-			vpnServers = append(vpnServers, srv)
-		}
-	}
-	return ensureVLESSEncryptionParityForServers(vpnServers)
 }

@@ -1,6 +1,9 @@
 package diagnostics
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestParseAccessLineAcceptedIPv4Domain(t *testing.T) {
 	line := `2026/06/05 12:34:56.965413 from 198.51.100.7:48124 accepted tcp:api.telegram.org:443 [vless-reality >> direct] email: fixture-user@example.test`
@@ -62,6 +65,7 @@ func TestParseAccessLineKeepsTheInboundTagAndMarksBlockedRoutes(t *testing.T) {
 	}{
 		{`2026/06/05 12:34:56.965413 from 198.51.100.7:48124 accepted tcp:example.org:443 [vless-xhttp-vlessenc >> direct] email: alice@global`, "vless-xhttp-vlessenc", false},
 		{`2026/06/05 12:34:56 from 198.51.100.7:48124 accepted tcp:example.org:443 [vless-xhttp-plain -> direct] email: alice@global`, "vless-xhttp-plain", false},
+		{`2026/06/05 12:34:56 from 198.51.100.7:48124 accepted udp:192.0.2.1:6881 [vless-reality -> block-torrent] email: alice@global`, "vless-reality", true},
 		{`2026/06/05 12:34:56 from 198.51.100.7:48124 accepted udp:192.0.2.1:53 [vless-reality ==> block] email: alice@global`, "vless-reality", true},
 		{`2026/06/05 12:34:56 [2001:db8:abcd:12::99]:52000 rejected tcp:[2a00:1450:400f:80c::200e]:443 [vless-tcp-tls-selfsni-web] email: alice@global`, "vless-tcp-tls-selfsni-web", true},
 		{`2026/06/05 12:34:56 from 198.51.100.7:48124 accepted tcp:[2001:db8::1]:443 email: alice@global`, "", false},
@@ -69,6 +73,9 @@ func TestParseAccessLineKeepsTheInboundTagAndMarksBlockedRoutes(t *testing.T) {
 		ev, ok := ParseAccessLine(tc.line)
 		if !ok {
 			t.Fatalf("not parsed: %s", tc.line)
+		}
+		if ev.Torrent != strings.Contains(tc.line, "torrent") {
+			t.Errorf("%s: torrent %v", tc.line, ev.Torrent)
 		}
 		if ev.InboundTag != tc.inbound || ev.Blocked != tc.blocked {
 			t.Fatalf("%s: inbound=%q blocked=%v, want %q %v", tc.line, ev.InboundTag, ev.Blocked, tc.inbound, tc.blocked)

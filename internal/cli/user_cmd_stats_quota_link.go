@@ -240,6 +240,7 @@ func (a *App) newUserLinkCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			a.noteInterrupted(*srv)
 			a.sharedContent = vless
 			fmt.Fprintln(a.output(), vless)
 			if link.qr && a.result == nil {
@@ -317,6 +318,7 @@ func (a *App) newUserQRCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			a.noteInterrupted(*srv)
 			if err := writeQRCodePNG(vless, out); err != nil {
 				return fmt.Errorf("write QR file: %w", err)
 			}
@@ -419,6 +421,7 @@ func (a *App) newUserExportCmd() *cobra.Command {
 					}
 				}
 			}
+			a.noteInterrupted(*srv)
 			for _, profile := range profiles {
 				normalizedProfile, err := normalizeRequestedProfileForExport(*srv, profile)
 				if err != nil {

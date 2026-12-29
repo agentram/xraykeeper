@@ -1,10 +1,7 @@
 package cli
 
 import (
-	"context"
 	"fmt"
-	"io"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -209,10 +206,10 @@ func (a *App) ensureProxyGeodataAssets(srv model.Server) (string, string, error)
 	if err := util.EnsureDir(cacheDir); err != nil {
 		return "", "", err
 	}
-	if err := a.ensureDownloadedAsset(a.ctx, envOr("XRAYKEEPER_PROXY_GEOSITE_URL", preset.GeoSiteURL), geositePath, proxyGeodataRefreshInterval); err != nil {
+	if err := a.ensureDownloadedAsset(a.ctx, envOr("XRAYKEEPER_PROXY_GEOSITE_URL", preset.GeoSiteURL), preset.GeoSiteURL, geositePath); err != nil {
 		return "", "", err
 	}
-	if err := a.ensureDownloadedAsset(a.ctx, envOr("XRAYKEEPER_PROXY_GEOIP_URL", preset.GeoIPURL), geoipPath, proxyGeodataRefreshInterval); err != nil {
+	if err := a.ensureDownloadedAsset(a.ctx, envOr("XRAYKEEPER_PROXY_GEOIP_URL", preset.GeoIPURL), preset.GeoIPURL, geoipPath); err != nil {
 		return "", "", err
 	}
 	return geositePath, geoipPath, nil
@@ -285,36 +282,4 @@ func ensureReadableFile(path string) error {
 		return fmt.Errorf("%s is a directory, expected file", path)
 	}
 	return nil
-}
-
-func (a *App) ensureDownloadedAsset(ctx context.Context, url string, dst string, maxAge time.Duration) error {
-	if st, err := os.Stat(dst); err == nil && time.Since(st.ModTime()) <= maxAge {
-		return nil
-	}
-	tmp := dst + ".tmp"
-	defer os.Remove(tmp)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return err
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("download %s: unexpected status %s", url, resp.Status)
-	}
-	f, err := os.Create(tmp)
-	if err != nil {
-		return err
-	}
-	if _, err := io.Copy(f, resp.Body); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp, dst)
 }

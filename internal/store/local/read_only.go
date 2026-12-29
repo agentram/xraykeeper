@@ -55,11 +55,12 @@ func OpenReadOnly(ctx context.Context, dataDir string) (*Store, error) {
 	hasCountry, err := s.hasColumn(ctx, "servers", "country_manual")
 	hasLimits, limitsErr := s.hasColumn(ctx, "users", "renewal")
 	hasDelivery, deliveryErr := s.tableExists(ctx, "delivery_hosts")
-	if err = errors.Join(err, limitsErr, deliveryErr); err != nil {
+	hasPorts, portsErr := s.hasColumn(ctx, "servers", "waiting_settings")
+	if err = errors.Join(err, limitsErr, deliveryErr, portsErr); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
-	s.noCountry, s.noLimits, s.noDelivery = !hasCountry, !hasLimits, !hasDelivery
+	s.noCountry, s.noLimits, s.noDelivery, s.noPorts = !hasCountry, !hasLimits, !hasDelivery, !hasPorts
 	return s, nil
 }
 
@@ -80,7 +81,7 @@ func (s *Store) InventorySummary(ctx context.Context) (servers, enabled, users i
 
 // ListServerInventory projects only non-credential columns and supports keyset paging.
 func (s *Store) ListServerInventory(ctx context.Context, after int64, limit int) ([]model.Server, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id,name,role,enabled,primary_profile,enabled_profiles,xray_version,proxy_preset,`+s.countryColumns()+`
+	rows, err := s.db.QueryContext(ctx, `SELECT id,name,role,enabled,primary_profile,enabled_profiles,xray_version,proxy_preset,`+s.countryColumns()+`,`+s.portsColumn()+`
 		FROM servers WHERE id>? ORDER BY id LIMIT ?`, after, limit)
 	if err != nil {
 		return nil, err
@@ -90,7 +91,7 @@ func (s *Store) ListServerInventory(ctx context.Context, after int64, limit int)
 	for rows.Next() {
 		var srv model.Server
 		var enabled int
-		if err := rows.Scan(&srv.ID, &srv.Name, &srv.Role, &enabled, &srv.PrimaryProfile, &srv.EnabledProfiles, &srv.XrayVersion, &srv.ProxyPreset, &srv.Country, &srv.CountryManual); err != nil {
+		if err := rows.Scan(&srv.ID, &srv.Name, &srv.Role, &enabled, &srv.PrimaryProfile, &srv.EnabledProfiles, &srv.XrayVersion, &srv.ProxyPreset, &srv.Country, &srv.CountryManual, &srv.ProfilePorts); err != nil {
 			return nil, err
 		}
 		srv.Enabled = enabled == 1
@@ -104,15 +105,18 @@ func (s *Store) GetClientServer(ctx context.Context, id int64) (*model.Server, e
 	var srv model.Server
 	var enabled int
 	err := s.db.QueryRowContext(ctx, `SELECT id,name,role,host,domain,enabled,reality_public_key,reality_short_ids,
-		reality_server_name,primary_profile,enabled_profiles,vless_client_encryption,`+s.countryColumns()+` FROM servers WHERE id=?`, id).Scan(
+		reality_server_name,primary_profile,enabled_profiles,vless_client_encryption,`+s.countryColumns()+`,`+s.portsColumn()+`,`+s.obfsColumn()+` FROM servers WHERE id=?`, id).Scan(
 		&srv.ID, &srv.Name, &srv.Role, &srv.Host, &srv.Domain, &enabled, &srv.RealityPublicKey, &srv.RealityShortIDs,
-		&srv.RealityServerName, &srv.PrimaryProfile, &srv.EnabledProfiles, &srv.VLESSClientEncryption, &srv.Country, &srv.CountryManual)
+		&srv.RealityServerName, &srv.PrimaryProfile, &srv.EnabledProfiles, &srv.VLESSClientEncryption, &srv.Country, &srv.CountryManual, &srv.ProfilePorts, &srv.Hysteria2Obfs)
 	if err != nil {
 		return nil, err
 	}
 	srv.Enabled = enabled == 1
 	srv.VLESSClientEncryption, err = decryptSensitiveField(srv.VLESSClientEncryption)
 	if err != nil {
+		return nil, err
+	}
+	if srv.Hysteria2Obfs, err = decryptSensitiveField(srv.Hysteria2Obfs); err != nil {
 		return nil, err
 	}
 	return &srv, nil

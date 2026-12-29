@@ -1,6 +1,9 @@
 package model
 
 import (
+	"crypto/mlkem"
+	"encoding/base64"
+	"errors"
 	"fmt"
 	"slices"
 	"sort"
@@ -37,6 +40,19 @@ func isValidVLESSEncryptionValue(value, prefix string) bool {
 		!strings.ContainsAny(value, " \t\r\n")
 }
 
+// ClientEncryption computes the half of a VLESS Encryption pair that links need from the half that
+// the server has, as `xray vlessenc` does.
+func ClientEncryption(decryption string) (string, error) {
+	seed, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(strings.TrimSpace(decryption), VLESSEncryptionServerPrefix))
+	if err == nil && IsValidVLESSEncryptionServerValue(decryption) {
+		var key *mlkem.DecapsulationKey768
+		if key, err = mlkem.NewDecapsulationKey768(seed); err == nil {
+			return VLESSEncryptionClientPrefix + base64.RawURLEncoding.EncodeToString(key.EncapsulationKey().Bytes()), nil
+		}
+	}
+	return "", errors.New("the VLESS Encryption key on the server has a form that this version does not know, so links for it cannot be made")
+}
+
 const (
 	TransportProfileStatusDefault      = "default"
 	TransportProfileStatusFallback     = "fallback"
@@ -52,7 +68,8 @@ func PlainXHTTPReplacement(srv Server) string {
 	if srv.IsProxy() {
 		return "a proxy does not support " + TransportProfileVLESSEncXHTTP + "; use " + TransportProfileTLSSelfSNIWeb + " or REALITY"
 	}
-	return "use the encrypted profile instead: open 13180/tcp, then run `xraykeeper server profile enable " + srv.Name + " " + TransportProfileVLESSEncXHTTP + "` and deploy"
+	return fmt.Sprintf("use the encrypted profile instead: open %d/tcp, then run `xraykeeper server profile enable %s %s` and deploy",
+		srv.TransportProfilePort(TransportProfileVLESSEncXHTTP), srv.Name, TransportProfileVLESSEncXHTTP)
 }
 
 // transportProfiles keeps the persistence and server rendering order. Changing
@@ -168,17 +185,6 @@ func (s Server) UsesNewProfiles() bool {
 // xhttpRealityAltPort is used while the TLS profile holds 443/tcp.
 const xhttpRealityAltPort = 8443
 
-// TransportProfilePort returns the public port of a profile on a server with the enabled profiles.
-func TransportProfilePort(enabled []string, profile string) int {
-	meta, _ := LookupTransportProfile(profile)
-	if meta.Name == TransportProfileXHTTPReality && slices.ContainsFunc(enabled, func(name string) bool {
-		return strings.TrimSpace(name) != "" && NormalizeTransportProfile(name) == TransportProfileTLSSelfSNIWeb
-	}) {
-		return xhttpRealityAltPort
-	}
-	return meta.Port
-}
-
 // Network returns the transport protocol of the profile's port: tcp or udp.
 func (p TransportProfile) Network() string {
 	if p.Name == TransportProfileHysteria2 {
@@ -189,7 +195,7 @@ func (p TransportProfile) Network() string {
 
 // TransportProfilePort returns the public port of a profile on this server.
 func (s Server) TransportProfilePort(profile string) int {
-	return TransportProfilePort(s.NormalizedEnabledProfiles(), profile)
+	return TransportProfilePort(s.NormalizedEnabledProfiles(), s.ProfilePorts, profile)
 }
 
 // UsesReality reports whether any enabled profile uses the REALITY keys and target.

@@ -866,6 +866,7 @@ func (a *App) applyPendingUsers(srv model.Server) error {
 			return fmt.Errorf("%s did not take the change of %s: %w; `xraykeeper deploy %s` applies it and restarts the connections", srv.Name, userNames(failed), cause, srv.Name)
 		}
 		a.log().Warn("runtime user change failed, running deploy fallback", "server", srv.Name, "username", userNames(failed), "error", cause)
+		a.leaveWaiting(&srv)
 		a.deployForUser = true
 		defer func() { a.deployForUser = false }()
 		if err := a.initOrDeployServer(srv, false); err != nil {
@@ -1012,19 +1013,6 @@ func (a *App) savedChangeStopped(plan operations.Plan) error {
 func (a *App) takeServerIntoUse(srv model.Server) (removed, outside []string, err error) {
 	if !a.acceptingServer {
 		if err := a.refuseUnacceptedServer(srv); err != nil {
-			return nil, nil, err
-		}
-	}
-	peers, err := a.listEnabledServersByRole(srv.NormalizedRole())
-	if err != nil {
-		return nil, nil, err
-	}
-	peers = append(peers, srv)
-	if err := ensureRealityParityForServers(peers); err != nil {
-		return nil, nil, err
-	}
-	if srv.IsVPN() {
-		if err := ensureVLESSEncryptionParityForServers(peers); err != nil {
 			return nil, nil, err
 		}
 	}

@@ -2,6 +2,7 @@ package monitor
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"crypto/tls"
 	"encoding/json"
@@ -87,7 +88,7 @@ func (c Collector) services443(ctx context.Context, facts *Facts) {
 	}
 	dial := func(ctx context.Context, _, _ string) (net.Conn, error) {
 		dialer := tls.Dialer{Config: &tls.Config{ServerName: facts.Certificate.domain, InsecureSkipVerify: true}} // #nosec G402 -- this computer; only an answer counts.
-		return dialer.DialContext(ctx, "tcp", "127.0.0.1:443")
+		return dialer.DialContext(ctx, "tcp", net.JoinHostPort("127.0.0.1", cmp.Or(c.port(), "443")))
 	}
 	// Without TLS the web service cannot be the reason.
 	try, cancel := context.WithTimeout(ctx, c.Answer)

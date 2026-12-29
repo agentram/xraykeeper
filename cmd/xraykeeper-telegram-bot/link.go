@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -48,7 +49,7 @@ func (b *bot) buildUserLink(ctx context.Context, query string) (string, error) {
 
 	link := xraycfg.BuildVLESSLink(xraycfg.LinkInput{
 		Address:    b.cfg.linkAddress,
-		Port:       443,
+		Port:       cmp.Or(b.cfg.linkPort, 443),
 		UUID:       pol.UUID,
 		ServerName: b.cfg.linkServerName,
 		Password:   b.cfg.linkPublicKey,

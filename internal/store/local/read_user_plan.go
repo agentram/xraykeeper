@@ -35,7 +35,7 @@ func (s *Store) UserPlanSnapshot(ctx context.Context, username string) ([]dto.Us
 	// Hash identity values as well as policy: updated_at has second precision and
 	// cannot detect two changes made during the same second.
 	queries := []string{
-		`SELECT id,name,role,host,domain,enabled,primary_profile,enabled_profiles,xray_version,reality_public_key,reality_short_ids,reality_server_name,reality_target,reality_min_client_version,updated_at FROM servers ORDER BY id`,
+		`SELECT id,name,role,host,domain,enabled,primary_profile,enabled_profiles,` + s.portsColumn() + `,xray_version,reality_public_key,reality_short_ids,reality_server_name,reality_target,reality_min_client_version,updated_at FROM servers ORDER BY id`,
 		`SELECT id,server_id,username,uuid,email,enabled,expiry_date,traffic_limit_byte,quota_enabled,quota_blocked,notes,tags_csv,updated_at,` + limits + ` FROM users ORDER BY id`,
 	}
 	if groups {

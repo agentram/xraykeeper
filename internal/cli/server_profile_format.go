@@ -18,9 +18,12 @@ type serverProfileRow struct {
 	Primary     bool   `json:"primary"`
 	Description string `json:"description"`
 	Apps        string `json:"apps"`
+	// Obfuscated is set for Hysteria2 with a password in front of it.
+	Obfuscated bool `json:"obfuscated,omitempty"`
 }
 
 func serverProfileRows(srv model.Server, enabled map[string]bool) []serverProfileRow {
+	srv = srv.AfterDeploy()
 	profiles := model.SupportedTransportProfiles()
 	rows := make([]serverProfileRow, 0, len(profiles))
 	primary := srv.NormalizedPrimaryProfile()
@@ -29,6 +32,7 @@ func serverProfileRows(srv model.Server, enabled map[string]bool) []serverProfil
 			Name: profile.Name, Status: profile.Status, Port: srv.TransportProfilePort(profile.Name), Network: profile.Network(),
 			Enabled: enabled[profile.Name], Primary: primary == profile.Name,
 			Description: profile.Description, Apps: profile.Apps,
+			Obfuscated: profile.Name == model.TransportProfileHysteria2 && srv.Hysteria2Obfs != "",
 		})
 	}
 	return rows
@@ -42,11 +46,15 @@ func renderServerProfileTable(srv model.Server, enabled map[string]bool) string 
 	})
 	tw.AppendHeader(table.Row{"Profile", "Status", "Port", "Enabled", "Primary", "Description"})
 	for _, p := range serverProfileRows(srv, enabled) {
+		on := yesDash(p.Enabled)
+		if p.Enabled && p.Obfuscated {
+			on = "yes, obfuscated"
+		}
 		tw.AppendRow(table.Row{
 			p.Name,
 			p.Status,
 			fmt.Sprintf("%d/%s", p.Port, p.Network),
-			yesDash(p.Enabled),
+			on,
 			yesDash(p.Primary),
 			p.Description + "\nApps: " + p.Apps,
 		})

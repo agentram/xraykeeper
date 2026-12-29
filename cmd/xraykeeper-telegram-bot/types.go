@@ -47,6 +47,7 @@ type config struct {
 	linkPublicKey    string
 	linkShortID      string
 	linkConfigErr    string
+	linkPort         int
 
 	telegramAPIFallbackIPs []string
 }
