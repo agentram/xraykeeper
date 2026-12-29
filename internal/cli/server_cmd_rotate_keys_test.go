@@ -296,6 +296,10 @@ func TestDeskKnowsWhatWaits(t *testing.T) {
 			t.Errorf("%s: %v", request.Action, got)
 		}
 	}
+	// XHTTP + REALITY is off, and REALITY moves with it.
+	if got := notes(operations.Request{Action: "server.profile.port", Arguments: []string{"old-name", model.TransportProfileXHTTPReality, "23517"}}); !slices.Contains(got[api.NoteLinksEnd], "active") {
+		t.Errorf("the port of a profile that is off moves REALITY too: %v", got)
+	}
 	if got := notes(operations.Request{Action: "server.profile.obfuscation", Arguments: []string{"old-name", "on"}}); len(got[api.NoteLinksEnd]) > 0 {
 		t.Errorf("nobody has a link of a profile that is off: %v", got)
 	}

@@ -103,7 +103,7 @@ func (a *App) cancelNewKeys(srv *model.Server) error {
 	case waits && state.Deploy == model.DeployUnknown:
 		return fmt.Errorf("the last deploy of %s was interrupted, so the server can have the new keys already: run `xraykeeper deploy %s`", srv.Name, srv.Name)
 	case !waits && state.Deploy == model.DeployUnknown:
-		return fmt.Errorf("no new keys wait for %s, and its last deploy did not pass its check: keys that it brought cannot be taken back. Run `xraykeeper deploy %s`", srv.Name, srv.Name)
+		return fmt.Errorf("no new keys wait for %s, and it is not known what it runs since its last deploy: keys that this deploy brought cannot be taken back. Run `xraykeeper deploy %s`", srv.Name, srv.Name)
 	case !waits:
 		fmt.Fprintf(a.output(), "no new keys wait for %s\n", srv.Name)
 		return nil
@@ -233,7 +233,10 @@ func (a *App) linkNotes(request operations.Request) ([]operations.AccessNote, er
 		if err != nil {
 			return nil, err
 		}
-		if state.Deployed.Known && !slices.Contains(state.Deployed.Enabled, profile) {
+		// Profiles on the main port move together, also when the named one is off.
+		if state.Deployed.Known && !slices.ContainsFunc(state.Deployed.Enabled, func(name string) bool {
+			return name == profile || (request.Action == "server.profile.port" && srv.SharesMainPort(name) && srv.SharesMainPort(profile))
+		}) {
 			if srv.Waiting == nil {
 				return notes, nil
 			}

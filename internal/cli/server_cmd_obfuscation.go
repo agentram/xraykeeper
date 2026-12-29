@@ -54,6 +54,11 @@ Links that people have for hysteria2 stop working with the next deploy, in both 
 			fmt.Fprintf(a.output(), "obfuscation of %s on %s: %s\n", model.TransportProfileHysteria2, srv.Name, args[1])
 			if srv.Waiting != nil && srv.Waiting.Hysteria2Obfs != nil {
 				fmt.Fprintf(a.output(), "Run `xraykeeper deploy %s` to apply it; until then everything works as before. Links that people have for %s stop working then: subscriptions update themselves, send the others a new link\n", srv.Name, model.TransportProfileHysteria2)
+			} else if state, err := a.store.ServerDeployState(a.ctx, srv.ID); err == nil && srv.LastDeployAt != nil && state.Deploy == model.DeployUnknown {
+				fmt.Fprintf(a.output(), "It is not known what %[1]s runs since its last deploy: run `xraykeeper deploy %[1]s`, so that it has this setting\n", srv.Name)
+			}
+			if srv.Waiting.Keys() {
+				fmt.Fprintln(a.output(), "note: new keys wait too, so the next deploy stops every link of this server")
 			}
 			if on {
 				fmt.Fprintln(a.output(), "note: XrayKeeper Tunnel reads the obfuscation since 0.9.0. Keep another profile for people with an older one")

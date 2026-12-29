@@ -179,6 +179,17 @@ func (p changePlan) preview() *operations.AccessPreview {
 	return preview
 }
 
+// withNotes adds notes to a preview and keeps who gets and who loses a server.
+func withNotes(preview *operations.AccessPreview, notes []operations.AccessNote) *operations.AccessPreview {
+	if preview == nil {
+		return changePlan{notes: notes}.preview()
+	}
+	for _, note := range notes {
+		preview.NoteDetails, preview.Notes = append(preview.NoteDetails, note), append(preview.Notes, note.Text)
+	}
+	return preview
+}
+
 func accessLines(lines []serverPeople) []operations.AccessChange {
 	var out []operations.AccessChange
 	for _, line := range lines {

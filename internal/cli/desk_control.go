@@ -578,9 +578,7 @@ func (d *deskControl) Prepare(ctx context.Context, request operations.Request) (
 		if err != nil {
 			return operations.Plan{}, err
 		}
-		if len(notes) > 0 {
-			access = changePlan{notes: notes}.preview()
-		}
+		access = withNotes(access, notes)
 	}
 	if request.Action == protectAction && d.interactive {
 		// Only the server knows the exact plan: the command line shows it before its question, and a

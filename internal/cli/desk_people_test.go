@@ -258,3 +258,14 @@ func TestDescriptionsOfActionsForSeveralPeople(t *testing.T) {
 		}
 	}
 }
+
+func TestNotesKeepWhoGetsAndLosesAServer(t *testing.T) {
+	access := changePlan{gains: []serverPeople{{people: []string{"alice"}}}, losses: []serverPeople{{people: []string{"bob"}}}}.preview()
+	got := withNotes(access, []operations.AccessNote{{Code: api.NoteLinksEnd, Text: "new links"}})
+	if len(got.Gains) != 1 || len(got.Losses) != 1 || len(got.NoteDetails) != 1 || len(got.Notes) != 1 {
+		t.Fatalf("%+v", got)
+	}
+	if withNotes(nil, nil) != nil {
+		t.Fatal("a plan without anything to say has a preview")
+	}
+}

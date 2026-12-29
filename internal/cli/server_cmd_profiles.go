@@ -154,6 +154,9 @@ func (a *App) newServerProfilePortCmd() *cobra.Command {
 			}
 			fmt.Fprintf(a.output(), "port of %s on %s: %d\n", profile, srv.Name, port)
 			a.printPortNotes(before, *srv)
+			if srv.Waiting.Keys() {
+				fmt.Fprintln(a.output(), "note: new keys wait too, so the next deploy stops every link of this server")
+			}
 			if srv.IsTransportProfileEnabled(profile) {
 				fmt.Fprintf(a.output(), "next: xraykeeper deploy %s\n", srv.Name)
 			}
